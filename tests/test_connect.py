@@ -150,7 +150,7 @@ class ConnectTests(unittest.TestCase):
         self.assertFalse(connect.lock_is_current(None, lock(now)))
 
     def test_protection_drift(self):
-        good = {"required_status_checks": {"contexts": ["test"]},
+        good = {"required_status_checks": {"contexts": ["test"], "checks": [{"context": "test", "app_id": 15368}]},
                 "required_pull_request_reviews": {"require_code_owner_reviews": True, "require_last_push_approval": True,
                                                   "dismiss_stale_reviews": True, "required_approving_review_count": 1},
                 "restrictions": {"users": [{"login": "me"}], "apps": [], "teams": []},
@@ -159,6 +159,7 @@ class ConnectTests(unittest.TestCase):
         for broken in ({**good, "restrictions": {"users": [{"login": "me"}], "apps": [{"slug": "x"}], "teams": []}},
                        {**good, "allow_force_pushes": {"enabled": True}},
                        {**good, "required_status_checks": {"contexts": []}},
+                       {**good, "required_status_checks": {"contexts": ["test"], "checks": [{"context": "test", "app_id": None}]}},
                        {**good, "required_pull_request_reviews": {**good["required_pull_request_reviews"], "require_last_push_approval": False}}):
             self.assertFalse(connect.protection_matches(broken, "me"))
         self.assertFalse(connect.protection_matches(None, "me"))

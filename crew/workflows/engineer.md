@@ -45,6 +45,46 @@ checkout:
 tools:
   github:
     toolsets: [issues, repos, pull_requests]
+steps:
+  # Audit A2: the dispatcher is not trusted. Work starts only on an issue the owner labelled agent:ready, unchanged
+  # since by anyone else, and fix/supersede only touch open Engineer pull requests from this repository.
+  - name: Refuse work the owner has not approved
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      ISSUE: ${{ inputs.issue_number }}
+      MODE: ${{ inputs.mode }}
+      PR: ${{ inputs.pull_request_number }}
+      OWNER: ${{ vars.DEFTFOLK_OWNER }}
+    run: |
+      set -euo pipefail
+      refuse() { echo "::error::refused: $*"; exit 1; }
+      case "$ISSUE" in ''|*[!0-9]*) refuse "issue_number must be a number" ;; esac
+      [ -n "$OWNER" ] || refuse "repository variable DEFTFOLK_OWNER is not set (run deftfolk connect)"
+      gh api graphql -f query='query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){
+        state labels(first:100){nodes{name}}
+        timelineItems(last:100,itemTypes:[LABELED_EVENT,RENAMED_TITLE_EVENT]){nodes{__typename
+          ... on LabeledEvent{createdAt actor{login} label{name}} ... on RenamedTitleEvent{createdAt actor{login}}}}
+        userContentEdits(last:50){nodes{editedAt editor{login}}}}}}' \
+        -f o="${REPO%/*}" -f r="${REPO#*/}" -F n="$ISSUE" > issue.json
+      verdict=$(jq -r --arg owner "$OWNER" '.data.repository.issue as $i
+        | ([$i.timelineItems.nodes[] | select(.__typename=="LabeledEvent" and .label.name=="agent:ready")] | last) as $l
+        | if $i.state != "OPEN" then "issue is not open"
+          elif ([$i.labels.nodes[].name] | index("agent:ready")) == null then "issue is not labelled agent:ready"
+          elif $l == null or $l.actor.login != $owner then "agent:ready was not added by the owner"
+          elif ([$i.timelineItems.nodes[] | select(.__typename=="RenamedTitleEvent" and .createdAt > $l.createdAt and .actor.login != $owner)]
+                + [$i.userContentEdits.nodes[] | select(.editedAt > $l.createdAt and .editor.login != $owner)] | length) > 0
+            then "issue was edited by someone else after the owner approved"
+          else "ok" end' issue.json)
+      [ "$verdict" = ok ] || refuse "$verdict"
+      if [ "$MODE" != implement ]; then
+        case "$PR" in ''|*[!0-9]*) refuse "pull_request_number must be a number in $MODE mode" ;; esac
+        gh api "repos/$REPO/pulls/$PR" > pr.json
+        jq -e --arg repo "$REPO" '.state == "open" and .user.login == "deftfolk-engineer[bot]"
+          and (.title | startswith("[agent] ")) and .head.repo.full_name == $repo' pr.json >/dev/null \
+          || refuse "pull request #$PR is not an open Engineer pull request in this repository"
+      fi
+      echo "approved by $OWNER"
 safe-outputs:
   github-app:
     client-id: ${{ vars.ENGINEER_APP_CLIENT_ID }}

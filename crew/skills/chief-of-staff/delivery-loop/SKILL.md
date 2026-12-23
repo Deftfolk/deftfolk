@@ -23,7 +23,7 @@ You receive the delivery state produced from GitHub and the board, followed by `
 Your reply is posted to the owner's `#decisions` channel. Report only what changed since the previous state (the prompt shows the diff when there is one). Use at most these sections, skipping empty ones:
 
 - **Ready to merge**: pull request links where `ready-to-merge` appeared. One line each: issue, PR link, "test passed, review passed".
-- **Needs you**: `unapproved`, `stuck`, `failed`, `review-failed`, `close-superseded`, `state-unavailable` and `needs:owner` items, each with the link and one recommended next step.
+- **Needs you**: `unapproved`, `edited-after-approval` (someone changed the issue after the owner approved; the owner re-adds `agent:ready` after checking it), `stuck`, `stalled` (dispatches that started no run for 2 hours: check that the agent workflows are enabled and the App permissions), `failed`, `review-failed`, `close-superseded`, `state-unavailable` and `needs:owner` items, each with the link and one recommended next step.
 - **Started**: dispatches you made, one line each.
 
 If nothing in the report would matter to the owner (for example only cards were created, or the only change is the retry window), reply with exactly `[SILENT]`.

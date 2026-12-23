@@ -78,9 +78,13 @@ def main(now=None):
     since = (now or datetime.now(timezone.utc)) - timedelta(days=DAYS)
     try:
         issue = hq(repos[0], owner)
-        mission, goals = mission_and_goals(issue["body"] if issue else "")
+        others = sorted(pf.editors(repos[0], issue["number"]) - {owner}) if issue else []
+        mission, goals = mission_and_goals(issue["body"] if issue and not others else "")
         print(f"HQ {repos[0]}#{issue['number']}" if issue else "HQ none")
-        print(f"MISSION {mission or 'not set'}")
+        if others:  # someone else rewrote the owner's goals: do not steer the review by them
+            print(f"MISSION untrusted: the HQ issue body was edited by {', '.join(others)}; ask the owner to check it")
+        else:
+            print(f"MISSION {mission or 'not set'}")
         print("GOALS" + ("" if goals else " not set"))
         for n, goal in enumerate(goals, 1):
             print(f"  {n}. {goal}")

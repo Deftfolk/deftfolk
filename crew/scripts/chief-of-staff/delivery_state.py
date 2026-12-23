@@ -19,11 +19,18 @@ WORKFLOW = "engineer.lock.yml"
 REVIEW_WORKFLOW = "reviewer.lock.yml"
 MAX_REVIEW = 2  # review attempts per head commit before the owner is asked
 MAX_IMPLEMENT = 2  # attempts before the owner is asked
+MAX_RETRY_WINDOWS = 4  # 2 hours of the same pending dispatches without a run before the owner is told
+RUN_WINDOW_DAYS = 60  # attempt counts look back this far; older runs no longer count
 MAX_FIX = 3  # fix runs per pull request before the owner is asked (D-91, AT-07: at most two review rounds)
 ACTIVE = {"queued", "in_progress", "waiting", "pending", "requested"}
 RUN_NAME = re.compile(r"^Engineer #(\d+) (implement|fix|supersede) ?(\d*)$")
 PASS_LINE = "Verdict: all criteria met"  # the reviewer's explicit pass; a COMMENT without it is not a pass
 CLOSES = re.compile(r"(?i)\b(?:closes|fixes|resolves) #(\d+)\b")
+
+
+def quoted(text, n=70):
+    """Untrusted titles: one line, JSON-quoted, truncated, so they cannot pose as facts or actions (audit A5)."""
+    return json.dumps(" ".join((text or "").split())[:n])
 
 
 def profile_token():
@@ -46,6 +53,20 @@ def gh(path):
     return json.loads(r.stdout or "null")
 
 
+def gh_pages(path, key=None):
+    """Every page of a list endpoint (audit B5-B7): a later item must never hide behind page one."""
+    r = subprocess.run(["gh", "api", "--paginate", "--slurp", "-H", "Accept: application/vnd.github+json", path],
+                       capture_output=True, text=True, env={**os.environ, "GH_TOKEN": TOKEN} if TOKEN else None)
+    if r.returncode != 0:
+        raise RuntimeError(f"GitHub read failed for {path.split('?')[0]}: {r.stderr.strip()[:200]}")
+    pages = json.loads(r.stdout or "[]")
+    return [item for page in pages for item in (page.get(key, []) if key else page)]
+
+
+def since(days):
+    return time.strftime("%Y-%m-%d", time.gmtime(time.time() - days * 86400))
+
+
 def cards():
     r = subprocess.run(["hermes", "kanban", "list", "--json"], capture_output=True, text=True)
     if r.returncode != 0:
@@ -55,7 +76,8 @@ def cards():
 
 def runs_by_issue(repo):
     out = {}
-    for run in gh(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?per_page=100").get("workflow_runs", []):
+    for run in gh_pages(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?per_page=100&created=>={since(RUN_WINDOW_DAYS)}",
+                        "workflow_runs"):
         m = RUN_NAME.match(run.get("display_title") or run.get("name") or "")
         if m:
             out.setdefault(int(m[1]), []).append({"mode": m[2], "pr": int(m[3]) if m[3] else None, "status": run["status"],
@@ -67,7 +89,8 @@ def runs_by_issue(repo):
 def review_runs(repo):
     """Reviewer runs, keyed by pull request number where known (dispatch runs) and by head sha (PR-event runs)."""
     out = []
-    for run in gh(f"repos/{repo}/actions/workflows/{REVIEW_WORKFLOW}/runs?per_page=100").get("workflow_runs", []):
+    for run in gh_pages(f"repos/{repo}/actions/workflows/{REVIEW_WORKFLOW}/runs?per_page=100&created=>={since(RUN_WINDOW_DAYS)}",
+                        "workflow_runs"):
         m = re.match(r"^Reviewer #(\d+)$", run.get("display_title") or "")
         out.append({"pr": int(m[1]) if m else None, "sha": run.get("head_sha", ""), "event": run.get("event"),
                     "status": run["status"], "conclusion": run.get("conclusion"), "created": run["created_at"],
@@ -75,10 +98,40 @@ def review_runs(repo):
     return out
 
 
-def approver(repo, number):
-    events = gh(f"repos/{repo}/issues/{number}/timeline?per_page=100")
-    labeled = [e for e in events if e.get("event") == "labeled" and (e.get("label") or {}).get("name") == "agent:ready"]
-    return labeled[-1]["actor"]["login"] if labeled else None
+APPROVAL_QUERY = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){
+ timelineItems(last:100,itemTypes:[LABELED_EVENT,RENAMED_TITLE_EVENT]){nodes{__typename
+  ... on LabeledEvent{createdAt actor{login} label{name}} ... on RenamedTitleEvent{createdAt actor{login}}}}
+ userContentEdits(last:50){nodes{editedAt editor{login}}}}}}"""
+
+
+def gh_graphql(query, **fields):
+    args = ["gh", "api", "graphql", "-f", f"query={query}"]
+    for k, v in fields.items():
+        args += ["-F" if isinstance(v, int) else "-f", f"{k}={v}"]
+    r = subprocess.run(args, capture_output=True, text=True, env={**os.environ, "GH_TOKEN": TOKEN} if TOKEN else None)
+    if r.returncode != 0:
+        raise RuntimeError(f"GitHub GraphQL read failed: {r.stderr.strip()[:200]}")
+    return json.loads(r.stdout)["data"]
+
+
+def approval(repo, number, owner):
+    """Who approved, and whether anyone else changed the issue since (S8 audit A1, A3).
+
+    Reads the newest timeline events, so long issues cannot hide a later label. The approval covers the text the
+    owner saw: a title or body edit by anyone but the owner after the label voids it until the owner labels again.
+    Returns (approver_login, edited_by_or_None)."""
+    o, r = repo.split("/", 1)
+    issue = gh_graphql(APPROVAL_QUERY, o=o, r=r, n=int(number))["repository"]["issue"]
+    events = issue["timelineItems"]["nodes"]
+    labels = [e for e in events if e["__typename"] == "LabeledEvent" and (e.get("label") or {}).get("name") == "agent:ready"]
+    if not labels:
+        return None, None
+    last = labels[-1]
+    since, who = last["createdAt"], (last.get("actor") or {}).get("login")
+    changes = [(e["createdAt"], (e.get("actor") or {}).get("login")) for e in events if e["__typename"] == "RenamedTitleEvent"]
+    changes += [(e["editedAt"], (e.get("editor") or {}).get("login")) for e in issue["userContentEdits"]["nodes"]]
+    later = sorted(login or "unknown" for at, login in changes if at > since and login != owner)
+    return who, (later[-1] if later else None)
 
 
 def pr_facts(repo, pr):
@@ -87,7 +140,7 @@ def pr_facts(repo, pr):
     head_date = gh(f"repos/{repo}/commits/{head}")["commit"]["committer"]["date"]
     checks = gh(f"repos/{repo}/commits/{head}/check-runs?check_name=test").get("check_runs", [])
     test = checks[0]["conclusion"] or checks[0]["status"] if checks else "missing"
-    reviews = [r for r in gh(f"repos/{repo}/pulls/{pr['number']}/reviews?per_page=100") if r["user"]["login"] == REVIEWER]
+    reviews = [r for r in gh_pages(f"repos/{repo}/pulls/{pr['number']}/reviews?per_page=100") if r["user"]["login"] == REVIEWER]
     latest = reviews[-1] if reviews else None
     review = "none"
     if latest:
@@ -105,14 +158,17 @@ def repo_state(repo, owner, board, actions, lines):
     runs = runs_by_issue(repo)
     busy = any(r["status"] in ACTIVE for rs in runs.values() for r in rs)
     reviews_ran = review_runs(repo)
-    pulls = [p for p in gh(f"repos/{repo}/pulls?state=all&sort=updated&direction=desc&per_page=50")
+    # Every open PR (a PR waiting for the owner must never look missing), plus the newest closed ones for merges.
+    pulls = [p for p in gh_pages(f"repos/{repo}/pulls?state=open&per_page=100")
+             + gh(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100")
              if p["user"]["login"] == ENGINEER and p["title"].startswith("[agent] ")]
     pr_for = {}
     for p in pulls:
         m = CLOSES.search(p.get("body") or "")
         if m:
             pr_for.setdefault(int(m[1]), []).append(p)
-    issues = {i["number"]: i for i in gh(f"repos/{repo}/issues?labels=agent:ready&state=open&per_page=100") if "pull_request" not in i}
+    issues = {i["number"]: i for i in gh_pages(f"repos/{repo}/issues?labels=agent:ready&state=open&per_page=100")
+              if "pull_request" not in i}
     tracked = {int(t.split("#")[-1]) for t in board if t.startswith(f"Deliver {repo}#")}
     lines.append(f"repo {repo} (default branch {default}); engineer {'busy' if busy else 'idle'}")
     dispatch = []  # at most one engineer dispatch per repository per tick; fixes first
@@ -121,12 +177,16 @@ def repo_state(repo, owner, board, actions, lines):
         card = board.get(f"Deliver {repo}#{number}")
         issue = issues.get(number)
         labels = {l["name"] for l in (issue or {}).get("labels", [])}
-        title = (issue or {}).get("title", "")[:70]
+        title = quoted((issue or {}).get("title", ""))
         if issue:
-            who = approver(repo, number)
+            who, edited_by = approval(repo, number, owner)
             if who != owner:
-                lines.append(f"  issue #{number} \"{title}\": agent:ready added by {who}, not the owner; not approved")
+                lines.append(f"  issue #{number} {title}: agent:ready added by {who}, not the owner; not approved")
                 actions.append(f"tell-owner unapproved repo={repo} issue={number} labelled_by={who}")
+                continue
+            if edited_by:
+                lines.append(f"  issue #{number} {title}: edited by {edited_by} after the owner approved; not approved")
+                actions.append(f"tell-owner edited-after-approval repo={repo} issue={number} edited_by={edited_by}")
                 continue
         issue_runs = runs.get(number, [])
         prs = pr_for.get(number, [])
@@ -147,7 +207,7 @@ def repo_state(repo, owner, board, actions, lines):
         if not card:
             actions.append(f"create-card repo={repo} issue={number}")
         if "needs:owner" in labels:
-            lines.append(f"  issue #{number} \"{title}\": waiting for the owner (needs:owner); {card_txt}")
+            lines.append(f"  issue #{number} {title}: waiting for the owner (needs:owner); {card_txt}")
             continue
         if len(open_prs) > 1:  # a superseded PR the Engineer could not close (D-103)
             actions.append(f"tell-owner close-superseded repo={repo} issue={number} "
@@ -156,7 +216,7 @@ def repo_state(repo, owner, board, actions, lines):
             f = pr_facts(repo, open_prs[0])
             fix_runs = [r for r in issue_runs if r["mode"] in ("fix", "supersede") and r["pr"] == f["number"]]
             running = [r for r in issue_runs if r["status"] in ACTIVE]
-            lines.append(f"  issue #{number} \"{title}\": PR #{f['number']} head {f['head']} test={f['test']} "
+            lines.append(f"  issue #{number} {title}: PR #{f['number']} head {f['head']} test={f['test']} "
                          f"review={f['review']} conflict={'yes' if f['conflict'] else 'no'} fix-runs={len(fix_runs)}; {card_txt}")
             if running:
                 continue
@@ -192,12 +252,12 @@ def repo_state(repo, owner, board, actions, lines):
             continue
         impl = [r for r in issue_runs if r["mode"] == "implement"]
         if any(r["status"] in ACTIVE for r in impl):
-            lines.append(f"  issue #{number} \"{title}\": engineer implementing ({impl[0]['url']}); {card_txt}")
+            lines.append(f"  issue #{number} {title}: engineer implementing ({impl[0]['url']}); {card_txt}")
         elif len(impl) >= MAX_IMPLEMENT:
-            lines.append(f"  issue #{number} \"{title}\": {len(impl)} engineer runs without a pull request; {card_txt}")
+            lines.append(f"  issue #{number} {title}: {len(impl)} engineer runs without a pull request; {card_txt}")
             actions.append(f"tell-owner failed repo={repo} issue={number} runs={len(impl)} last-run={impl[0]['url']}")
         else:
-            lines.append(f"  issue #{number} \"{title}\": approved, {len(impl)} engineer runs so far; {card_txt}")
+            lines.append(f"  issue #{number} {title}: approved, {len(impl)} engineer runs so far; {card_txt}")
             dispatch.append(f"dispatch-implement repo={repo} issue={number} ref={default}")
     if dispatch and not busy:
         dispatch.sort(key=lambda a: (a.startswith("dispatch-implement"), a))
@@ -228,12 +288,37 @@ def main():
         print(f"delivery: cannot read state: {e}")
         print("ACTIONS\ntell-owner state-unavailable")
         return
+    window = int(time.time()) // 1800
+    stalled = pending_windows(actions, window) >= MAX_RETRY_WINDOWS
+    if stalled:  # audit B4: the same dispatches keep failing to start runs; stop re-waking and tell the owner once
+        actions = [a for a in actions if a.startswith("tell-owner")] + \
+                  [f"tell-owner stalled pending={','.join(sorted(a.split()[0] for a in actions if not a.startswith('tell-owner')))}"]
     print("\n".join(lines))
     print("ACTIONS")
     print("\n".join(actions) if actions else "none")
     if any(not a.startswith("tell-owner") for a in actions):
         # Pending work re-wakes the agent every 30 minutes in case a previous run did not act.
-        print(f"retry-window {int(time.time()) // 1800}")
+        print(f"retry-window {window}")
+
+
+def pending_windows(actions, window):
+    """How many 30-minute windows the same pending dispatches have waited. Kept in the profile's own home."""
+    pending = sorted(a for a in actions if not a.startswith("tell-owner"))
+    path = os.path.join(os.environ.get("HERMES_HOME") or "/tmp", "delivery_pending.json")
+    try:
+        state = json.load(open(path, encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {}
+    if not pending:
+        state = {}
+    elif state.get("pending") != pending:
+        state = {"pending": pending, "since": window}
+    try:
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(state, f)
+    except OSError:
+        pass
+    return window - state["since"] if pending else 0
 
 
 if __name__ == "__main__":

@@ -63,3 +63,12 @@ The endpoint's retention policy must be known before production (D-71). The curr
 | Upgrade | Hermes, gh-aw, engines, images: pin, evaluate, canary on the sandbox, roll out, roll back |
 | Recover | Restore from backup with messaging off, verify, switch over |
 | Power loss on the Mac mini | Unlock FileVault, confirm services, reconcile the board with GitHub |
+
+## Audit, 2026-12-23: accepted residual risks
+
+The first adversarial audit (D-108) fixed what it found, except for these, which are accepted for v1:
+
+- **The Chief of staff's `actions_run_trigger` tool can also rerun or cancel runs and delete run logs.** The tool allow-list works per tool, not per method. Reruns of an Engineer run pass through its approval gate again, and cancelling only delays work. Deleted logs lose evidence, but run names and records remain. Revisit if the MCP server can restrict methods.
+- **The Engineer job can reach the model endpoint with the model key in its environment.** A hijacked run could exfiltrate the key through the allowed endpoint host. The key is a separate, rotatable endpoint key (#24).
+- **The owner's Mattermost password is passed to `mmctl` on the command line during `mattermost-setup`** and is briefly visible to local processes. This is a single-user machine.
+- **Memory is still available in chat sessions.** Only scheduled jobs lose it (A4). The periodic memory review in T7 is a manual task.

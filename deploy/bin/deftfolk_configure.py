@@ -76,7 +76,8 @@ def configure_hermes():
         hermes(*h, "agent.disabled_toolsets", json.dumps(pack["disabled_toolsets"]))
         hermes(*h, "platform_toolsets.cli", json.dumps(spec["toolsets"]))
         hermes(*h, "platform_toolsets.mattermost", json.dumps(spec["toolsets"]))
-        hermes(*h, "platform_toolsets.cron", json.dumps(spec["toolsets"]))
+        # Audit A4: scheduled jobs never read memory, so a note planted in a chat cannot steer an unattended run.
+        hermes(*h, "platform_toolsets.cron", json.dumps(cron_toolsets(spec["toolsets"])))
         hermes(*h, "skills.creation_nudge_interval", "0")
         for key, val in spec.get("config", {}).items():
             hermes(*h, key, json.dumps(val))
@@ -115,6 +116,10 @@ def configure_hermes():
         for job in spec.get("jobs", []):
             apply_job(name, job, mm)
     print("deftfolk: Hermes restarted with the crew pack")
+
+
+def cron_toolsets(toolsets):
+    return [t for t in toolsets if t != "memory"]
 
 
 def owner_login():

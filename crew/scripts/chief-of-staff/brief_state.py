@@ -19,9 +19,9 @@ def awaiting(repo):
             continue
         labels = {l["name"] for l in issue.get("labels", [])}
         if "needs:owner" in labels:
-            out.append(f"  decide {issue['html_url']} \"{issue['title'][:70]}\" (needs:owner)")
+            out.append(f"  decide {issue['html_url']} {ds.quoted(issue['title'])} (needs:owner)")
         elif "triage:done" in labels and "agent:ready" not in labels:
-            out.append(f"  approve {issue['html_url']} \"{issue['title'][:70]}\" (specified by the PM; add agent:ready to start)")
+            out.append(f"  approve {issue['html_url']} {ds.quoted(issue['title'])} (specified by the PM; add agent:ready to start)")
     return out
 
 

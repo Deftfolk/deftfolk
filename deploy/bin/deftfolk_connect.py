@@ -25,6 +25,8 @@ DIR = Path(os.environ.get("DEFTFOLK_DIR", Path.home() / ".deftfolk"))
 SECRETS = DIR / "secrets"
 CONFIG = DIR / "config.env"
 REQUIRED_CHECK = "test"
+GH_AW_VERSION = "v1.4.8"
+ACTIONS_APP_ID = 15368  # GitHub Actions
 WORKFLOW_APPS = {"engineer": "ENGINEER", "reviewer": "REVIEWER", "release-growth": "RELEASE_GROWTH"}  # gh-aw workflows that act through an App
 REFRESH_BEFORE = timedelta(days=10)  # recompile when a workflow's stop-after is this close (gh-aw stop-after: +720h)
 
@@ -123,6 +125,10 @@ def compiled_workflows():
             if missing:
                 die(f"config/models.json lacks {', '.join(missing)} for {src.name}")
             (wf / src.name).write_text(re.sub(r"\{\{(\w+)\}\}", lambda m: str(models[m.group(1)]), text))
+        version = (run(["gh", "aw", "version"]).stdout.split() or ["none"])[-1]
+        if version != GH_AW_VERSION:  # audit B3: refresh runs unattended, so a new compiler must arrive as a reviewed change
+            die(f"gh aw is {version}; the crew pack is pinned to {GH_AW_VERSION} (D-57). "
+                f"Install it with: gh extension install github/gh-aw --pin {GH_AW_VERSION} --force")
         run(["gh", "aw", "compile"], cwd=tmp)
         for f in sorted(Path(tmp).rglob("*")):
             rel = f.relative_to(tmp).as_posix()
@@ -174,7 +180,8 @@ def codeowners(owner):
 
 def protection_body(owner):
     return {
-        "required_status_checks": {"strict": False, "contexts": [REQUIRED_CHECK]},
+        # Audit A7: the required check must come from GitHub Actions, not any App that can post a check named "test".
+        "required_status_checks": {"strict": False, "checks": [{"context": REQUIRED_CHECK, "app_id": ACTIONS_APP_ID}]},
         "enforce_admins": False,
         "required_pull_request_reviews": {"dismiss_stale_reviews": True, "require_code_owner_reviews": True,
                                           "require_last_push_approval": True, "required_approving_review_count": 1},
@@ -314,6 +321,8 @@ def diff_state(slug, repo, owner):
         cid = json.loads((SECRETS / "apps" / f"{app}.json").read_text())["client_id"]
         if vars_.get(f"{prefix}_APP_CLIENT_ID") != cid:
             changes.append(("variable", f"{prefix}_APP_CLIENT_ID", cid))
+    if vars_.get("DEFTFOLK_OWNER") != owner:  # the Engineer's own approval gate checks against it (audit A2)
+        changes.append(("variable", "DEFTFOLK_OWNER", owner))
     connected = os.environ.get("CONNECTED_REPOS", "").strip('"').split()
     if (not connected or connected[0] == slug) and not hq_issue(slug, owner):
         changes.append(("hq-issue", HQ_TITLE, "create and pin"))
@@ -343,7 +352,8 @@ def protection_matches(cur, owner):
         return False
     rev = cur.get("required_pull_request_reviews") or {}
     rest = cur.get("restrictions") or {}
-    return (REQUIRED_CHECK in ((cur.get("required_status_checks") or {}).get("contexts") or [])
+    checks = (cur.get("required_status_checks") or {}).get("checks") or []
+    return ({"context": REQUIRED_CHECK, "app_id": ACTIONS_APP_ID} in checks
             and rev.get("require_code_owner_reviews") and rev.get("require_last_push_approval")
             and rev.get("dismiss_stale_reviews") and rev.get("required_approving_review_count", 0) >= 1
             and [u["login"] for u in rest.get("users", [])] == [owner] and not rest.get("apps") and not rest.get("teams")
