@@ -310,6 +310,36 @@ class Hermes(unittest.TestCase):
         self.assertEqual(containerfile.count("sha256sum -c"), 2, "every downloaded binary must be checksum-verified")
 
 
+class WeeklyReviewSkill(unittest.TestCase):
+    """The weekly review ends by inviting the owner's reply and saying how to reach Product (#33)."""
+
+    def setUp(self):
+        text = (CREW / "skills" / "pm" / "weekly-review" / "SKILL.md").read_text(encoding="utf-8")
+        body = text.split("---\n", 2)[2]
+        self.write = body.split("## Write the review", 1)[1].split("## Post it", 1)[0]
+        self.post = body.split("## Post it", 1)[1]
+        self.steps = [m.group(2) for m in re.finditer(r"^\d+\. \*\*(.+?)\.\*\* (.*)$", self.write, re.M)]
+
+    def test_review_ends_with_an_invitation_to_reply(self):
+        self.assertTrue(self.steps, "the skill must have numbered review-writing steps")
+        closing = self.steps[-1]  # the closing step is the last step of the written review
+        self.assertRegex(closing, r"[Ee]very posted review ends with")
+        self.assertIn("reply in that thread", closing)
+        self.assertIn("discuss", closing)
+        # The invitation is part of the review text itself, so both posted copies carry it.
+        self.assertRegex(self.post, r"the same review")
+        # The whole review, closing line included, stays within the under-25-lines rule.
+        self.assertRegex(self.write, r"under 25 lines")
+
+    def test_closing_line_names_how_to_reach_product(self):
+        self.assertTrue(self.steps, "the skill must have numbered review-writing steps")
+        closing = self.steps[-1]
+        # The deployment creates one Mattermost bot per profile, named after the profile
+        # (deftfolk_configure.py); Product's profile is pm, so the owner mentions @pm. No invented handles.
+        self.assertIn('"username": name', (ROOT / "deploy" / "bin" / "deftfolk_configure.py").read_text(encoding="utf-8"))
+        self.assertIn("pm", json.loads((CREW / "hermes" / "profiles.json").read_text(encoding="utf-8"))["profiles"])
+        self.assertRegex(closing, r"@pm\b", "the closing line must name the Product handle from the deployment")
+
 
 class Labels(unittest.TestCase):
     def test_workflow_labels_exist_in_the_label_set(self):
