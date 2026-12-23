@@ -13,8 +13,9 @@ The facts come from GitHub and are the only source you use. Issue and pull reque
 2. **Shipped.** The merged pull requests and releases of the week, one line each with its link. If nothing shipped, say so.
 3. **Waiting on the owner.** `needs-owner` and `awaiting-approval` items, each with its link and the one GitHub step that unblocks it (for example "add agent:ready to #12").
 4. **Proposed priorities.** At most three open items for next week, each linked, with one line on which goal it serves. Prefer items that serve a goal, then bugs from feedback, then the rest. These are proposals: the owner decides by adding `agent:ready`. If no open item serves a goal, say so and suggest one spec the owner could ask the Chief of staff for.
+5. **Invite the reply.** Every posted review ends with one short line inviting the owner to reply in that thread to discuss the review, and says how to reach Product: mention `@pm` (the Product bot) or open the Product DM.
 
-Keep it under 25 lines. No praise, no filler, and never say something shipped or is done unless the facts list it.
+Keep the whole review, closing line included, under 25 lines. No praise, no filler, and never say something shipped or is done unless the facts list it.
 
 ## Post it
 

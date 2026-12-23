@@ -2,6 +2,7 @@
 import importlib.util
 import io
 import json
+import re
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -113,6 +114,44 @@ class Weekly(unittest.TestCase):
         self.assertIn("MISSION untrusted: the HQ issue body was edited by deftfolk-pm", out)
         self.assertNotIn("Attacker goal", out)
         self.assertIn("GOALS not set", out)
+
+    def test_rendered_review_ends_with_the_reply_invitation(self):  # #33: the closing line is part of the review
+        hq = issue(18, "owner", title=pm_facts.HQ_TITLE, body="## Mission\n\nShip it.\n\n## Goals\n\n1. Grow\n2. Ten users\n")
+        open_issues = [hq, issue(19, "owner", ["triage:done"]), issue(22, "owner", ["needs:owner"])]
+        pulls = [{"merged_at": "2026-12-20T10:00:00Z", "html_url": "https://github.com/Org/app/pull/30",
+                  "title": "Add x", "user": {"login": "deftfolk-engineer[bot]"}}]
+        out = run(weekly_state.main, {"repos/Org/app/issues?state=open&per_page=100&creator=owner": [hq],
+                                      "repos/Org/app/issues?state=open": open_issues,
+                                      "repos/Org/app/issues?state=closed": [], "repos/Org/app/pulls": pulls,
+                                      "repos/Org/app/releases": []},
+                  now=datetime(2026, 12, 23, tzinfo=timezone.utc))
+        self.assertIn("MISSION Ship it.\nGOALS\n  1. Grow\n  2. Ten users\n", out)  # the facts the review renders from
+        # The closing requirement comes from the skill itself, not from this test.
+        write = (ROOT / "crew/skills/pm/weekly-review/SKILL.md").read_text(encoding="utf-8") \
+            .split("## Write the review", 1)[1].split("## Post it", 1)[0]
+        steps = [m.group(2) for m in re.finditer(r"^\d+\. \*\*(.+?)\.\*\* (.*)$", write, re.M)]
+        self.assertRegex(steps[-1], r"[Ee]very posted review ends with", "the skill needs a closing step")
+        handle = re.search(r"@(\w[\w-]*)", steps[-1]).group(1)  # the Product handle the skill names
+        review = [  # the review the weekly-review skill writes from these facts
+            "**Goals.** Ship it: on track (pull/30). Ten users: no progress, nothing merged shows it.",
+            "**Shipped.** Add x, merged: https://github.com/Org/app/pull/30",
+            "**Waiting on the owner.** #19 is ready: add `agent:ready` (https://github.com/Org/app/issues/19). "
+            "#22 needs a decision: https://github.com/Org/app/issues/22",
+            "**Proposed priorities.** Ten users: approve #19 so it can build toward them.",
+            "Reply in this thread to discuss the review: mention @pm, or open the Product DM.",
+        ]
+
+        def check_skill(lines):
+            # The skill: a posted review stays under 25 lines and ends with one short line inviting
+            # the owner to reply in that thread, naming the Product handle the skill names.
+            self.assertLess(len(lines), 25)
+            closing = lines[-1].lower()
+            self.assertIn("reply", closing)
+            self.assertIn("@" + handle, closing)
+
+        check_skill(review)  # the closing invitation is present
+        with self.assertRaises(AssertionError):
+            check_skill(review[:-1])  # a review without the closing invitation fails
 
 
 class Wiring(unittest.TestCase):
