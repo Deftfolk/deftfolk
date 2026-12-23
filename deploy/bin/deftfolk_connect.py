@@ -317,7 +317,9 @@ def diff_state(slug, repo, owner):
         if not cur or cur["color"].lower() != spec["color"] or (cur.get("description") or "") != spec["description"]:
             changes.append(("label", name, spec))
     branch = repo["default_branch"]
-    files = {".github/CODEOWNERS": codeowners(owner), **compiled_workflows()}
+    files = {".github/CODEOWNERS": codeowners(owner), **compiled_workflows(),
+             # plain Actions workflows without a model, such as propose-draft (D-115)
+             **{f".github/workflows/{f.name}": f.read_text() for f in sorted((REPO / "crew/actions").glob("*.yml"))}}
     leaks = endpoint_leaks(files) if not repo.get("private") else []
     if leaks:  # D-113: outside the generated workflows, the model endpoint never reaches a public repository
         die(f"{slug} is public, and these files would publish the model endpoint: {', '.join(leaks[:3])}.")
@@ -350,7 +352,8 @@ def diff_state(slug, repo, owner):
 HQ_TITLE = "Deftfolk HQ"
 HQ_BODY = ("The owner's headquarters issue. The Chief of staff posts the daily needs-you brief here as comments "
            "(F6), and the PM posts the weekly plan and review (F11). Keep it open and pinned.\n\n"
-           "Edit the two sections below; the weekly review measures progress against them.\n\n"
+           "Mission and goals live in hq/goals.md once you merge them; ask the Chief of staff to draft them. "
+           "Until then, the two sections below are used.\n\n"
            "## Mission\n\n<one sentence: what this work is for>\n\n"
            "## Goals\n\n1. <up to three goals, each with how you will know it is met>\n")
 

@@ -12,6 +12,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import pm_facts as pf  # noqa: E402
 
 DAYS = 7
+GOALS_FILE = "hq/goals.md"
 MAX_BACKLOG = 30
 PLACEHOLDER = re.compile(r"^<.*>$")
 
@@ -78,9 +79,12 @@ def main(now=None):
     since = (now or datetime.now(timezone.utc)) - timedelta(days=DAYS)
     try:
         issue = hq(repos[0], owner)
-        others = sorted(pf.editors(repos[0], issue["number"]) - {owner}) if issue else []
-        mission, goals = mission_and_goals(issue["body"] if issue and not others else "")
+        merged = pf.merged_file(repos[0], GOALS_FILE)
+        others = [] if merged is not None or not issue else sorted(pf.editors(repos[0], issue["number"]) - {owner})
+        source = merged if merged is not None else (issue["body"] if issue and not others else "")
+        mission, goals = mission_and_goals(source)
         print(f"HQ {repos[0]}#{issue['number']}" if issue else "HQ none")
+        print(f"GOALS SOURCE {GOALS_FILE} (merged by the owner)" if merged is not None else "GOALS SOURCE the HQ issue")
         if others:  # someone else rewrote the owner's goals: do not steer the review by them
             print(f"MISSION untrusted: the HQ issue body was edited by {', '.join(others)}; ask the owner to check it")
         else:

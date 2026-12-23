@@ -154,6 +154,8 @@ def apply_job(profile, job, mm=None):
         flags += ["--monitor-script", job["monitor_script"]]
     if job.get("script"):
         flags += ["--script", job["script"]]
+    if job.get("repeat"):  # one-time jobs such as the welcome message
+        flags += ["--repeat", str(job["repeat"])]
     if job.get("no_agent"):  # D-114: script-only jobs post their output as is, with no model call
         flags += ["--no-agent"]
     for skill in job.get("skills", []):
@@ -168,6 +170,16 @@ def apply_job(profile, job, mm=None):
         time.sleep(2)
     jobs = dict((name, jid) for jid, name in re.findall(r"^\s*([0-9a-f]{8,})\s+\[[^\]]*\]\s*\n\s*Name:\s*(\S+)", listing, re.M))
     job_id = jobs.get(job["name"])
+    if job.get("repeat"):  # one-time jobs run once per install: never edited, never recreated
+        marker = f"/opt/data/profiles/{profile}/.once-{job['name']}"
+        done = subprocess.run(["podman", "exec", f"{POD}-hermes", "test", "-e", marker]).returncode == 0
+        if job_id or done:
+            print(f"deftfolk: one-time job {job['name']} for {profile} already scheduled or done")
+            return
+        hermes("-p", profile, "cron", "create", *flags, job["schedule"], job["prompt"])
+        as_root(f"touch {marker}; chown 10000:10000 {marker}", {})
+        print(f"deftfolk: scheduled one-time job {job['name']} for {profile}")
+        return
     if job_id:
         hermes("-p", profile, "cron", "edit", job_id, "--schedule", job["schedule"], "--prompt", job["prompt"], *flags)
         print(f"deftfolk: updated job {job['name']} for {profile}")

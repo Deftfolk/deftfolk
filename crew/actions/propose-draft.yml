@@ -1,0 +1,73 @@
+# Deftfolk: open a business draft as a pull request (D-115). No model runs here: the content comes from a crew
+# member, and this workflow only checks the path and opens the pull request. Only the owner can merge it.
+name: Propose draft
+run-name: "Draft ${{ inputs.path }}"
+on:
+  workflow_dispatch:
+    inputs:
+      path:
+        description: File under hq/ to create or replace, for example hq/goals.md
+        required: true
+        type: string
+      title:
+        description: Pull request title
+        required: true
+        type: string
+      content:
+        description: File content (Markdown)
+        required: true
+        type: string
+      persona:
+        description: Crew member proposing it (product, marketing, sales, chief-of-staff)
+        required: true
+        type: choice
+        options: [product, marketing, sales, chief-of-staff]
+permissions:
+  contents: read
+concurrency:
+  group: propose-draft-${{ github.run_id }}
+jobs:
+  propose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check the request
+        env:
+          DRAFT_PATH: ${{ inputs.path }}
+          DRAFT_TITLE: ${{ inputs.title }}
+        run: |
+          set -euo pipefail
+          case "$DRAFT_PATH" in hq/*.md) ;; *) echo "::error::drafts may only touch hq/*.md"; exit 1 ;; esac
+          case "$DRAFT_PATH" in *..*|*//*) echo "::error::invalid path"; exit 1 ;; esac
+          [ "${#DRAFT_TITLE}" -le 120 ] || { echo "::error::title too long"; exit 1; }
+      - id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.RELEASE_GROWTH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_GROWTH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-contents: write
+          permission-pull-requests: write
+      - name: Open the draft pull request
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          REPO: ${{ github.repository }}
+          BASE: ${{ github.event.repository.default_branch }}
+          DRAFT_PATH: ${{ inputs.path }}
+          DRAFT_TITLE: ${{ inputs.title }}
+          DRAFT_CONTENT: ${{ inputs.content }}
+          PERSONA: ${{ inputs.persona }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$DRAFT_CONTENT" > /tmp/draft.md
+          [ -s /tmp/draft.md ] || { echo "::error::empty draft"; exit 1; }
+          branch="draft/${PERSONA}/${RUN_ID}"
+          base_sha=$(gh api "repos/$REPO/git/ref/heads/$BASE" --jq .object.sha)
+          gh api "repos/$REPO/git/refs" -f ref="refs/heads/$branch" -f sha="$base_sha" >/dev/null
+          existing=$(gh api "repos/$REPO/contents/$DRAFT_PATH?ref=$branch" --jq .sha 2>/dev/null || true)
+          gh api -X PUT "repos/$REPO/contents/$DRAFT_PATH" -f message="Draft: $DRAFT_TITLE" -f branch="$branch" \
+            -f content="$(base64 -w0 /tmp/draft.md)" ${existing:+-f sha="$existing"} >/dev/null
+          gh pr create -R "$REPO" --base "$BASE" --head "$branch" --title "[draft] $DRAFT_TITLE" \
+            --body "Draft from the $PERSONA crew member. Edit it as you like; merging it approves it." --label "draft"

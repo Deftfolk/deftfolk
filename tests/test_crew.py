@@ -136,6 +136,14 @@ class Workflows(unittest.TestCase):
         self.assertIn("repositories: ${{ github.event.repository.name }}", job)
         self.assertEqual(re.findall(r"permission-([a-z-]+):\s*(\w+)", job), [("contents", "write")])
 
+    def test_drafts_only_touch_hq_and_run_no_model(self):  # D-115
+        text = (CREW / "actions" / "propose-draft.yml").read_text(encoding="utf-8")
+        self.assertIn('case "$DRAFT_PATH" in hq/*.md) ;; *) echo "::error::drafts may only touch hq/*.md"; exit 1 ;; esac', text)
+        self.assertRegex(text, re.compile(r"^permissions:\n  contents: read$", re.M), "writes go through the App only")
+        self.assertNotRegex(text, r"OPENAI|MODEL_API_KEY|engine:", "no model runs in the draft workflow")
+        for block in text.split("run: |")[1:]:
+            self.assertNotIn("${{", block.split("\n      - ")[0], "inputs reach scripts only through env")
+
     def test_no_endpoint_details_hard_coded(self):
         for path in self.files:
             text = path.read_text(encoding="utf-8")

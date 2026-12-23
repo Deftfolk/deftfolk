@@ -48,5 +48,9 @@
   "feedback:question": {
     "color": "d876e3",
     "description": "User feedback: a question that needs an answer"
+  },
+  "draft": {
+    "color": "c5def5",
+    "description": "Business draft from the crew; merging it approves it"
   }
 }

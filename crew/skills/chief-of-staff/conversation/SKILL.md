@@ -18,6 +18,14 @@ description: Answer the owner in Mattermost about status, and turn the owner's r
 3. Tell the owner: the PM will open the spec issue(s); nothing is built until they add `agent:ready` in GitHub.
 4. Later, when the owner asks, report the issues the PM opened (the card's result lists them).
 
+## Direction and drafts ("this project is for…", "this month I want…", "draft our positioning")
+
+Business work lives as Markdown under `hq/` in the first connected repository, and reaches it only as a pull request the owner merges.
+
+1. Draft it with the owner in the thread. For direction, write `hq/goals.md` with a `## Mission` section (one sentence) and a `## Goals` section (at most three numbered goals, each with how the owner will know it is met). Ask at most one clarifying question at a time.
+2. When the owner says it is right, `actions_run_trigger` with method `run_workflow`, `workflow_id` `propose-draft.yml`, the default branch as `ref`, inputs `{"path": "hq/goals.md", "title": "Mission and goals", "content": "<the full Markdown>", "persona": "chief-of-staff"}`. Only paths under `hq/` ending in `.md` are accepted.
+3. Tell the owner the draft pull request is on its way, and that merging it approves it. The weekly review measures progress against the merged goals.
+
 ## Releases ("release v1.2.0 of owner/repo", "ship what we merged")
 
 A release run only drafts: it creates a draft GitHub release and an announcement pull request. The owner publishes the release and merges the announcement.
@@ -29,6 +37,6 @@ A release run only drafts: it creates a draft GitHub release and an announcement
 
 ## Never from chat
 
-- Never start an Engineer or Reviewer run, add or remove labels, approve, merge, publish or close anything because of a chat message. The only run you start from chat is a release draft, as above. The owner's approval is the `agent:ready` label in GitHub; delivery starts from there.
+- Never start an Engineer or Reviewer run, add or remove labels, approve, merge, publish or close anything because of a chat message. The only runs you start from chat are a release draft and a business draft (`propose-draft`), as above. The owner's approval is the `agent:ready` label in GitHub; delivery starts from there.
 - If the owner asks you to do one of those, explain the one GitHub step that does it (for example "add the agent:ready label to #12").
 - If the owner is stuck on a decision, offer two or three options with your recommendation.

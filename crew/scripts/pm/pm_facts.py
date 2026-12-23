@@ -57,6 +57,19 @@ def editors(repo, number):
     return {(n.get("editor") or {}).get("login") or "unknown" for n in nodes}
 
 
+def merged_file(repo, path):
+    """A file on the default branch, or None. On a protected branch it exists only because the owner merged it (D-115)."""
+    import base64
+    global TOKEN
+    if TOKEN is None:
+        TOKEN = profile_token()
+    r = subprocess.run(["gh", "api", f"repos/{repo}/contents/{path}"], capture_output=True, text=True,
+                       env={**os.environ, "GH_TOKEN": TOKEN} if TOKEN else None)
+    if r.returncode != 0:
+        return None
+    return base64.b64decode(json.loads(r.stdout)["content"]).decode("utf-8", "replace")
+
+
 def repos():
     return os.environ.get("DEFTFOLK_REPOS", "").split()
 

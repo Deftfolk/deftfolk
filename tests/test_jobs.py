@@ -38,7 +38,7 @@ def run(main, responses, editors=("owner",), **kw):
         raise AssertionError(f"unexpected read {path}")
     out = io.StringIO()
     with mock.patch.object(pm_facts, "gh", gh), mock.patch.object(pm_facts, "gh_pages", gh), \
-            mock.patch.object(pm_facts, "editors", lambda r, n: set(editors)), \
+            mock.patch.object(pm_facts, "editors", lambda r, n: set(editors)), mock.patch.object(pm_facts, "merged_file", lambda r, p: None), \
             mock.patch.dict("os.environ", ENV), redirect_stdout(out):
         main(**kw)
     return out.getvalue()
@@ -97,7 +97,7 @@ class Weekly(unittest.TestCase):
                                       "repos/Org/app/issues?state=closed": [],
                                       "repos/Org/app/pulls": pulls, "repos/Org/app/releases": []},
                   now=datetime(2026, 12, 23, tzinfo=timezone.utc))
-        self.assertIn("HQ Org/app#18\nMISSION Ship it.\nGOALS\n  1. Grow\nWEEK since 2026-12-16", out)
+        self.assertIn("HQ Org/app#18\nGOALS SOURCE the HQ issue\nMISSION Ship it.\nGOALS\n  1. Grow\nWEEK since 2026-12-16", out)
         self.assertIn("pull/30", out)
         self.assertNotIn("pull/9", out)
         self.assertNotIn("pull/31", out)
@@ -288,3 +288,23 @@ class FrontDoor(unittest.TestCase):  # V2, D-114
         self.assertEqual(job["deliver"], "mattermost:crew")
         skill = (ROOT / "crew/skills/chief-of-staff/delivery-loop/SKILL.md").read_text()
         self.assertNotIn("- **Started**", skill, "#decisions holds only decisions")
+
+
+class MergedGoals(unittest.TestCase):  # D-115: merged hq/goals.md wins over the HQ issue
+    def test_merged_goals_file_is_used(self):
+        hq = issue(18, "owner", title=pm_facts.HQ_TITLE, body="## Mission\n\nOld.\n")
+        responses = {"repos/Org/app/issues?state=open&per_page=100&creator=owner": [hq], "repos/Org/app/issues": [],
+                     "repos/Org/app/pulls": [], "repos/Org/app/releases": []}
+
+        def gh(path):
+            return next(v for k, v in responses.items() if path.startswith(k))
+        out = io.StringIO()
+        with mock.patch.object(pm_facts, "gh", gh), mock.patch.object(pm_facts, "gh_pages", gh), \
+                mock.patch.object(pm_facts, "merged_file", lambda r, p: "## Mission\n\nShip weekly.\n\n## Goals\n\n1. Ten users\n"), \
+                mock.patch.object(pm_facts, "editors", lambda r, n: {"mallory"}), mock.patch.dict("os.environ", ENV), redirect_stdout(out):
+            weekly_state.main(now=datetime(2026, 12, 23, tzinfo=timezone.utc))
+        text = out.getvalue()
+        self.assertIn("GOALS SOURCE hq/goals.md (merged by the owner)", text)
+        self.assertIn("MISSION Ship weekly.", text)
+        self.assertIn("1. Ten users", text)
+        self.assertNotIn("untrusted", text)

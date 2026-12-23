@@ -98,6 +98,18 @@
           "deliver": "mattermost:crew",
           "catch_up": "off",
           "prompt": "Activity feed: post what the crew started, opened, merged and released."
+        },
+        {
+          "name": "welcome",
+          "schedule": "2m",
+          "repeat": 1,
+          "skills": [
+            "onboarding"
+          ],
+          "script": "brief_state.py",
+          "deliver": "mattermost",
+          "catch_up": "off",
+          "prompt": "Welcome the owner with the onboarding skill. The current facts follow."
         }
       ],
       "scripts_dir": "crew/scripts/chief-of-staff",
