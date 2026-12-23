@@ -191,6 +191,8 @@ class EndpointLeak(unittest.TestCase):  # owner rule: no model endpoint in a pub
             (Path(d) / "config/models.json").write_text(json.dumps(
                 {"model_host": "models.private-gateway.test", "builder_model": "vendor/team/models/m1"}))
             with mock.patch.object(connect, "DIR", Path(d)):
-                files = {"a.lock.yml": "allowDomains: models.private-gateway.test", "b.lock.yml": "model: vendor/team/models/m1",
-                         "c.lock.yml": "nothing here"}
-                self.assertEqual(connect.endpoint_leaks(files), ["a.lock.yml", "b.lock.yml"])
+                files = {".github/workflows/a.lock.yml": "allowDomains: models.private-gateway.test",
+                         ".github/CODEOWNERS": "vendor/team/models/m1", "docs/x.md": "models.private-gateway.test",
+                         "c.txt": "nothing here"}
+                self.assertEqual(connect.endpoint_leaks(files), [".github/CODEOWNERS", "docs/x.md"],
+                                 "only generated workflow files may carry the endpoint (D-113)")

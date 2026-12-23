@@ -146,7 +146,10 @@ def endpoint_leaks(files):
     needles = {models.get("model_host", "")} | {v.rsplit("/", 1)[0] + "/" for k, v in models.items()
                                                   if k.endswith("_model") and "/" in str(v)}
     needles = {n for n in needles if len(n) >= 8 and n not in ("your-endpoint.example", "your-provider/")}
-    return sorted(name for name, text in files.items() if any(n in text for n in needles))
+    # D-113: the generated workflow files may carry the endpoint (gh-aw compiles it into its firewall and engine
+    # settings); any other file may not. Keys never appear anywhere: they travel only as GitHub secrets.
+    return sorted(name for name, text in files.items()
+                  if not name.startswith(".github/workflows/") and any(n in text for n in needles))
 
 
 def requested_app_permissions(lock):
@@ -316,9 +319,8 @@ def diff_state(slug, repo, owner):
     branch = repo["default_branch"]
     files = {".github/CODEOWNERS": codeowners(owner), **compiled_workflows()}
     leaks = endpoint_leaks(files) if not repo.get("private") else []
-    if leaks:  # owner rule: the model endpoint never reaches a public repository (gh-aw compiles it into the lock files)
-        die(f"{slug} is public, and the compiled workflows would publish the model endpoint in {', '.join(leaks[:3])}. "
-            "Use a private repository, or put an endpoint you are willing to show in config/models.json.")
+    if leaks:  # D-113: outside the generated workflows, the model endpoint never reaches a public repository
+        die(f"{slug} is public, and these files would publish the model endpoint: {', '.join(leaks[:3])}.")
     for path, text in files.items():
         cur = remote_file(slug, path, branch)
         same = lock_is_current(cur, text) if path.endswith(".lock.yml") else cur == text
