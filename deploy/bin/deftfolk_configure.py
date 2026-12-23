@@ -100,6 +100,9 @@ def configure_hermes():
             hermes(*h, "platforms.mattermost.enabled", "true")
             # V2: #decisions holds only decisions, so no "gateway online / shutting down" pings there (D-114).
             hermes(*h, "platforms.mattermost.gateway_restart_notification", "false")
+            # Answers only: tool-by-tool progress and mid-turn narration stay out of the channels (D-114).
+            hermes(*h, "display.platforms.mattermost.tool_progress", "off")
+            hermes(*h, "display.platforms.mattermost.interim_assistant_messages", "false")
             channel = mm.get(f"MM_CHANNEL_{spec.get('mattermost_home_channel', '').upper()}", "")
             lines.update({"MATTERMOST_URL": "http://127.0.0.1:8065", "MATTERMOST_TOKEN": mm[f"MM_TOKEN_{var}"],
                           "MATTERMOST_ALLOWED_USERS": mm["MM_OWNER_ID"], "MATTERMOST_REQUIRE_MENTION": "true",

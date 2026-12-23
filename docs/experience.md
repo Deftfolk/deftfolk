@@ -183,11 +183,11 @@ Two things must change first:
 
 | Journey | Persona | Skill | Status |
 |---|---|---|---|
-| J0 first run | Chief of staff | `onboarding` | **Missing** |
-| J1 direction | Product | `set-direction` (draft mission and goals for the owner to commit) | **Missing** |
+| J0 first run | Chief of staff | `onboarding` | Exists |
+| J1 direction | Chief of staff | `conversation` (drafts `hq/goals.md` through `propose-draft`; merging approves it) | Exists; proven live (Deftfolk #29) |
 | J2 request to spec | Chief of staff, Product | `conversation`, `write-spec` | Exists |
-| J2 spec ready → owner | Chief of staff | `delivery-loop` (spec-ready notice) | **Missing** |
-| J2 build to merge | Chief of staff | `delivery-loop` | Exists; route progress to #crew |
+| J2 spec ready → owner | Chief of staff | `delivery-loop` (spec-ready notice) | Exists (D-114) |
+| J2 build to merge | Chief of staff | `delivery-loop`, `activity_feed.py` (progress to #crew) | Exists (D-114) |
 | J2b owner issue to spec | Product | `write-spec` (from an issue, not only a card) | **Missing** |
 | J3 status | Chief of staff | `conversation`, `needs-you-brief` | Exists |
 | J4 feedback | Product | `feedback-triage` | Exists; live test pending |
@@ -195,15 +195,15 @@ Two things must change first:
 | J6 weekly | Product | `weekly-review` | Exists; invite the reply |
 | J7 stuck | Chief of staff | `delivery-loop` (options per situation) | **Partial** |
 | J8 stop | Owner | CLI | Exists; chat path open |
-| J9 research | Product | `deep-research` (Researcher profile) | **Missing** |
+| J9 research | Researcher | `deep-research` (Researcher profile, D-116) | **Partial**: nothing yet routes the owner's question to the Researcher or turns its brief into a draft |
 | J10 marketing | Marketing | `positioning`, `launch-plan`, `announce` | **Missing** |
 | J11 sales | Sales | `ideal-customer`, `pipeline`, `outreach-draft` | **Missing** |
 
 ## What to build next, in order
 
 1. **Customer zero prerequisites:** repository visibility or plan, and running the crew from a release.
-2. **The front door:** the #decisions vs #crew split, the one-shape decision posts, and the spec-ready notice (J2).
-3. **J0 and J1:** onboarding and set-direction, so the first hour feels like meeting a crew, not configuring one.
+2. ~~**The front door:** the #decisions vs #crew split, the one-shape decision posts, and the spec-ready notice (J2).~~ Done (D-114).
+3. ~~**J0 and J1:** onboarding and set-direction, so the first hour feels like meeting a crew, not configuring one.~~ Done (D-115).
 4. **The business side:** the HQ repository, Product's research (J9), then Marketing (J10) and Sales (J11).
 5. **J2b and J7:** specs from owner issues, and option sets for stuck work.
 6. Then dogfood for two weeks on Deftfolk's own backlog, measure, and only then return to S8.
