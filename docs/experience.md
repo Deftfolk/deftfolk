@@ -114,7 +114,7 @@ Support: `feedback-triage`, `conversation`. Live test pending (AT-17).
 
 Start: Mattermost ("release v1.2.0").
 
-Support: `conversation` (release section), Release workflow. **#decisions:** "Draft release and announcement ready: [release] [PR]". Proven live (AT-10). **Next:** the announcement moves to Marketing, and Sales drafts a note to each prospect who asked for what shipped.
+Support: `conversation` (release section), Release workflow. **#decisions:** "Draft release and announcement ready: [release] [PR]". Proven live (AT-10). **Next:** after the owner publishes, the Chief of staff offers a Marketing launch post (`announce`, J10); the release run's own announcement pull request remains until the two are merged into one path. Sales drafts a note to each prospect who asked for what shipped.
 
 ### J6 Weekly plan
 
@@ -154,11 +154,12 @@ Support: none yet. **Gap:** live test of the Researcher profile, and the researc
 
 Start: Mattermost ("we need a landing page", "plan the launch"), or a release (J5).
 
-1. Marketing drafts positioning, page copy, a launch plan or a post, grounded in the HQ goals, research briefs and what actually shipped.
-2. The draft arrives as a pull request to the HQ or site repository. **#decisions:** "Draft ready: launch post for v1.2 [PR]".
-3. The owner edits and merges, then publishes it themselves.
+1. The Chief of staff reads the source files (`hq/goals.md`, the README, the merged positioning, the release notes) and opens a `Marketing:` card with them.
+2. Marketing (a low-trust Hermes profile with no GitHub, board, memory or web tools, D-121) drafts positioning, a launch plan or a launch post, grounded only in that material.
+3. The Chief of staff relays the draft verbatim through `propose-draft` (`persona: marketing`), so it arrives as a pull request under `hq/marketing/`. **#decisions:** "Draft ready: launch post for v1.2 [PR]".
+4. The owner edits and merges, then publishes it themselves.
 
-Support: none yet. **Gap:** the Marketing persona and its `positioning`, `launch-plan` and `announce` skills.
+Support: the Marketing profile and its `positioning`, `launch-plan` and `announce` skills; `conversation` (Marketing drafts section). Conformance-tested offline; live test pending. **Gap:** website and page copy in a site repository (drafts reach only `hq/` today), and an automatic "draft ready" notice when the card completes (the Chief of staff checks the card when the owner next writes).
 
 ### J11 Find and keep customers (sales)
 
@@ -196,7 +197,7 @@ Two things must change first:
 | J7 stuck | Chief of staff | `delivery-loop` (options per situation) | **Partial** |
 | J8 stop | Owner | CLI | Exists; chat path open |
 | J9 research | Researcher | `deep-research` (Researcher profile, D-116) | **Partial**: nothing yet routes the owner's question to the Researcher or turns its brief into a draft |
-| J10 marketing | Marketing | `positioning`, `launch-plan`, `announce` | **Missing** |
+| J10 marketing | Marketing (low-trust profile, D-121), Chief of staff | `positioning`, `launch-plan`, `announce`; `conversation` relays drafts through `propose-draft` | Exists; live test pending |
 | J11 sales | Sales | `ideal-customer`, `pipeline`, `outreach-draft` | **Missing** |
 
 ## What to build next, in order

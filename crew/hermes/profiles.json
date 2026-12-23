@@ -61,6 +61,7 @@
         "get_commit",
         "list_commits",
         "get_label",
+        "get_file_contents",
         "get_latest_release",
         "get_release_by_tag"
       ],
@@ -215,6 +216,29 @@
         "SEARXNG_URL": "http://127.0.0.1:8888"
       },
       "_comment": "Low-trust profile (D-116): reads the web, so it holds no GitHub, board or memory tools. It answers research cards from the Chief of staff with the deep-research skill."
+    },
+    "marketing": {
+      "persona": "crew/personas/marketing/SOUL.md",
+      "model": {
+        "provider": "custom",
+        "base_url": "{{model_base_url}}",
+        "key_env": "DEFTFOLK_MODEL_API_KEY",
+        "default": "{{coordinator_model}}",
+        "context_length": 131072,
+        "extra_body": {
+          "reasoning_effort": "low"
+        },
+        "fallback": "{{coordinator_fallback_model}}"
+      },
+      "toolsets": [
+        "skills",
+        "todo"
+      ],
+      "plugins": [],
+      "skills_writable": false,
+      "github_app": null,
+      "github_tools": [],
+      "_comment": "Low-trust profile (D-121): drafts only, so it holds no GitHub, board, memory or web tools. It answers Marketing cards from the Chief of staff with the positioning, launch-plan and announce skills; the Chief of staff proposes the draft under hq/marketing/ through propose-draft, and the owner approves it by merging and publishes it."
     }
   },
   "_comment_config": "profiles.<name>.config: extra `hermes config set` keys. cron.preflight is off for the Chief of staff because the shared gateway's preflight reads the default profile's Mattermost connection, not the job profile's (D-100); deftfolk configure checks the model key and skills instead."

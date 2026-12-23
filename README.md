@@ -35,7 +35,7 @@ Two sides, joined by two handoffs. The **business side** works out what is worth
 |---|---|---|---|
 | Both | **Chief of staff** | Your single point of contact. Routes what you ask to the right side, follows it through, briefs you daily, escalates with options | Working |
 | Business | **Product** | Researches whether an idea is worth building, writes clear specs, sorts user feedback, runs the weekly review against your goals | Working; research coming next |
-| Business | **Marketing** | Positioning, website copy, launch plans and announcements, as drafts you publish | Planned |
+| Business | **Marketing** | Positioning, launch plans and release announcements, as drafts you merge and publish | Built; live test pending |
 | Business | **Sales** | Who to sell to, a pipeline of prospects, outreach and follow-up drafts you send | Planned |
 | Engineering | **Engineer** | Builds one approved change at a time, with tests | Working |
 | Engineering | **Reviewer** | Checks each change independently, on a different vendor's model. Cannot approve | Working |
