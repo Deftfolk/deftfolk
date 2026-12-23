@@ -1,20 +1,20 @@
 # Deftfolk product definition
 
-Status: draft for owner review (G0). Decisions are in [decisions.md](decisions.md); the system is in [architecture.md](architecture.md).
+Status: draft for owner review (G0). Decisions are in [decisions.md](decisions.md); the system is in [architecture.md](architecture.md); what using it is like is in [experience.md](experience.md).
 
 ## Problem
 
-A solo builder with several repositories spends the day coordinating AI tools instead of shipping. They triage issues, prompt agents, watch sessions, check output nobody else reviewed and track what is in progress. Agents can write code, but nobody runs the process, so the owner is the bottleneck and the only connection between the pieces.
+A builder working alone has two jobs: running the business around what they make, and making it. They research what is worth building, position it, find and talk to customers, write the launch, answer users, and also specify, build, review and ship. AI tools help with pieces, but nobody runs the whole loop, so the owner is the bottleneck and the only connection between the pieces. Most agent products automate only the engineering half.
 
 ## User
 
-One **owner**: a developer or solo builder with GitHub repositories and access to models (a subscription, API keys or a local model), working on a Mac. There is no second person (D-03).
+One **owner**: a builder with something to sell and GitHub repositories to build it in, access to models (a subscription, API keys or a local model), working on a Mac. There is no second person (D-03).
 
 ## Promise
 
-> You decide; the crew does the rest. Work moves from idea to a reviewed, released change without you coordinating it, and nothing important happens without your approval.
+> A business crew works out what is worth doing and tells the world; an engineering crew builds and ships it. You talk to them in chat and approve what matters.
 
-Deftfolk is **the crew you own and control**. It runs on your Mac mini with any model, and GitHub enforces your authority.
+Deftfolk is **the crew you own and control**. It runs on your Mac with any model, and GitHub enforces your authority on both sides: business work and code are drafts until you merge them.
 
 ## Rules that hold everywhere
 
@@ -24,46 +24,38 @@ Deftfolk is **the crew you own and control**. It runs on your Mac mini with any 
 4. **Built from existing tools**: configuration, not new services.
 5. **Better models before more agents**, and no process for its own sake.
 
-## The delivery flow
+## The loop: two sides, two handoffs
 
 ```
-Owner sets direction
-  → Discover · Hear users → Define → Owner approves → Plan → Build → Test/Secure → Review
-  ← Learn ← Support ← Launch ← Release ← Owner merges ←───────────────────────────────┘
+ BUSINESS      Decide → Research ─┐                    ┌─→ Launch → Sell → Learn ─┐
+                  ▲            the spec           the release                    │
+                  │               ▼                    │                         │
+ ENGINEERING      │             Build → Review → Merge → Release                 │
+                  └──────────────────── decide again ◄──────────────────────────┘
 ```
 
-| # | Step | Persona | Kind | v1 |
-|---|---|---|---|---|
-| 1 | Direction: mission, goals, priorities | Owner | Human | ✅ |
-| 2 | Discover the market | Research analyst | Bot | later |
-| 3 | Hear users: classify feedback, link duplicates, draft replies | PM | Bot | ✅ |
-| 4 | Define: problem, acceptance criteria, size, priority | PM | Bot | ✅ |
-| 5 | Approve work (`agent:ready`) | Owner | Human | ✅ |
-| 6 | Design for large or cross-cutting work | Architect | Worker | later (large work goes to the owner) |
-| 7 | Plan: break down, assign, follow through, limits | Chief of staff (coordinator) | Bot | ✅ |
-| 8 | Build: pull request with tests | Engineer | Worker | ✅ |
-| 9 | Test | CI | Automatic | ✅ |
-| 10 | Secure: dependency, secret and code scanning | GitHub scanners | Automatic | ✅ (subject to plan, A-27) |
-| 11 | Review against the acceptance criteria | Reviewer (other vendor) | Worker | ✅ |
-| 12 | Merge | Owner | Human | ✅ |
-| 13 | Release: draft notes and version; deploy through the product's own pipeline after owner approval | Release & Growth | Worker | ✅ |
-| 14 | Launch: announcement drafts as pull requests | Release & Growth | Worker | ✅ |
-| 15 | Operate: incidents and diagnosis | SRE | Bot | later |
-| 16 | Learn: brief, weekly review against goals, spend | Chief of staff | Bot | ✅ |
+- **Business to engineering: the spec.** "This is worth building; here is how we will know it works." Product writes it from research and evidence; the owner approves it with `agent:ready`.
+- **Engineering to business: the release.** "It shipped; now tell people and learn from them." Release drafts the release; Marketing drafts the launch; Sales tells the prospects who asked for it.
 
-The **critical path** is steps 4 → 5 → 7 → 8 → 9/10 → 11 → 12 → 13, with step 16 so the owner never tracks work alone. Steps 3 and 14 turn the code loop into a product loop.
+The owner sets direction and approves at both handoffs. The Chief of staff runs the week across both sides.
 
-## The v1 crew
+## The crew
 
-| Member | Kind | Steps | Harness |
-|---|---|---|---|
-| Owner | Human | 1, 5, 12, deployment approval | GitHub, Mattermost, optional Orca |
-| Chief of staff | Bot, the coordinator | 7, 16, shared limits | Hermes profile and Kanban orchestrator |
-| PM | Bot, a specialist | 3, 4 | Hermes profile |
-| Engineer | Worker | 8 | gh-aw with Pi |
-| Reviewer | Worker | 11 | gh-aw with Codex, model from another vendor |
-| Release & Growth | Worker | 13, 14 | gh-aw with Pi, started by the coordinator; writes only through safe outputs |
-| Automatic | — | 9, 10, limits | GitHub Actions, scanners, caps |
+| Side | Member | Responsible for | Works in | Kind | v1 |
+|---|---|---|---|---|---|
+| — | **Owner** (human) | Direction (mission, goals), approving specs and drafts, merging, publishing, anything that speaks or spends for the business | Mattermost, GitHub | Human | ✅ |
+| Both | **Chief of staff** | The owner's single point of contact. Routes requests to the right side, follows work through, daily brief, escalation with options | Mattermost, board | Bot (Hermes) | ✅ |
+| Business | **Product** | Research (proposals from the owner, engineering and users), strategy and priorities, specs, user feedback, the weekly review against the goals | HQ repository, product repositories (issues) | Bot (Hermes) + research worker (Deep Agents) | ✅ (research: next) |
+| Business | **Marketing** | Positioning and messaging, website and README copy, content calendar, launch plans, announcements | HQ and site repositories (drafts as pull requests) | Bot | next |
+| Business | **Sales** | Ideal customer profile, prospect research from public sources, the pipeline, outreach and follow-up drafts. Never sends anything | HQ repository (private) | Bot | next |
+| Engineering | **Engineer** | One approved issue at a time as a pull request with tests | Product repositories | Worker (gh-aw) | ✅ |
+| Engineering | **Reviewer** | Independent review against the acceptance criteria, on another vendor's model; cannot approve | Product repositories | Worker (gh-aw) | ✅ |
+| Engineering | **Release** | Draft release with notes from the merged pull requests | Product repositories | Worker (gh-aw) | ✅ |
+| — | Automatic | CI, scanners, limits | GitHub | Automatic | ✅ |
+
+**Where business work lives.** A private **HQ repository** holds the business side's record as plain Markdown: mission and goals, research briefs, positioning, the content calendar, the sales pipeline, the weekly reviews. Business agents propose changes as pull requests; the owner approves by merging, exactly like code. Anything that speaks to the outside world (a post, an email, a reply) is a draft the owner sends.
+
+**Research.** Product researches before it specifies. A proposal, from the owner in chat, from the Engineer or Reviewer ("this could be a feature"), or from a cluster of user feedback, becomes a research card. A [Deep Agents](https://github.com/langchain-ai/deepagents) worker runs it in an isolated container with web search and the model endpoint, and nothing else: no GitHub write access, no secrets beyond its model and search keys. It returns a brief (the problem and evidence, who has it, alternatives and competitors, value, effort and risks, and a recommendation: build, not now, or no). Product turns a "build" into a spec for the owner to approve. Web content is untrusted input; the brief is a draft.
 
 ## v1 features
 
@@ -83,18 +75,21 @@ Each feature exists because a flow step or a rule needs it. "Done when" is the a
 | F10 | Bring your own models | Works with an OpenAI-compatible endpoint reachable from GitHub. Builder and reviewer models are configured separately, from different model families where possible. A native local model can serve the Hermes profiles |
 | F11 | Weekly plan and review | The owner sets a mission and up to three goals. A weekly review reports progress and proposes priorities across repositories |
 | F12 | User feedback into the backlog | Feedback in issues and discussions is classified and linked, with draft replies for the owner to post |
-| F13 | Ship, then tell | Each release gets drafted notes and an announcement pull request. The owner publishes |
+| F13 | Ship, then tell | Each release gets drafted notes (Release) and an announcement (Marketing). The owner publishes |
 | F14 | Spend in view | Spend and runs per persona appear in the brief, with an alert near each cap |
 | F15 | Long-running work | Investigations and multi-step work run as linked cards, with ledgers and progress updates |
 | F16 | Recovery | The board and service data are backed up nightly off the machine, and a documented restore takes under an hour |
+| F17 | Research before building | A proposal from the owner, engineering or users becomes a sourced research brief with a recommendation, in the HQ repository, before any spec is written |
+| F18 | Marketing drafts | Positioning, website copy and a launch plan exist as drafts in the HQ or site repository; each release gets a launch post draft. The owner publishes |
+| F19 | Sales pipeline | An ideal customer profile and a pipeline of prospects from public sources live in the private HQ repository, with outreach and follow-up drafts. Nothing is sent by an agent |
 
 ## After v1
 
 | Deferred | Reason |
 |---|---|
-| Research analyst, Architect, SRE, separate Support bot | Personas, not stack. They fit the architecture as more profiles or workflows. |
+| Architect, SRE, separate Support bot | Personas, not stack. They fit the architecture as more profiles or workflows. |
 | Front desk (AgentRB) | Faces the public, so it needs its own trust boundary. |
-| Sales outreach, bookkeeping, legal | Speak for the owner or move money. They need strong safeguards and a durable engine for actions outside GitHub. |
+| Sending outreach, bookkeeping, legal | Sending speaks for the owner and money moves need strong safeguards and a durable engine outside GitHub. Sales and Marketing draft; the owner sends. |
 | Email and social integrations | New channels bring new risks. |
 | Earned autonomy (work without explicit approval) and auto-merge | Need measured evidence first. |
 | Multiplayer | Single owner (D-03). |

@@ -2,7 +2,7 @@
 
 **Your own crew of AI agents, for everything it takes to run what you build.**
 
-Deftfolk gives one person a small, capable crew: a chief of staff, a product manager, an engineer, an independent reviewer and a release and growth lead. You tell them what you want in chat. They turn it into work, do it, check each other, and come back only when they need your decision. Nothing important happens without your approval.
+Deftfolk gives one person a small, capable crew for both halves of the work: a business side (product, marketing, sales) that works out what is worth doing and tells the world, and an engineering side (engineer, reviewer, release) that builds and ships it, with a chief of staff running the week. You tell them what you want in chat. They turn it into work, do it, check each other, and come back only when they need your decision. Nothing important happens without your approval.
 
 It runs on a Mac you own, with the AI models you choose, and uses GitHub as the record of everything the crew does.
 
@@ -19,6 +19,7 @@ You talk to your crew in **Mattermost**, you decide in **GitHub**, and you never
 - **"We need a way to export reports."** The chief of staff picks it up and the product manager writes it up as a clear spec with testable criteria. It shows up in your brief, ready for you to approve (a direct *spec ready* message is coming next).
 - **You approve it** with one label in GitHub. The engineer builds it with tests; a reviewer running on a different company's model checks every criterion. If something fails, they fix it between themselves.
 - **"Ready to merge"** arrives with the evidence. You merge. Done.
+- **"Should we add team accounts?"** Product researches it (who needs it, how others do it, effort and risk) and comes back with a sourced recommendation, before anyone writes code *(coming next)*.
 - **"What's blocked?"** gets a straight answer with links, any time.
 - **A user reports a bug.** The product manager sorts it, links related issues and drafts a reply for you to post.
 - **"Release v1.2."** You get a draft release and an announcement ready to publish.
@@ -28,15 +29,19 @@ The goal is that your Mattermost inbox (`#decisions`) holds only things that nee
 
 ## The crew
 
-| Member | What they do for you | Where you meet them |
-|---|---|---|
-| **Chief of staff** | Your single point of contact. Turns requests into work, follows it to the end, briefs you daily, escalates with options | Chat (direct messages, `#decisions`) |
-| **Product manager** | Turns ideas and user feedback into clear specs, drafts replies to users, runs the weekly review against your goals | Chat (`#decisions`) |
-| **Engineer** | Builds one approved change at a time, with tests | GitHub pull requests |
-| **Reviewer** | Checks each change independently, on a different vendor's model. Cannot approve | GitHub reviews |
-| **Release & growth** | Drafts release notes and announcements | GitHub releases and pull requests |
+Two sides, joined by two handoffs. The **business side** works out what is worth doing and tells the world. The **engineering side** builds it and ships it. The **spec** carries work from business to engineering; the **release** carries it back.
 
-More roles fit the same pattern later: research, design, operations, support. See [the product definition](docs/product.md).
+| Side | Member | What they do for you | Status |
+|---|---|---|---|
+| Both | **Chief of staff** | Your single point of contact. Routes what you ask to the right side, follows it through, briefs you daily, escalates with options | Working |
+| Business | **Product** | Researches whether an idea is worth building, writes clear specs, sorts user feedback, runs the weekly review against your goals | Working; research coming next |
+| Business | **Marketing** | Positioning, website copy, launch plans and announcements, as drafts you publish | Planned |
+| Business | **Sales** | Who to sell to, a pipeline of prospects, outreach and follow-up drafts you send | Planned |
+| Engineering | **Engineer** | Builds one approved change at a time, with tests | Working |
+| Engineering | **Reviewer** | Checks each change independently, on a different vendor's model. Cannot approve | Working |
+| Engineering | **Release** | Drafts release notes from what merged | Working |
+
+Business work lives as plain documents in a private HQ repository and arrives as drafts, so you approve it the same way as code: by merging. Nothing that speaks for you, such as a post, an email or a reply, is sent by an agent.
 
 ## You stay in charge
 
@@ -66,8 +71,9 @@ deploy/bin/deftfolk backup | restore   # encrypted backups
 
 Deftfolk is mostly configuration of proven open-source tools, with a small amount of glue:
 
-- [Hermes Agent](https://github.com/NousResearch/hermes-agent) runs the chief of staff and product manager, their schedules and the work board.
+- [Hermes Agent](https://github.com/NousResearch/hermes-agent) runs the chief of staff and the business crew, their schedules and the work board.
 - [GitHub Agentic Workflows](https://github.com/github/gh-aw) runs the engineer, reviewer and release lead in sandboxed GitHub Actions.
+- [Deep Agents](https://github.com/langchain-ai/deepagents) will run Product's research, in an isolated container (planned).
 - [Mattermost](https://mattermost.com) is the chat, self-hosted.
 - GitHub holds the record and enforces your authority. Podman runs it all on your Mac; restic keeps encrypted backups.
 

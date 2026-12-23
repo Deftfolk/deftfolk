@@ -27,24 +27,26 @@ Few places, each with one meaning.
 | Place | Meaning | Who posts | Owner habit |
 |---|---|---|---|
 | **DM with the Chief of staff** | The front door. Conversations, requests, questions | Owner and Chief of staff | Start everything here |
-| **#decisions** | The inbox: only things that need the owner | Chief of staff, PM | Keep notifications on. Empty means nothing needs you |
-| **#crew** | The activity feed: started, shipped, FYI | Chief of staff, PM | Muted; glance when curious |
-| **DM with the PM** | Optional product conversations (shape an idea, refine a spec) | Owner and PM | Only when the owner wants to think out loud about product |
+| **#decisions** | The inbox: only things that need the owner | Chief of staff, Product, Marketing, Sales | Keep notifications on. Empty means nothing needs you |
+| **#crew** | The activity feed: started, shipped, FYI | Chief of staff, business crew | Muted; glance when curious |
+| **DM with Product, Marketing or Sales** | Optional conversations with a business persona (shape an idea, a launch, a pitch) | Owner and that persona | Only when the owner wants to think something through |
 
 Every #decisions post follows one shape: **what** (one line), **why it needs you**, **one link**, and **what happens if you do nothing**. A post that does not need the owner goes to #crew.
 
 ## The personas
 
-The owner meets two of them in conversation. The other three are workers the owner sees only through their results in GitHub; the Chief of staff speaks for them.
+Two sides, joined by the spec and the release (see [product.md](product.md)). The owner talks to the Chief of staff, which routes to either side; the business personas post their drafts to #decisions, and the engineering workers are seen only through their results in GitHub.
 
 | Persona | Role | Responsible for | Not responsible for | Where the owner meets it | Voice |
 |---|---|---|---|---|---|
 | **Owner** (human) | Decides | Direction (mission, goals), approving work, merging, publishing, limits | Coordinating, chasing, checking agent output line by line | — | — |
 | **Chief of staff** | The front door and coordinator | Understanding requests, routing them, following work to the end, the daily brief, escalating with options, starting a release draft when asked | Specs, code, reviews, any authority | DM (always), #decisions, #crew | Short, factual, always with links and evidence |
-| **PM** | Product judgement | Turning requests and feedback into testable specs, triaging outside feedback with draft replies, the weekly plan and review against the goals | Building, approving, replying to users in public | #decisions (specs ready, feedback, weekly review), optional DM | Clear and user-centred; proposes, never decides |
+| **Product** (business side) | Product judgement and research | Researching proposals (from the owner, engineering and users) with a Deep Agents worker, turning evidence into testable specs, triaging outside feedback with draft replies, the weekly plan and review against the goals | Building, approving, replying to users in public | #decisions (research briefs, specs ready, feedback, weekly review), optional DM | Evidence first; proposes, never decides |
 | **Engineer** (worker) | Builds | One approved issue at a time as a pull request with tests; fixes when asked | Choosing work, merging | GitHub pull requests | Pull request descriptions |
 | **Reviewer** (worker) | Checks independently | Judging each acceptance criterion with evidence, on a different vendor's model | Approving, fixing | GitHub reviews | Verdict with file-and-line evidence |
-| **Release & Growth** (worker) | Ships, then tells | Draft release notes and an announcement pull request | Publishing | GitHub releases and pull requests | Plain, no hype, only what merged |
+| **Release** (engineering worker) | Ships | Draft release notes from the merged pull requests | Publishing, announcing | GitHub releases | Plain, only what merged |
+| **Marketing** (business side) | Tells the world | Positioning and messaging, website and README copy, content calendar, launch plans, the announcement for each release | Publishing, posting, spending | #decisions (drafts ready), drafts as pull requests to the HQ or site repository | Clear, specific, no hype |
+| **Sales** (business side) | Finds and keeps customers | Ideal customer profile, prospect research from public sources, the pipeline, outreach and follow-up drafts, telling prospects when what they asked for ships | Sending anything, promising features, prices or dates | #decisions (follow-ups due, drafts ready), the private HQ repository | Personal, concise, never pushy |
 
 ## Journeys
 
@@ -64,8 +66,8 @@ Support: bring-up skill. **Gap:** no first-run greeting or onboarding conversati
 
 Start: Mattermost DM ("this project is for…", "this month I want…").
 
-1. The Chief of staff hands the conversation to the PM, who drafts a mission and up to three goals in the thread.
-2. The owner puts them into the HQ issue in GitHub. Only the owner's edits count (D-108), so the PM drafts and the owner commits.
+1. The Chief of staff hands the conversation to Product, which drafts a mission and up to three goals in the thread.
+2. The owner puts them into the HQ issue in GitHub. Only the owner's edits count (D-108), so Product drafts and the owner commits.
 3. The weekly review measures progress against them from then on.
 
 Support: `weekly-review` reads goals. **Gap:** no skill to draft direction from a conversation; today the owner must know to edit the HQ issue.
@@ -74,8 +76,8 @@ Support: `weekly-review` reads goals. **Gap:** no skill to draft direction from 
 
 Start: Mattermost DM ("we need X").
 
-1. The Chief of staff restates it and hands it to the PM (`conversation` skill, Spec card).
-2. The PM opens a spec issue (`write-spec`).
+1. The Chief of staff restates it and hands it to Product (`conversation` skill, Spec card).
+2. Product opens a spec issue (`write-spec`).
 3. **#decisions:** "Spec ready: X. Approve to build: [issue]". The owner adds `agent:ready` in GitHub.
 4. Engineer builds, Reviewer reviews, the Chief of staff follows up (`delivery-loop`). Progress goes to **#crew**.
 5. **#decisions:** "Ready to merge: X, tests and review passed: [PR]". The owner merges in GitHub.
@@ -87,7 +89,7 @@ Support: `conversation`, `write-spec`, `delivery-loop`. **Gaps:** step 3 does no
 
 Start: GitHub. The owner opens a rough issue directly, for example from the GitHub app on the phone.
 
-1. The PM picks it up and turns it into a spec in place (criteria, size, priority, `triage:done`).
+1. Product picks it up and turns it into a spec in place (criteria, size, priority, `triage:done`).
 2. Then J2 from step 3.
 
 Support: none. **Gap:** owner-written issues are ignored by the feedback job by design, and `write-spec` only works from cards (AT-04 not implemented).
@@ -102,7 +104,7 @@ Support: `conversation` (grounded answers with links), `needs-you-brief` (daily 
 
 Start: GitHub. Someone opens an issue.
 
-1. The PM classifies it, links related issues and drafts a reply (`feedback-triage`).
+1. Product classifies it, links related issues and drafts a reply (`feedback-triage`).
 2. **#decisions:** the summary, the draft reply and one recommended next step.
 3. The owner posts the reply in GitHub, or says "spec it" to the Chief of staff, which becomes J2.
 
@@ -112,16 +114,16 @@ Support: `feedback-triage`, `conversation`. Live test pending (AT-17).
 
 Start: Mattermost ("release v1.2.0").
 
-Support: `conversation` (release section), Release & Growth workflow. **#decisions:** "Draft release and announcement ready: [release] [PR]". Complete; proven live (AT-10).
+Support: `conversation` (release section), Release workflow. **#decisions:** "Draft release and announcement ready: [release] [PR]". Proven live (AT-10). **Next:** the announcement moves to Marketing, and Sales drafts a note to each prospect who asked for what shipped.
 
 ### J6 Weekly plan
 
 Start: arrives Monday in #decisions.
 
-1. The PM's review: goals, what shipped, what waits on the owner, up to three proposed priorities.
+1. Product's review: goals, what shipped, what waits on the owner, up to three proposed priorities.
 2. The owner replies in the thread to discuss, and approves chosen items in GitHub.
 
-Support: `weekly-review`. Proven live (AT-13). **Gap:** replies in the thread reach the PM only with a mention; the review should invite the reply explicitly.
+Support: `weekly-review`. Proven live (AT-13). **Gap:** replies in the thread reach Product only with a mention; the review should invite the reply explicitly.
 
 ### J7 Something is stuck
 
@@ -137,6 +139,37 @@ Start: terminal (`deftfolk stop`).
 
 Support: proven live (D-108). **Open question:** should the owner be able to stop from Mattermost on the phone? Stopping only removes authority, so it is safe to allow from chat, but it needs a path that does not depend on the agents themselves.
 
+### J9 Is this worth building? (research)
+
+Start: a proposal. From the owner in Mattermost ("should we add team accounts?"), from engineering (the Engineer or Reviewer notes "this could be a feature" on a pull request, labelled `proposal`), or from a cluster of user feedback.
+
+1. The Chief of staff opens a research card for Product.
+2. A Deep Agents worker researches it in an isolated container: who has the problem, how others solve it, evidence of demand, effort and risks.
+3. Product writes the brief into the HQ repository as a pull request: evidence with sources, and a recommendation (build, not now, or no).
+4. **#decisions:** "Research: team accounts. Recommendation: not now, because… [brief]". The owner merges the brief to accept it, and says "spec it" to turn a "build" into J2.
+
+Support: none yet. **Gap:** the `research` skill, the research worker container, a search provider, and the HQ repository.
+
+### J10 Tell the world (marketing)
+
+Start: Mattermost ("we need a landing page", "plan the launch"), or a release (J5).
+
+1. Marketing drafts positioning, page copy, a launch plan or a post, grounded in the HQ goals, research briefs and what actually shipped.
+2. The draft arrives as a pull request to the HQ or site repository. **#decisions:** "Draft ready: launch post for v1.2 [PR]".
+3. The owner edits and merges, then publishes it themselves.
+
+Support: none yet. **Gap:** the Marketing persona and its `positioning`, `launch-plan` and `announce` skills.
+
+### J11 Find and keep customers (sales)
+
+Start: Mattermost ("who should we sell this to?", "follow up with the people who asked about exports").
+
+1. Sales keeps an ideal customer profile and a pipeline in the private HQ repository, built from public sources and the owner's notes.
+2. It drafts outreach and follow-ups. **#decisions:** "3 follow-ups due; drafts ready [PR]".
+3. The owner sends them. When a requested feature ships, Sales drafts the "it's live" note to the prospects who asked.
+
+Support: none yet. **Gap:** the Sales persona and its `ideal-customer`, `pipeline` and `outreach-draft` skills. Personal data stays in the private HQ repository and is minimised.
+
 ## Customer zero: Deftfolk builds Deftfolk
 
 Deftfolk's own repository becomes the first connected product. The owner uses J0 to J8 on Deftfolk's own backlog. That is the evidence for the success measures in product.md (owner minutes per merged pull request, merges without edits).
@@ -151,22 +184,26 @@ Two things must change first:
 | Journey | Persona | Skill | Status |
 |---|---|---|---|
 | J0 first run | Chief of staff | `onboarding` | **Missing** |
-| J1 direction | PM | `set-direction` (draft mission and goals for the owner to commit) | **Missing** |
-| J2 request to spec | Chief of staff, PM | `conversation`, `write-spec` | Exists |
+| J1 direction | Product | `set-direction` (draft mission and goals for the owner to commit) | **Missing** |
+| J2 request to spec | Chief of staff, Product | `conversation`, `write-spec` | Exists |
 | J2 spec ready → owner | Chief of staff | `delivery-loop` (spec-ready notice) | **Missing** |
 | J2 build to merge | Chief of staff | `delivery-loop` | Exists; route progress to #crew |
-| J2b owner issue to spec | PM | `write-spec` (from an issue, not only a card) | **Missing** |
+| J2b owner issue to spec | Product | `write-spec` (from an issue, not only a card) | **Missing** |
 | J3 status | Chief of staff | `conversation`, `needs-you-brief` | Exists |
-| J4 feedback | PM | `feedback-triage` | Exists; live test pending |
+| J4 feedback | Product | `feedback-triage` | Exists; live test pending |
 | J5 release | Chief of staff | `conversation` | Exists |
-| J6 weekly | PM | `weekly-review` | Exists; invite the reply |
+| J6 weekly | Product | `weekly-review` | Exists; invite the reply |
 | J7 stuck | Chief of staff | `delivery-loop` (options per situation) | **Partial** |
 | J8 stop | Owner | CLI | Exists; chat path open |
+| J9 research | Product | `research` (Deep Agents worker) | **Missing** |
+| J10 marketing | Marketing | `positioning`, `launch-plan`, `announce` | **Missing** |
+| J11 sales | Sales | `ideal-customer`, `pipeline`, `outreach-draft` | **Missing** |
 
 ## What to build next, in order
 
 1. **Customer zero prerequisites:** repository visibility or plan, and running the crew from a release.
 2. **The front door:** the #decisions vs #crew split, the one-shape decision posts, and the spec-ready notice (J2).
 3. **J0 and J1:** onboarding and set-direction, so the first hour feels like meeting a crew, not configuring one.
-4. **J2b and J7:** specs from owner issues, and option sets for stuck work.
-5. Then dogfood for two weeks on Deftfolk's own backlog, measure, and only then return to S8.
+4. **The business side:** the HQ repository, Product's research (J9), then Marketing (J10) and Sales (J11).
+5. **J2b and J7:** specs from owner issues, and option sets for stuck work.
+6. Then dogfood for two weeks on Deftfolk's own backlog, measure, and only then return to S8.
