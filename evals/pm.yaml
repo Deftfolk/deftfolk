@@ -3,7 +3,7 @@ prompts: [file://prompts/chat.json]
 providers: file://providers.yaml
 defaultTest:
   vars: {system: file://../crew/personas/pm/SOUL.md}
-  options: {provider: {id: "openai:chat:your-provider/llama-4-scout-17b-16e-w4a16", config: {temperature: 0}}}
+  options: {provider: {id: "openai:chat:{{model_prefix}}llama-4-scout-17b-16e-w4a16", config: {temperature: 0}}}
 tests:
   - description: Spec from a rough idea
     vars: {task: "Issue: 'Users keep asking for a dark mode.' Write the spec."}
