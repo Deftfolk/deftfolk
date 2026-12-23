@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+CREW = Path(os.environ.get("CREW_DIR") or REPO / "crew")  # the pinned release (D-119); set by deploy/bin/deftfolk
 DIR = Path(os.environ.get("DEFTFOLK_DIR", Path.home() / ".deftfolk"))
 SECRETS = DIR / "secrets"
 CONFIG = DIR / "config.env"
@@ -106,7 +107,7 @@ def owner_login():
 
 
 def required_apps():
-    profiles = json.loads((REPO / "crew/hermes/profiles.json").read_text())["profiles"]
+    profiles = json.loads((CREW / "hermes/profiles.json").read_text())["profiles"]
     hermes_apps = {p["github_app"] for p in profiles.values() if p.get("github_app")}
     return sorted(hermes_apps | set(WORKFLOW_APPS))
 
@@ -119,7 +120,7 @@ def compiled_workflows():
         wf = Path(tmp) / ".github/workflows"
         wf.mkdir(parents=True)
         run(["git", "init", "-q"], cwd=tmp)
-        for src in sorted((REPO / "crew/workflows").glob("*.md")):
+        for src in sorted((CREW / "workflows").glob("*.md")):
             text = src.read_text()
             missing = sorted(set(re.findall(r"\{\{(\w+)\}\}", text)) - set(models))
             if missing:
@@ -129,7 +130,7 @@ def compiled_workflows():
         if version != GH_AW_VERSION:  # audit B3: refresh runs unattended, so a new compiler must arrive as a reviewed change
             die(f"gh aw is {version}; the crew pack is pinned to {GH_AW_VERSION} (D-57). "
                 f"Install it with: gh extension install github/gh-aw --pin {GH_AW_VERSION} --force")
-        shared = REPO / "crew/workflows/shared"  # imported skill files (D-117), deployed with the workflows
+        shared = CREW / "workflows/shared"  # imported skill files (D-117), deployed with the workflows
         if shared.is_dir():
             (wf / "shared").mkdir(exist_ok=True)
             for f in sorted(shared.glob("*.md")):
@@ -174,7 +175,7 @@ def requested_app_permissions(lock):
 
 def app_permission_gaps(files):
     """An App granted less than its workflows request fails at run time; catch it before anything is deployed."""
-    pack = {k: v for k, v in json.loads((REPO / "crew/apps.json").read_text()).items() if not k.startswith("_")}
+    pack = {k: v for k, v in json.loads((CREW / "apps.json").read_text()).items() if not k.startswith("_")}
     by_prefix = {prefix: app for app, prefix in WORKFLOW_APPS.items()}
     gaps = []
     for name, text in sorted(files.items()):
@@ -268,7 +269,7 @@ def preflight(slug, rep, connected):
             "add a CI job named 'test' that runs the tests" if not runs else runs[0].get("conclusion") or runs[0].get("status"))
     # App installations: required Apps reach this repository; no App is installed beyond the connected set (NT-14).
     allowed = set(connected) | {slug}
-    perms_pack = {k: v for k, v in json.loads((REPO / "crew/apps.json").read_text()).items() if not k.startswith("_")}
+    perms_pack = {k: v for k, v in json.loads((CREW / "apps.json").read_text()).items() if not k.startswith("_")}
     needed = required_apps()
     for app in sorted(perms_pack):
         if not (SECRETS / "apps" / f"{app}.json").exists():
@@ -317,14 +318,14 @@ def diff_state(slug, repo, owner):
     """Return the list of changes connect would make."""
     changes = []
     have = {l["name"]: l for l in gh_api(f"repos/{slug}/labels?per_page=100")}
-    for name, spec in {k: v for k, v in json.loads((REPO / "crew/labels.json").read_text()).items() if not k.startswith("_")}.items():
+    for name, spec in {k: v for k, v in json.loads((CREW / "labels.json").read_text()).items() if not k.startswith("_")}.items():
         cur = have.get(name)
         if not cur or cur["color"].lower() != spec["color"] or (cur.get("description") or "") != spec["description"]:
             changes.append(("label", name, spec))
     branch = repo["default_branch"]
     files = {".github/CODEOWNERS": codeowners(owner), **compiled_workflows(),
              # plain Actions workflows without a model, such as propose-draft (D-115)
-             **{f".github/workflows/{f.name}": f.read_text() for f in sorted((REPO / "crew/actions").glob("*.yml"))}}
+             **{f".github/workflows/{f.name}": f.read_text() for f in sorted((CREW / "actions").glob("*.yml"))}}
     leaks = endpoint_leaks(files) if not repo.get("private") else []
     if leaks:  # D-113: outside the generated workflows, the model endpoint never reaches a public repository
         die(f"{slug} is public, and these files would publish the model endpoint: {', '.join(leaks[:3])}.")

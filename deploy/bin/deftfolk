@@ -21,8 +21,14 @@ load() {
   [ -f "$SECRETS/searxng.env" ] || { (umask 077; printf 'SEARXNG_SECRET=%s\n' "$(openssl rand -hex 32)" > "$SECRETS/searxng.env"); }
   set -a; . "$CONFIG"; [ -f "$SECRETS/mattermost.env" ] && . "$SECRETS/mattermost.env"; . "$SECRETS/searxng.env"; set +a
   : "${MM_HOST_PORT:=8065}" "${MM_SITE_URL:=http://127.0.0.1:$MM_HOST_PORT}" "${HERMES_IMAGE:?set HERMES_IMAGE in config.env}"
-  APP_KEYS_DIR="$SECRETS/hermes-apps"; CREW_DIR="$REPO/crew"; export MM_HOST_PORT MM_SITE_URL HERMES_IMAGE APP_KEYS_DIR CREW_DIR
+  APP_KEYS_DIR="$SECRETS/hermes-apps"; CREW_DIR="$(crew_dir)"; export MM_HOST_PORT MM_SITE_URL HERMES_IMAGE APP_KEYS_DIR CREW_DIR
 }
+# D-119: the crew runs from a pinned release checkout, never from the tree it edits. $PIN links to releases/<ref>@<sha>.
+PIN="$DEFTFOLK_DIR/crew-current"
+crew_dir() {  # the physical path, so the pod's mounts name one release and change only through 'up'
+  if [ "${DEFTFOLK_CREW_REF:-}" = worktree ]; then echo "$REPO/crew"; else (cd -P "$PIN/crew" 2>/dev/null && pwd) || echo "$PIN/crew"; fi; }
+need_crew() { [ -f "$CREW_DIR/hermes/profiles.json" ] || die "no crew release pinned; run 'deftfolk upgrade <tag>' (development: DEFTFOLK_CREW_REF=worktree)"; }
+pinned() { if [ "${DEFTFOLK_CREW_REF:-}" = worktree ]; then echo "worktree $REPO (development)"; else basename "$(readlink "$PIN" 2>/dev/null || echo none)"; fi; }
 hx() { podman exec -u 10000 -e HERMES_HOME=/opt/data "$POD-hermes" hermes "$@"; }
 
 render() {  # fill ${VAR} placeholders in the pod definition from the environment, refusing unset ones
@@ -44,6 +50,7 @@ cmd_up() {
   load
   [ -n "${MM_DB_PASSWORD:-}" ] || die "missing MM_DB_PASSWORD in $SECRETS/mattermost.env"
   [ -d "$APP_KEYS_DIR" ] || die "missing $APP_KEYS_DIR (chief-of-staff.pem, pm.pem)"
+  need_crew
   cmd_build
   podman image exists docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956 \
     || podman pull --arch amd64 docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956
@@ -62,20 +69,43 @@ cmd_up() {
 cmd_down() { podman pod stop "$POD" >/dev/null && echo "deftfolk: stopped (volumes kept)"; }
 
 cmd_status() {
+  echo "crew release: $(pinned)"
   podman pod ps --filter "name=^$POD\$" --format '{{.Name}} {{.Status}}'
   podman ps --filter "pod=$POD" --format '  {{.Names}} {{.Status}}'
   load >/dev/null 2>&1 && curl -s -o /dev/null -w "  mattermost ping: HTTP %{http_code}\n" "http://127.0.0.1:$MM_HOST_PORT/api/v4/system/ping" || true
   podman exec "$POD-hermes" true 2>/dev/null && hx kanban list 2>/dev/null | tail -5 | sed 's/^/  /' || true
 }
 
-cmd_configure() { load; ! stopped || die "the stop switch is on; run 'deftfolk resume' first"; python3 "$REPO/deploy/bin/deftfolk_configure.py" hermes; }
-cmd_connect() { load; [ -n "${2:-}" ] || die "usage: deftfolk $1 owner/repo"; python3 "$REPO/deploy/bin/deftfolk_connect.py" "$1" "$2"; }
+cmd_configure() { load; need_crew; ! stopped || die "the stop switch is on; run 'deftfolk resume' first"; python3 "$REPO/deploy/bin/deftfolk_configure.py" hermes; }
+cmd_connect() { load; need_crew; [ -n "${2:-}" ] || die "usage: deftfolk $1 owner/repo"; python3 "$REPO/deploy/bin/deftfolk_connect.py" "$1" "$2"; }
 cmd_refresh() {  # D-99: keep every connected repository at the crew pack and renew workflow stop-after
-  load; local rc=0
+  load; need_crew; local rc=0
   for r in ${CONNECTED_REPOS:-}; do python3 "$REPO/deploy/bin/deftfolk_connect.py" connect "$r" || rc=1; done
   return $rc
 }
-cmd_mattermost_setup() { load; python3 "$REPO/deploy/bin/deftfolk_configure.py" mattermost; }
+cmd_mattermost_setup() { load; need_crew; python3 "$REPO/deploy/bin/deftfolk_configure.py" mattermost; }
+
+apply() { DEFTFOLK_DIR="$DEFTFOLK_DIR" "$REPO/deploy/bin/deftfolk" up && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$REPO/deploy/bin/deftfolk" configure; }  # new mounts need a new pod
+cmd_upgrade() {  # D-119: fetch a release, run its conformance tests, then switch the pin and configure; roll back on failure
+  load; local ref="${1:-}" src tmp sha dest prev
+  [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$ref" != *..* ]] || die "usage: deftfolk upgrade <tag or commit>"
+  [ "${DEFTFOLK_CREW_REF:-}" != worktree ] || die "unset DEFTFOLK_CREW_REF to run from a release"
+  ! stopped || die "the stop switch is on; run 'deftfolk resume' first"
+  src="${DEFTFOLK_SOURCE:-$(git -C "$REPO" remote get-url origin 2>/dev/null || echo "$REPO")}"
+  mkdir -p "$DEFTFOLK_DIR/releases"; tmp="$(mktemp -d "$DEFTFOLK_DIR/releases/.fetch.XXXXXX")"
+  git clone --quiet "$src" "$tmp" && git -C "$tmp" -c advice.detachedHead=false checkout --quiet --detach "$ref^{commit}" \
+    || { rm -rf "$tmp"; die "cannot fetch $ref from $src"; }
+  sha="$(git -C "$tmp" rev-parse --short=12 HEAD)"
+  make -C "$tmp" check >"$tmp.log" 2>&1 || { rm -rf "$tmp"; die "conformance tests failed for $ref (log: $tmp.log); pin unchanged: $(pinned)"; }
+  rm -f "$tmp.log"; dest="$DEFTFOLK_DIR/releases/${ref//\//_}@$sha"
+  if [ -d "$dest" ]; then rm -rf "$tmp"; else mv "$tmp" "$dest"; fi
+  prev="$(readlink "$PIN" 2>/dev/null || true)"
+  ln -sfn "$dest" "$PIN"
+  [ -n "$prev" ] || { echo "deftfolk: pinned $(pinned); now run 'deftfolk up', then 'mattermost-setup' (first install) and 'configure'"; return; }
+  if apply; then echo "deftfolk: crew release is now $(pinned) (was $(basename "$prev"))"; return; fi
+  ln -sfn "$prev" "$PIN"; apply || echo "deftfolk: re-applying $(pinned) also failed" >&2
+  die "up or configure failed on $ref; rolled back to $(pinned)"
+}
 
 cmd_stop() {  # stop switch (F7, AT-15): no new agent runs, bots silent; Mattermost stays up so the owner can see
   load; umask 077
@@ -201,7 +231,8 @@ usage: deftfolk <command>
   build              build the derived Hermes image if missing
   up                 start the stack (podman kube play)
   down               stop the stack, keep data
-  status             pod, containers, Mattermost, board
+  status             crew release, pod, containers, Mattermost, board
+  upgrade REF        fetch a release tag (or commit), run its tests, then pin it and configure; rolls back on failure
   configure          apply crew/hermes/profiles.json to Hermes
   mattermost-setup   create owner, team, channels and one bot per profile
   stop | resume      stop switch: disable agent workflows and Hermes, or bring them back
@@ -213,7 +244,8 @@ usage: deftfolk <command>
   connect OWNER/REPO connect a public repository: labels, CODEOWNERS, workflows, secrets, branch protection
   refresh            re-apply the crew pack to every connected repository (weekly)
   check   OWNER/REPO readiness and conformance report for a repository (changes nothing)
-Config: \$DEFTFOLK_DIR (default ~/.deftfolk) with config.env and secrets/.
+Config: \$DEFTFOLK_DIR (default ~/.deftfolk) with config.env, secrets/ and releases/.
+Development only: DEFTFOLK_CREW_REF=worktree runs the crew from this working copy.
 EOF
 }
 
@@ -221,6 +253,6 @@ case "${1:-help}" in
   build) cmd_build ;; up) cmd_up ;; down) cmd_down ;; status) cmd_status ;;
   configure) cmd_configure ;; mattermost-setup) cmd_mattermost_setup ;;
   stop) cmd_stop ;; resume) cmd_resume ;; backup) cmd_backup ;; restore) cmd_restore ;; expose) cmd_expose ;; heartbeat) cmd_heartbeat ;;
-  connect|plan|check) cmd_connect "$@" ;; refresh) cmd_refresh ;;
+  connect|plan|check) cmd_connect "$@" ;; refresh) cmd_refresh ;; upgrade) cmd_upgrade "${2:-}" ;;
   *) cmd_help ;;
 esac

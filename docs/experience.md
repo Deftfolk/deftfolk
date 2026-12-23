@@ -178,7 +178,7 @@ Deftfolk's own repository becomes the first connected product. The owner uses J0
 Two things must change first:
 
 1. **The repository is private.** Owner-only merge depends on branch protection, which GitHub's free plan offers only on public repositories. Either make `Deftfolk/deftfolk` public or move to GitHub Pro.
-2. **The crew must not run from the tree it edits.** Today skills, personas and scripts are mounted from the working copy. Once the crew changes its own repository, a merged pull request would change its own behaviour immediately. The running crew should mount a checked-out release (a tag the owner publishes), and an update is a deliberate `deftfolk upgrade`.
+2. ~~**The crew must not run from the tree it edits.** Today skills, personas and scripts are mounted from the working copy. Once the crew changes its own repository, a merged pull request would change its own behaviour immediately. The running crew should mount a checked-out release (a tag the owner publishes), and an update is a deliberate `deftfolk upgrade`.~~ Done (D-119).
 
 ## Skill coverage
 
@@ -202,7 +202,7 @@ Two things must change first:
 
 ## What to build next, in order
 
-1. **Customer zero prerequisites:** repository visibility or plan, and running the crew from a release.
+1. **Customer zero prerequisites:** repository visibility or plan. ~~Running the crew from a release.~~ Done (D-119): `deftfolk upgrade <tag>`.
 2. ~~**The front door:** the #decisions vs #crew split, the one-shape decision posts, and the spec-ready notice (J2).~~ Done (D-114).
 3. ~~**J0 and J1:** onboarding and set-direction, so the first hour feels like meeting a crew, not configuring one.~~ Done (D-115).
 4. **The business side:** the HQ repository, Product's research (J9), then Marketing (J10) and Sales (J11).

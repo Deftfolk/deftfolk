@@ -26,6 +26,7 @@ Follow these steps in order. **Stop at every "Owner:" step** and wait for the ow
 - **Owner:** create a read-only fine-grained token (administration, contents, pull requests, commit statuses, checks: read) for the connected repositories, saved as `secrets/gh-readonly.token` (D-87).
 
 ## 4. Start and configure
+- Pin the crew release (D-119): `deploy/bin/deftfolk upgrade <tag>` fetches the tag, runs its `make check` and pins it under `$DEFTFOLK_DIR/releases/`. The crew never runs from this working copy; `DEFTFOLK_CREW_REF=worktree` is for development only. Later upgrades use the same command and roll back on failure.
 - `deploy/bin/deftfolk up`, then wait until `deploy/bin/deftfolk status` shows `mattermost ping: HTTP 200`.
 - `deploy/bin/deftfolk mattermost-setup`, then `deploy/bin/deftfolk configure`.
 - Check: `deploy/bin/deftfolk heartbeat` prints `healthy`.

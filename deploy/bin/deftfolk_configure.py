@@ -13,6 +13,7 @@ import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
+CREW = Path(os.environ.get("CREW_DIR") or REPO / "crew")  # the pinned release (D-119); set by deploy/bin/deftfolk
 DIR = Path(os.environ.get("DEFTFOLK_DIR", Path.home() / ".deftfolk"))
 SECRETS = DIR / "secrets"
 POD = "deftfolk"
@@ -54,7 +55,7 @@ def fill(value, models):
 
 
 def configure_hermes():
-    pack = json.loads((REPO / "crew/hermes/profiles.json").read_text())
+    pack = json.loads((CREW / "hermes/profiles.json").read_text())
     models = json.loads((DIR / "config/models.json").read_text())
     endpoint = env_file(SECRETS / "endpoint.env")
     mm = env_file(SECRETS / "mattermost.env")
@@ -235,7 +236,7 @@ def configure_mattermost():
     _, _, team = api("GET", "/teams/name/deftfolk", token=token, port=port)
     channels = {c: api("GET", f"/teams/{team['id']}/channels/name/{c}", token=token, port=port)[2]["id"] for c in ("decisions", "crew")}
     updates = {"MM_OWNER_ID": me["id"], "MM_CHANNEL_DECISIONS": channels["decisions"], "MM_CHANNEL_CREW": channels["crew"]}
-    pack = json.loads((REPO / "crew/hermes/profiles.json").read_text())
+    pack = json.loads((CREW / "hermes/profiles.json").read_text())
     for name in pack["profiles"]:
         var = name.upper().replace("-", "_")
         display = "PM" if name == "pm" else name.replace("-", " ").capitalize()
