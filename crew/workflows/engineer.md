@@ -35,6 +35,10 @@ engine:
     group: gh-aw-engineer-${{ inputs.issue_number }}
 network:
   allowed: [defaults, python, {{model_host}}]
+imports:  # Superpowers 7.1.0 skills (MIT, crew/vendor/superpowers), D-117
+  - shared/superpowers-test-driven-development.md
+  - shared/superpowers-writing-good-tests.md
+  - shared/superpowers-verification-before-completion.md
 timeout-minutes: 30
 concurrency:
   job-discriminator: ${{ github.run_id }}

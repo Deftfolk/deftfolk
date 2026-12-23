@@ -144,6 +144,16 @@ class Workflows(unittest.TestCase):
         for block in text.split("run: |")[1:]:
             self.assertNotIn("${{", block.split("\n      - ")[0], "inputs reach scripts only through env")
 
+    def test_builders_use_superpowers_quality_skills(self):  # D-117
+        self.assertTrue((CREW / "vendor" / "superpowers" / "LICENSE").read_text().startswith("MIT License"))
+        engineer, reviewer = (frontmatter(CREW / "workflows" / f) for f in ("engineer.md", "reviewer.md"))
+        for skill in ("superpowers-test-driven-development.md", "superpowers-verification-before-completion.md"):
+            self.assertIn(f"shared/{skill}", engineer)
+            self.assertTrue((CREW / "workflows" / "shared" / skill).exists())
+        self.assertIn("shared/superpowers-verification-before-completion.md", reviewer)
+        for f in (CREW / "workflows" / "shared").glob("superpowers-*.md"):
+            self.assertIn("Superpowers 7.1.0", f.read_text().splitlines()[0], f"{f.name}: keep the attribution")
+
     def test_no_endpoint_details_hard_coded(self):
         for path in self.files:
             text = path.read_text(encoding="utf-8")

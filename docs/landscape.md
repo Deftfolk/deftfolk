@@ -16,6 +16,7 @@ Deftfolk does not need to reinvent its parts: agent runtimes, sandboxed coding a
 | Engineering loop | **Adopt** (keep gh-aw), **try** PR-Agent | gh-aw stays for the Engineer and Release. [PR-Agent](https://github.com/The-PR-Agent/pr-agent) (MIT, any model) is a candidate to replace the custom Reviewer |
 | Research | **Adopt** (Hermes, built in) | Hermes's web, planning and delegation toolsets with a SearXNG backend and its `grounded-citations` skill, in a low-trust Researcher profile (D-116). Deep Agents and GPT Researcher were not needed |
 | Marketing | **Borrow** | Skill content from [marketingskills](https://github.com/coreyhaines31/marketingskills) (MIT): copywriting, CRO, SEO |
+| Quality skills | **Adopt** (skills) | [Superpowers](https://github.com/obra/superpowers) 7.1.0 (MIT): `test-driven-development`, `writing-good-tests` and `verification-before-completion` for the Engineer, `verification-before-completion` for the Reviewer, and an adapted `brainstorming` for Product (D-117) |
 | Sales | **Build** (skills only) | Drafts-only prospect research, pipeline and outreach. [OpenOutreach](https://github.com/eracle/OpenOutreach) sends email itself, so borrow only its research approach |
 | Self-hosted packaging, any model | **Adopt** (keep) | Podman, Hermes, restic |
 

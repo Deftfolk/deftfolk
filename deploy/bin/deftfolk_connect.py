@@ -129,6 +129,11 @@ def compiled_workflows():
         if version != GH_AW_VERSION:  # audit B3: refresh runs unattended, so a new compiler must arrive as a reviewed change
             die(f"gh aw is {version}; the crew pack is pinned to {GH_AW_VERSION} (D-57). "
                 f"Install it with: gh extension install github/gh-aw --pin {GH_AW_VERSION} --force")
+        shared = REPO / "crew/workflows/shared"  # imported skill files (D-117), deployed with the workflows
+        if shared.is_dir():
+            (wf / "shared").mkdir(exist_ok=True)
+            for f in sorted(shared.glob("*.md")):
+                (wf / "shared" / f.name).write_text(f.read_text())
         run(["gh", "aw", "compile"], cwd=tmp)
         for f in sorted(Path(tmp).rglob("*")):
             rel = f.relative_to(tmp).as_posix()
