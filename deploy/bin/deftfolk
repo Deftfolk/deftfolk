@@ -10,7 +10,10 @@ POD=deftfolk
 AGENT_WORKFLOWS="engineer.lock.yml reviewer.lock.yml release-growth.lock.yml"
 RESTIC_IMAGE=docker.io/restic/restic:0.18.1@sha256:39d9072fb5651c80d75c7a811612eb60b4c06b32ffe87c2e9f3c7222e1797e76  # audit B11: by digest
 ALPINE_IMAGE=docker.io/library/alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
-stopped() { [ -f "$DEFTFOLK_DIR/stopped" ]; }  # audit B2: the stop switch survives up, configure and restore
+stopped() { [ -f "$DEFTFOLK_DIR/stopped" ]; }
+wait_state() {  # repo workflow wanted: GitHub applies enable/disable with a short delay, so read back a few times
+  local s i; for i in 1 2 3 4 5 6; do s="$(gh api "repos/$1/actions/workflows/$2" --jq .state 2>/dev/null || echo unknown)"
+    [ "$s" = "$3" ] && { echo "$s"; return; }; sleep 2; done; echo "$s"; }  # audit B2: the stop switch survives up, configure and restore
 
 die() { echo "deftfolk: $*" >&2; exit 1; }
 load() {
@@ -83,7 +86,7 @@ cmd_stop() {  # stop switch (F7, AT-15): no new agent runs, bots silent; Matterm
   for r in ${CONNECTED_REPOS:-}; do
     for w in $AGENT_WORKFLOWS; do
       gh workflow disable "$w" --repo "$r" >/dev/null 2>&1 || true  # already disabled is fine; the read-back decides
-      state="$(gh api "repos/$r/actions/workflows/$w" --jq .state 2>/dev/null || echo unknown)"
+      state="$(wait_state "$r" "$w" disabled_manually)"
       if [ "$state" != disabled_manually ]; then echo "deftfolk: FAILED to disable $w in $r (state: $state)" >&2; failed=1; fi
       for id in $(gh run list --repo "$r" --workflow "$w" --json databaseId,status \
                   --jq '.[] | select(.status == "queued" or .status == "waiting" or .status == "pending" or .status == "requested") | .databaseId' 2>/dev/null); do
@@ -101,7 +104,7 @@ cmd_resume() {
   for r in ${CONNECTED_REPOS:-}; do
     for w in $AGENT_WORKFLOWS; do
       gh workflow enable "$w" --repo "$r" >/dev/null 2>&1 || true
-      state="$(gh api "repos/$r/actions/workflows/$w" --jq .state 2>/dev/null || echo unknown)"
+      state="$(wait_state "$r" "$w" active)"
       if [ "$state" != active ]; then echo "deftfolk: FAILED to enable $w in $r (state: $state)" >&2; failed=1; fi
     done
   done

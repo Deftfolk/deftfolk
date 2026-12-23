@@ -82,9 +82,9 @@ def configure_hermes():
         hermes(*h, "platform_toolsets.cron", json.dumps(cron_toolsets(spec["toolsets"])))
         hermes(*h, "skills.creation_nudge_interval", "0")
         for key, val in spec.get("config", {}).items():
-            hermes(*h, key, json.dumps(val))
+            hermes(*h, key, val if isinstance(val, str) else json.dumps(val))  # strings as is, not JSON-quoted
         if not spec.get("github_app"):  # D-116: low-trust profiles get no GitHub server at all
-            hermes(*h, "mcp_servers", "{}")
+            hermes("-p", name, "config", "set", "--force", "mcp_servers", "{}")
         else:
           app = json.loads((SECRETS / "apps" / f"{spec['github_app']}.json").read_text())
           server = {"command": "github-mcp-server", "args": ["stdio"], "prompts": False, "resources": False,

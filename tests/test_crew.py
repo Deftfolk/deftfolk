@@ -253,7 +253,7 @@ class Hermes(unittest.TestCase):
 
     def test_web_readers_hold_no_write_tools(self):  # D-116: whoever reads the web cannot write anywhere
         for name, p in self.profiles.items():
-            if "web" in p["toolsets"]:
+            if {"web", "search"} & set(p["toolsets"]):
                 self.assertFalse(p.get("github_app"), f"{name}: reads the web, so no GitHub App")
                 self.assertFalse(set(p["toolsets"]) & {"kanban", "memory", "mcp-github"}, f"{name}: no board, memory or GitHub")
             else:
