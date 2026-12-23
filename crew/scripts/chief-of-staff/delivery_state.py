@@ -171,6 +171,13 @@ def repo_state(repo, owner, board, actions, lines):
               if "pull_request" not in i}
     tracked = {int(t.split("#")[-1]) for t in board if t.startswith(f"Deliver {repo}#")}
     lines.append(f"repo {repo} (default branch {default}); engineer {'busy' if busy else 'idle'}")
+    # V2: a finished spec reaches the owner as a decision right away, not only in the next brief.
+    for spec in gh_pages(f"repos/{repo}/issues?labels=triage:done&state=open&per_page=100"):
+        names = {l["name"] for l in spec.get("labels", [])}
+        if "pull_request" in spec or names & {"agent:ready", "needs:owner"}:
+            continue
+        lines.append(f"  issue #{spec['number']} {quoted(spec['title'])}: specified, waiting for the owner's approval")
+        actions.append(f"tell-owner spec-ready repo={repo} issue={spec['number']} url={spec['html_url']}")
     dispatch = []  # at most one engineer dispatch per repository per tick; fixes first
 
     for number in sorted(set(issues) | tracked | {n for n in pr_for if n in tracked}):

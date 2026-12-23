@@ -154,6 +154,8 @@ def apply_job(profile, job, mm=None):
         flags += ["--monitor-script", job["monitor_script"]]
     if job.get("script"):
         flags += ["--script", job["script"]]
+    if job.get("no_agent"):  # D-114: script-only jobs post their output as is, with no model call
+        flags += ["--no-agent"]
     for skill in job.get("skills", []):
         flags += ["--skill", skill]
     listing = ""

@@ -88,6 +88,16 @@
           "deliver": "mattermost",
           "catch_up": "on",
           "prompt": "Write today's needs-you brief with the needs-you-brief skill. The facts follow."
+        },
+        {
+          "name": "activity",
+          "schedule": "every 5m",
+          "skills": [],
+          "script": "activity_feed.py",
+          "no_agent": true,
+          "deliver": "mattermost:crew",
+          "catch_up": "off",
+          "prompt": "Activity feed: post what the crew started, opened, merged and released."
         }
       ],
       "scripts_dir": "crew/scripts/chief-of-staff",

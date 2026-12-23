@@ -246,3 +246,45 @@ class EngineerGate(unittest.TestCase):  # audit A2: the workflow's own jq rules,
         self.assertEqual(verdict(events=[label, ("RenamedTitleEvent", "2026-12-06T00:00:00Z", "deftfolk-pm")]),
                          "issue was edited by someone else after the owner approved")
         self.assertEqual(verdict(events=[label], edits=[("2026-12-01T00:00:00Z", "m"), ("2026-12-07T00:00:00Z", "owner")]), "ok")
+
+
+import activity_feed  # noqa: E402
+
+
+class FrontDoor(unittest.TestCase):  # V2, D-114
+    def test_feed_is_silent_first_then_posts_only_new_events(self):
+        import tempfile
+        runs = [[("a", "Started: X")], [("a", "Started: X"), ("b", "Shipped: X merged")], [("a", "Started: X"), ("b", "Shipped: X merged")]]
+        outputs = []
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict("os.environ", {"HERMES_HOME": home, "DEFTFOLK_REPOS": "o/r"}):
+            for evs in runs:
+                out = io.StringIO()
+                with mock.patch.object(activity_feed, "events", lambda r, evs=evs: evs), \
+                        mock.patch.object(delivery_state, "profile_token", lambda: ""), redirect_stdout(out):
+                    activity_feed.main()
+                outputs.append(out.getvalue().strip())
+        self.assertEqual(outputs, ["", "Shipped: X merged", ""])
+
+    def test_spec_ready_reaches_the_owner(self):
+        spec = {"number": 19, "title": "Add reverse_words", "html_url": "https://github.com/o/r/issues/19",
+                "labels": [{"name": "triage:done"}]}
+        approved = {**spec, "number": 20, "labels": [{"name": "triage:done"}, {"name": "agent:ready"}]}
+
+        def gh_pages(path, key=None):
+            if "labels=triage:done" in path:
+                return [spec, approved]
+            return {"workflow_runs": []}.get(key, []) if key else []
+        actions, lines = [], []
+        with mock.patch.object(delivery_state, "gh_pages", gh_pages), \
+                mock.patch.object(delivery_state, "gh", lambda p: {"default_branch": "main"} if p == "repos/o/r" else []):
+            delivery_state.repo_state("o/r", "owner", {}, actions, lines)
+        self.assertIn("tell-owner spec-ready repo=o/r issue=19 url=https://github.com/o/r/issues/19", actions)
+        self.assertFalse(any("issue=20" in a for a in actions), "approved specs are not announced again")
+
+    def test_activity_job_is_script_only_and_goes_to_crew(self):
+        jobs = json.loads((ROOT / "crew/hermes/profiles.json").read_text())["profiles"]["chief-of-staff"]["jobs"]
+        job = next(j for j in jobs if j["name"] == "activity")
+        self.assertTrue(job["no_agent"])
+        self.assertEqual(job["deliver"], "mattermost:crew")
+        skill = (ROOT / "crew/skills/chief-of-staff/delivery-loop/SKILL.md").read_text()
+        self.assertNotIn("- **Started**", skill, "#decisions holds only decisions")
