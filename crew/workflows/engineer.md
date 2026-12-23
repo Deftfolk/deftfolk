@@ -49,6 +49,10 @@ checkout:
 tools:
   github:
     toolsets: [issues, repos, pull_requests]
+    # On a public repository gh-aw filters content below `approved`; the crew's Apps have no
+    # author association, so specs (PM), reviews (Reviewer) and its own PRs would be invisible (D-118).
+    min-integrity: approved
+    trusted-users: ["deftfolk-pm[bot]", "deftfolk-reviewer[bot]", "deftfolk-engineer[bot]"]
 steps:
   # Audit A2: the dispatcher is not trusted. Work starts only on an issue the owner labelled agent:ready, unchanged
   # since by anyone else, and fix/supersede only touch open Engineer pull requests from this repository.
