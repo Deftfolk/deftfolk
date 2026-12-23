@@ -35,7 +35,7 @@ tools:
   github:
     toolsets: [repos, pull_requests, issues]
     min-integrity: approved
-    trusted-users: ["deftfolk-engineer[bot]"]
+    trusted-users: ["deftfolk-engineer[bot]", "deftfolk-pm[bot]"]
 safe-outputs:
   github-app:
     client-id: ${{ vars.REVIEWER_APP_CLIENT_ID }}
