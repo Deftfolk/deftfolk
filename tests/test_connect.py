@@ -196,3 +196,14 @@ class EndpointLeak(unittest.TestCase):  # owner rule: no model endpoint in a pub
                          "c.txt": "nothing here"}
                 self.assertEqual(connect.endpoint_leaks(files), [".github/CODEOWNERS", "docs/x.md"],
                                  "only generated workflow files may carry the endpoint (D-113)")
+
+
+class ApplyUsesEachChangesOwnValue(unittest.TestCase):  # regression: apply used a stale value for variables
+    def test_variable_value_comes_from_its_change(self):
+        calls = []
+        with mock.patch.object(connect, "run", lambda args, **kw: calls.append(args) or mock.Mock(stdout="")), \
+                mock.patch.object(connect, "gh_api", lambda *a, **k: {}), mock.patch.object(connect, "env_file", lambda p: {}), \
+                mock.patch.object(connect, "remember", lambda s: None):
+            connect.apply("o/r", {"default_branch": "main"}, "owner",
+                          [("label", "x", {"color": "fff", "description": "d"}), ("variable", "DEFTFOLK_OWNER", "owner")])
+        self.assertIn(["gh", "variable", "set", "DEFTFOLK_OWNER", "-R", "o/r", "--body", "owner"], calls)

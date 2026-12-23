@@ -425,7 +425,7 @@ def apply(slug, repo, owner, changes):
                  "-m", "Connect Deftfolk crew\n\nCODEOWNERS and compiled crew workflows from the Deftfolk crew pack."], cwd=tmp)
             run(["git", "push", "-q", "origin", f"HEAD:{branch}"], cwd=tmp)
     endpoint = env_file(SECRETS / "endpoint.env")
-    for kind, name, _ in changes:
+    for kind, name, spec in changes:
         if kind == "secret":
             if name == "MODEL_API_KEY":
                 value = endpoint.get("DEFTFOLK_MODEL_API_KEY") or die("secrets/endpoint.env lacks DEFTFOLK_MODEL_API_KEY")
