@@ -1,0 +1,13 @@
+# Private search engine for the research worker (D-116). Local only; JSON output enabled for the worker.
+use_default_settings: true
+server:
+  bind_address: "127.0.0.1"
+  port: 8888
+  limiter: false
+  public_instance: false
+  image_proxy: false
+search:
+  formats: [html, json]
+  safe_search: 0
+general:
+  instance_name: "deftfolk-research"

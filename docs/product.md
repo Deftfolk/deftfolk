@@ -45,7 +45,7 @@ The owner sets direction and approves at both handoffs. The Chief of staff runs 
 |---|---|---|---|---|---|
 | — | **Owner** (human) | Direction (mission, goals), approving specs and drafts, merging, publishing, anything that speaks or spends for the business | Mattermost, GitHub | Human | ✅ |
 | Both | **Chief of staff** | The owner's single point of contact. Routes requests to the right side, follows work through, daily brief, escalation with options | Mattermost, board | Bot (Hermes) | ✅ |
-| Business | **Product** | Research (proposals from the owner, engineering and users), strategy and priorities, specs, user feedback, the weekly review against the goals | HQ repository, product repositories (issues) | Bot (Hermes) + research worker (Deep Agents) | ✅ (research: next) |
+| Business | **Product** | Research (proposals from the owner, engineering and users), strategy and priorities, specs, user feedback, the weekly review against the goals | HQ repository, product repositories (issues) | Bot (Hermes) + Researcher (low-trust Hermes profile) | ✅ (research: next) |
 | Business | **Marketing** | Positioning and messaging, website and README copy, content calendar, launch plans, announcements | HQ and site repositories (drafts as pull requests) | Bot | next |
 | Business | **Sales** | Ideal customer profile, prospect research from public sources, the pipeline, outreach and follow-up drafts. Never sends anything | HQ repository (private) | Bot | next |
 | Engineering | **Engineer** | One approved issue at a time as a pull request with tests | Product repositories | Worker (gh-aw) | ✅ |
@@ -55,7 +55,7 @@ The owner sets direction and approves at both handoffs. The Chief of staff runs 
 
 **Where business work lives.** A private **HQ repository** holds the business side's record as plain Markdown: mission and goals, research briefs, positioning, the content calendar, the sales pipeline, the weekly reviews. Business agents propose changes as pull requests; the owner approves by merging, exactly like code. Anything that speaks to the outside world (a post, an email, a reply) is a draft the owner sends.
 
-**Research.** Product researches before it specifies. A proposal, from the owner in chat, from the Engineer or Reviewer ("this could be a feature"), or from a cluster of user feedback, becomes a research card. A [Deep Agents](https://github.com/langchain-ai/deepagents) worker runs it in an isolated container with web search and the model endpoint, and nothing else: no GitHub write access, no secrets beyond its model and search keys. It returns a brief (the problem and evidence, who has it, alternatives and competitors, value, effort and risks, and a recommendation: build, not now, or no). Product turns a "build" into a spec for the owner to approve. Web content is untrusted input; the brief is a draft.
+**Research.** Product researches before it specifies. A proposal, from the owner in chat, from the Engineer or Reviewer ("this could be a feature"), or from a cluster of user feedback, becomes a research card. A low-trust Researcher (a Hermes profile with only web search, page reading, planning and helpers, and no GitHub, board or memory tools) runs it against a private SearXNG search engine. It returns a brief (the problem and evidence, who has it, alternatives and competitors, value, effort and risks, and a recommendation: build, not now, or no). Product turns a "build" into a spec for the owner to approve. Web content is untrusted input; the brief is a draft.
 
 ## Roadmap by value
 
@@ -65,7 +65,7 @@ Deftfolk's value is in what it does for the owner, not in its components. Every 
 |---|---|---|---|
 | V1 | **One conversation runs the whole loop**, business and engineering, from "should we build this?" to "the launch post is ready" | F5, F8, F15; the two sides and their handoffs | Engineering side works; business side next |
 | V2 | **Nothing to chase**: the inbox holds only decisions, each one click away | F2, F6; the #decisions and #crew split, spec-ready notices | Brief works; the inbox split is next |
-| V3 | **Research before building**: sourced recommendations, so the crew builds the right things | F17 | Next (Deep Agents worker) |
+| V3 | **Research before building**: sourced recommendations, so the crew builds the right things | F17 | Next (Hermes Researcher) |
 | V4 | **Ship, then tell**: every release becomes a launch draft and a note to the prospects who asked | F13, F18, F19 | Release drafts work; launch and sales next |
 | V5 | **A weekly review against your goals**, with proposed priorities | F11, F12 | Works |
 | V6 | **Trust by design**: authority enforced by GitHub, independent review on another vendor's model, a stop switch, self-hosted with any model | F1–F4, F7, F10, F16 | Works and audited (D-108); endpoint exposure open (D-109) |

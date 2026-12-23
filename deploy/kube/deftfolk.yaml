@@ -8,6 +8,13 @@ stringData:
   password: ${MM_DB_PASSWORD}
 ---
 apiVersion: v1
+kind: Secret
+metadata:
+  name: deftfolk-searxng
+stringData:
+  secret: ${SEARXNG_SECRET}
+---
+apiVersion: v1
 kind: Pod
 metadata:
   name: deftfolk
@@ -49,6 +56,17 @@ spec:
       resources: {limits: {memory: 2Gi}}
       volumeMounts:
         - {name: mm-data, mountPath: /mattermost/data}
+    - name: searxng
+      # Private search engine for the researcher (D-116). Listens on the pod's localhost only.
+      image: docker.io/searxng/searxng@sha256:12a3ae4fb007c08a874606c05d9ba6d1a54e071c7dd1774c7929b3a4e53c8464
+      env:
+        - {name: GRANIAN_HOST, value: 127.0.0.1}
+        - {name: GRANIAN_PORT, value: "8888"}
+        - name: SEARXNG_SECRET
+          valueFrom: {secretKeyRef: {name: deftfolk-searxng, key: secret}}
+      resources: {limits: {memory: 512Mi}}
+      volumeMounts:
+        - {name: searxng-settings, mountPath: /etc/searxng/settings.yml, readOnly: true}
     - name: hermes
       image: ${HERMES_IMAGE}
       args: ["gateway", "run"]
@@ -64,6 +82,8 @@ spec:
         - {name: soul-pm, mountPath: /opt/data/profiles/pm/SOUL.md, readOnly: true}
         - {name: skills-pm, mountPath: /opt/data/profiles/pm/skills, readOnly: true}
         - {name: scripts-pm, mountPath: /opt/data/profiles/pm/scripts, readOnly: true}
+        - {name: soul-researcher, mountPath: /opt/data/profiles/researcher/SOUL.md, readOnly: true}
+        - {name: skills-researcher, mountPath: /opt/data/profiles/researcher/skills, readOnly: true}
   volumes:
     - name: mm-db
       persistentVolumeClaim: {claimName: deftfolk-mm-db}
@@ -85,3 +105,9 @@ spec:
       hostPath: {path: ${CREW_DIR}/skills/pm, type: Directory}
     - name: scripts-pm
       hostPath: {path: ${CREW_DIR}/scripts/pm, type: Directory}
+    - name: soul-researcher
+      hostPath: {path: ${CREW_DIR}/personas/researcher/SOUL.md, type: File}
+    - name: skills-researcher
+      hostPath: {path: ${CREW_DIR}/skills/researcher, type: Directory}
+    - name: searxng-settings
+      hostPath: {path: ${CREW_DIR}/../deploy/searxng/settings.yml, type: File}

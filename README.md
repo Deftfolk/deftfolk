@@ -73,7 +73,6 @@ Deftfolk is mostly configuration of proven open-source tools, with a small amoun
 
 - [Hermes Agent](https://github.com/NousResearch/hermes-agent) runs the chief of staff and the business crew, their schedules and the work board.
 - [GitHub Agentic Workflows](https://github.com/github/gh-aw) runs the engineer, reviewer and release lead in sandboxed GitHub Actions.
-- [Deep Agents](https://github.com/langchain-ai/deepagents) will run Product's research, in an isolated container (planned).
 - [Mattermost](https://mattermost.com) is the chat, self-hosted.
 - GitHub holds the record and enforces your authority. Podman runs it all on your Mac; restic keeps encrypted backups.
 

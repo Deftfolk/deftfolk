@@ -15,7 +15,8 @@ stopped() { [ -f "$DEFTFOLK_DIR/stopped" ]; }  # audit B2: the stop switch survi
 die() { echo "deftfolk: $*" >&2; exit 1; }
 load() {
   [ -f "$CONFIG" ] || die "missing $CONFIG (copy deploy/config.example.env)"
-  set -a; . "$CONFIG"; [ -f "$SECRETS/mattermost.env" ] && . "$SECRETS/mattermost.env"; set +a
+  [ -f "$SECRETS/searxng.env" ] || { (umask 077; printf 'SEARXNG_SECRET=%s\n' "$(openssl rand -hex 32)" > "$SECRETS/searxng.env"); }
+  set -a; . "$CONFIG"; [ -f "$SECRETS/mattermost.env" ] && . "$SECRETS/mattermost.env"; . "$SECRETS/searxng.env"; set +a
   : "${MM_HOST_PORT:=8065}" "${MM_SITE_URL:=http://127.0.0.1:$MM_HOST_PORT}" "${HERMES_IMAGE:?set HERMES_IMAGE in config.env}"
   APP_KEYS_DIR="$SECRETS/hermes-apps"; CREW_DIR="$REPO/crew"; export MM_HOST_PORT MM_SITE_URL HERMES_IMAGE APP_KEYS_DIR CREW_DIR
 }

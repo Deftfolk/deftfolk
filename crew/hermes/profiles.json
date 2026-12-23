@@ -182,6 +182,38 @@
       "config": {
         "cron.preflight": false
       }
+    },
+    "researcher": {
+      "persona": "crew/personas/researcher/SOUL.md",
+      "model": {
+        "provider": "custom",
+        "base_url": "{{model_base_url}}",
+        "key_env": "DEFTFOLK_MODEL_API_KEY",
+        "default": "{{coordinator_model}}",
+        "context_length": 131072,
+        "extra_body": {
+          "reasoning_effort": "low"
+        },
+        "fallback": "{{coordinator_fallback_model}}"
+      },
+      "toolsets": [
+        "skills",
+        "todo",
+        "web",
+        "delegation"
+      ],
+      "plugins": [],
+      "skills_writable": false,
+      "github_app": null,
+      "github_tools": [],
+      "config": {
+        "web.search_backend": "searxng",
+        "web.extract_backend": "native"
+      },
+      "env": {
+        "SEARXNG_URL": "http://127.0.0.1:8888"
+      },
+      "_comment": "Low-trust profile (D-116): reads the web, so it holds no GitHub, board or memory tools. It answers research cards from the Chief of staff with the deep-research skill."
     }
   },
   "_comment_config": "profiles.<name>.config: extra `hermes config set` keys. cron.preflight is off for the Chief of staff because the shared gateway's preflight reads the default profile's Mattermost connection, not the job profile's (D-100); deftfolk configure checks the model key and skills instead."

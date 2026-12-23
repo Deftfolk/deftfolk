@@ -10,7 +10,7 @@ Deftfolk composes the best-fit open-source project for each layer. Its value is 
  EXPERIENCE   Mattermost (talk, inbox) · GitHub (decide, record) · office view
      │
  CREW         Hermes: Chief of staff, Product, Marketing, Sales (conversation, memory, skills)
- (judgment)   Deep Agents: research · gh-aw: Engineer, Release · PR-Agent: Reviewer (trial)
+ (judgment)   Researcher (Hermes, low-trust): research · gh-aw: Engineer, Release · PR-Agent: Reviewer (trial)
      │
  PROCESS      Temporal: delivery, research and launch workflows;
  (durability) daily brief, weekly review, feedback, backup and refresh schedules
@@ -34,7 +34,7 @@ Open-ended work stays agentic: for a launch or a research question an agent writ
 ### How the layers connect
 
 - **Hermes is the front door.** The Chief of staff starts workflows when the owner asks and posts their updates. It stops being the delivery coordinator.
-- **Workflows call agents as activities.** An activity asks a Hermes persona to do a piece of work, runs the Deep Agents research worker, dispatches a gh-aw run and waits for it, or reads GitHub. Temporal retries, times out and records each one.
+- **Workflows call agents as activities.** An activity asks a Hermes persona to do a piece of work, asks the Researcher, dispatches a gh-aw run and waits for it, or reads GitHub. Temporal retries, times out and records each one.
 - **GitHub events reach workflows by polling activities**, such as waiting for the owner's `agent:ready` or merge. No webhooks or tunnels are needed on a Mac.
 - **Paperclip is a capability, not a layer.** Where its features help (budgets, cost tracking, goal hierarchies), agents or workflows call its API. GitHub stays the record, and Paperclip never holds authority.
 - **Every layer can be swapped.** OpenClaw can replace Hermes and the OpenHands SDK can replace gh-aw, without the product changing.
@@ -43,7 +43,7 @@ Open-ended work stays agentic: for a launch or a research question an agent writ
 
 1. Trial Temporal on the delivery flow, judged by the delivery acceptance tests (AT-05 to AT-09) and the code it removes.
 2. Move the scheduled jobs (brief, weekly, feedback, backup, refresh) to Temporal Schedules.
-3. Add the research workflow with the Deep Agents worker, then the launch workflow (release, Marketing, Sales).
+3. Add the research workflow with the Researcher, then the launch workflow (release, Marketing, Sales).
 4. Retire `delivery_state.py`, the launchd jobs and the unused `office/` compiler.
 
 Unresolved for any design: running engineering agents on GitHub-hosted runners against a private model endpoint exposes the endpoint in public repositories (D-109). It needs private repositories on GitHub Team, a public model provider, an owner-controlled proxy, or a hardened local worker.

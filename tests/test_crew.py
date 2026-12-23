@@ -190,6 +190,9 @@ class Hermes(unittest.TestCase):
     def test_github_tools_are_allow_listed_and_safe(self):
         for name, p in self.profiles.items():
             tools = set(p["github_tools"])
+            if not p.get("github_app"):  # D-116: a profile without a GitHub App must hold no GitHub tools at all
+                self.assertEqual(tools, set(), f"{name}: no App, so no GitHub tools")
+                continue
             self.assertTrue(tools, f"{name}: needs an explicit GitHub tool allow list (D-86)")
             self.assertFalse(tools & DANGEROUS_GITHUB_TOOLS, f"{name}: dangerous GitHub tools {tools & DANGEROUS_GITHUB_TOOLS}")
 
@@ -228,7 +231,7 @@ class Hermes(unittest.TestCase):
         # A GitHub App needs pull_requests:write to comment on a pull request; the coordinators hold read (S4 glitch).
         apps = json.loads((CREW / "apps.json").read_text())
         for name, spec in self.profiles.items():
-            if apps[spec["github_app"]].get("pull_requests") == "write":
+            if not spec.get("github_app") or apps[spec["github_app"]].get("pull_requests") == "write":
                 continue
             for skill in (CREW / "skills" / name).glob("*/SKILL.md"):
                 text = skill.read_text(encoding="utf-8")
@@ -247,6 +250,14 @@ class Hermes(unittest.TestCase):
         for action, fields in emitted.items():
             self.assertIn(action, documented, f"{action}: emitted but not in the delivery-loop skill")
             self.assertEqual(documented[action], fields, f"{action}: fields differ between script and skill")
+
+    def test_web_readers_hold_no_write_tools(self):  # D-116: whoever reads the web cannot write anywhere
+        for name, p in self.profiles.items():
+            if "web" in p["toolsets"]:
+                self.assertFalse(p.get("github_app"), f"{name}: reads the web, so no GitHub App")
+                self.assertFalse(set(p["toolsets"]) & {"kanban", "memory", "mcp-github"}, f"{name}: no board, memory or GitHub")
+            else:
+                self.assertIn("web", self.cfg["disabled_toolsets"], "web stays disabled for everyone else")
 
     def test_image_is_pinned(self):
         containerfile = (ROOT / "deploy" / "hermes" / "Containerfile").read_text()

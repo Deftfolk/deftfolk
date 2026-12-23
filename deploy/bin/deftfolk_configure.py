@@ -73,7 +73,9 @@ def configure_hermes():
         if model.get("extra_body"):
             hermes(*h, "model.extra_body", json.dumps(model["extra_body"]))
         hermes(*h, "plugins.enabled", json.dumps(spec["plugins"]))
-        hermes(*h, "agent.disabled_toolsets", json.dumps(pack["disabled_toolsets"]))
+        # D-116: the shared disabled list applies to every profile, minus what a profile explicitly holds
+        # (only the low-trust researcher holds web and delegation).
+        hermes(*h, "agent.disabled_toolsets", json.dumps([t for t in pack["disabled_toolsets"] if t not in spec["toolsets"]]))
         hermes(*h, "platform_toolsets.cli", json.dumps(spec["toolsets"]))
         hermes(*h, "platform_toolsets.mattermost", json.dumps(spec["toolsets"]))
         # Audit A4: scheduled jobs never read memory, so a note planted in a chat cannot steer an unattended run.
@@ -81,13 +83,16 @@ def configure_hermes():
         hermes(*h, "skills.creation_nudge_interval", "0")
         for key, val in spec.get("config", {}).items():
             hermes(*h, key, json.dumps(val))
-        app = json.loads((SECRETS / "apps" / f"{spec['github_app']}.json").read_text())
-        server = {"command": "github-mcp-server", "args": ["stdio"], "prompts": False, "resources": False,
+        if not spec.get("github_app"):  # D-116: low-trust profiles get no GitHub server at all
+            hermes(*h, "mcp_servers", "{}")
+        else:
+          app = json.loads((SECRETS / "apps" / f"{spec['github_app']}.json").read_text())
+          server = {"command": "github-mcp-server", "args": ["stdio"], "prompts": False, "resources": False,
                   "env": {"GITHUB_APP_ID": app["client_id"], "GITHUB_APP_INSTALLATION_ID": str(app["installation_id"]),
                           "GITHUB_APP_PRIVATE_KEY_PATH": f"/run/deftfolk/{spec['github_app']}.pem",
                           "GITHUB_TOOLSETS": "actions,issues,pull_requests,repos"},
                   "tools": {"include": spec["github_tools"]}}
-        hermes(*h, "mcp_servers.github", json.dumps(server))
+          hermes(*h, "mcp_servers.github", json.dumps(server))
         var = name.upper().replace("-", "_")
         lines = {"DEFTFOLK_MODEL_API_KEY": endpoint["DEFTFOLK_MODEL_API_KEY"]}
         if mm.get(f"MM_TOKEN_{var}"):
@@ -98,6 +103,7 @@ def configure_hermes():
                           "MATTERMOST_ALLOWED_USERS": mm["MM_OWNER_ID"], "MATTERMOST_REQUIRE_MENTION": "true",
                           "MATTERMOST_REPLY_MODE": "thread", "MATTERMOST_ALLOW_BOTS": "none",
                           "MATTERMOST_HOME_CHANNEL": channel})
+        lines.update(spec.get("env", {}))  # non-secret settings such as SEARXNG_URL
         if spec.get("completion_contract_token") and readonly:
             lines["GH_TOKEN"] = readonly
         if spec.get("jobs"):

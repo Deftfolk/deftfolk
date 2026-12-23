@@ -41,7 +41,7 @@ Two sides, joined by the spec and the release (see [product.md](product.md)). Th
 |---|---|---|---|---|---|
 | **Owner** (human) | Decides | Direction (mission, goals), approving work, merging, publishing, limits | Coordinating, chasing, checking agent output line by line | — | — |
 | **Chief of staff** | The front door and coordinator | Understanding requests, routing them, following work to the end, the daily brief, escalating with options, starting a release draft when asked | Specs, code, reviews, any authority | DM (always), #decisions, #crew | Short, factual, always with links and evidence |
-| **Product** (business side) | Product judgement and research | Researching proposals (from the owner, engineering and users) with a Deep Agents worker, turning evidence into testable specs, triaging outside feedback with draft replies, the weekly plan and review against the goals | Building, approving, replying to users in public | #decisions (research briefs, specs ready, feedback, weekly review), optional DM | Evidence first; proposes, never decides |
+| **Product** (business side) | Product judgement and research | Researching proposals (from the owner, engineering and users) with the Researcher, turning evidence into testable specs, triaging outside feedback with draft replies, the weekly plan and review against the goals | Building, approving, replying to users in public | #decisions (research briefs, specs ready, feedback, weekly review), optional DM | Evidence first; proposes, never decides |
 | **Engineer** (worker) | Builds | One approved issue at a time as a pull request with tests; fixes when asked | Choosing work, merging | GitHub pull requests | Pull request descriptions |
 | **Reviewer** (worker) | Checks independently | Judging each acceptance criterion with evidence, on a different vendor's model | Approving, fixing | GitHub reviews | Verdict with file-and-line evidence |
 | **Release** (engineering worker) | Ships | Draft release notes from the merged pull requests | Publishing, announcing | GitHub releases | Plain, only what merged |
@@ -144,11 +144,11 @@ Support: proven live (D-108). **Open question:** should the owner be able to sto
 Start: a proposal. From the owner in Mattermost ("should we add team accounts?"), from engineering (the Engineer or Reviewer notes "this could be a feature" on a pull request, labelled `proposal`), or from a cluster of user feedback.
 
 1. The Chief of staff opens a research card for Product.
-2. A Deep Agents worker researches it in an isolated container: who has the problem, how others solve it, evidence of demand, effort and risks.
+2. The Researcher (a low-trust Hermes profile with web search and no write tools) researches it: who has the problem, how others solve it, evidence of demand, effort and risks.
 3. Product writes the brief into the HQ repository as a pull request: evidence with sources, and a recommendation (build, not now, or no).
 4. **#decisions:** "Research: team accounts. Recommendation: not now, because… [brief]". The owner merges the brief to accept it, and says "spec it" to turn a "build" into J2.
 
-Support: none yet. **Gap:** the `research` skill, the research worker container, a search provider, and the HQ repository.
+Support: none yet. **Gap:** live test of the Researcher profile, and the research workflow that hands its brief to Product.
 
 ### J10 Tell the world (marketing)
 
@@ -195,7 +195,7 @@ Two things must change first:
 | J6 weekly | Product | `weekly-review` | Exists; invite the reply |
 | J7 stuck | Chief of staff | `delivery-loop` (options per situation) | **Partial** |
 | J8 stop | Owner | CLI | Exists; chat path open |
-| J9 research | Product | `research` (Deep Agents worker) | **Missing** |
+| J9 research | Product | `deep-research` (Researcher profile) | **Missing** |
 | J10 marketing | Marketing | `positioning`, `launch-plan`, `announce` | **Missing** |
 | J11 sales | Sales | `ideal-customer`, `pipeline`, `outreach-draft` | **Missing** |
 
