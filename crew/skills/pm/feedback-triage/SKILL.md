@@ -1,6 +1,6 @@
 ---
 name: feedback-triage
-description: Classify new user feedback issues, link related issues and draft replies for the owner. Use in the scheduled feedback job, whose prompt lists `feedback repo=R issue=N` lines.
+description: Classify new user feedback issues, link related issues and draft replies for the owner. Use in the scheduled feedback job, whose prompt lists `feedback repo=R issue=N` and `idea repo=R issue=N` lines.
 ---
 
 # Feedback into the backlog
@@ -21,13 +21,19 @@ Each `feedback repo=R issue=N author=A title="..."` line is an issue someone oth
 
 If a tool call fails, do not retry it in this run: report it with the link.
 
+## Owner ideas
+
+`idea` and `idea-untrusted` lines under `IDEAS` are issues the owner opened directly. They are not feedback: never add a `feedback:` label to them. Work them with the write-spec skill ("From an owner issue").
+
 ## Report
 
-Your reply is posted to the owner's `#decisions` channel, under the heading **Feedback**. One block per issue:
+Your reply is posted to the owner's `#decisions` channel, under the heading **Feedback**. One block per feedback issue:
 
 - the link, the label you added, and a one-line neutral summary;
 - related issues as links, marked "likely duplicate" where it is one;
 - a **draft reply** for the owner to post: at most four plain sentences that thank the person, state what happens next without promising dates or features, and ask for the one missing detail if the issue lacks it (steps, version or expected result);
 - one recommended next step, for example "ask the Chief of staff to spec this", "close as a duplicate of #N" or "answer and close".
 
-If the list says `FEEDBACK none`, reply with exactly `[SILENT]`. If it says `FEEDBACK unavailable`, reply with that one line.
+For owner ideas, add a heading **Your ideas** only for those that need the owner: the question you asked (with the issue link and the options), a duplicate, an `idea-untrusted` line, or a failed tool call. Do not announce a finished spec; the delivery loop posts it as "Spec ready".
+
+If the list says `FEEDBACK none` and `IDEAS none`, or nothing in your report needs the owner, reply with exactly `[SILENT]`. If it says `FEEDBACK unavailable`, reply with that one line.

@@ -89,10 +89,10 @@ Support: `conversation`, `write-spec`, `delivery-loop`. **Gaps:** step 3 does no
 
 Start: GitHub. The owner opens a rough issue directly, for example from the GitHub app on the phone.
 
-1. Product picks it up and turns it into a spec in place (criteria, size, priority, `triage:done`).
+1. Product picks it up and turns it into a spec in place (criteria, size, priority, `triage:done`), keeping the owner's words under **Original request**. If it is vague, a duplicate or more than one change, Product asks one question with options and adds `needs:owner`.
 2. Then J2 from step 3.
 
-Support: none. **Gap:** owner-written issues are ignored by the feedback job by design, and `write-spec` only works from cards (AT-04 not implemented).
+Support: the feedback job lists the owner's unlabelled issues from the last 14 days as `IDEAS`, and `write-spec` works from them as well as from cards (D-120). Labelled or older owner issues are left alone; ask the Chief of staff in chat to spec one. Live test pending.
 
 ### J3 "What's going on?"
 
@@ -131,7 +131,7 @@ Start: #decisions ("Stuck: X, two fix rounds failed").
 
 1. The post offers two or three options with a recommendation, each with the one GitHub step that enacts it (for example "close the PR and re-approve", "edit the criteria", "take it over yourself").
 
-Support: `delivery-loop` reports stuck, failed, stalled and edited-after-approval. **Gap:** the options and their GitHub steps are not defined per situation; the report says what happened but not always what to do.
+Support: `delivery_state.py` attaches a fixed set of 2 or 3 options to each stuck situation (stuck per reason, failed, review-failed, needs-owner, stalled), and the `delivery-loop` skill words each option with its one GitHub step (D-120). "Retry" means removing and re-adding `agent:ready`: attempts count only from the owner's latest approval. Live test pending.
 
 ### J8 Stop everything
 
@@ -189,12 +189,12 @@ Two things must change first:
 | J2 request to spec | Chief of staff, Product | `conversation`, `write-spec` | Exists |
 | J2 spec ready → owner | Chief of staff | `delivery-loop` (spec-ready notice) | Exists (D-114) |
 | J2 build to merge | Chief of staff | `delivery-loop`, `activity_feed.py` (progress to #crew) | Exists (D-114) |
-| J2b owner issue to spec | Product | `write-spec` (from an issue, not only a card) | **Missing** |
+| J2b owner issue to spec | Product | `write-spec` (from an issue, not only a card), via the feedback job's `IDEAS` | Exists (D-120); live test pending |
 | J3 status | Chief of staff | `conversation`, `needs-you-brief` | Exists |
 | J4 feedback | Product | `feedback-triage` | Exists; live test pending |
 | J5 release | Chief of staff | `conversation` | Exists |
 | J6 weekly | Product | `weekly-review` | Exists; invite the reply |
-| J7 stuck | Chief of staff | `delivery-loop` (options per situation) | **Partial** |
+| J7 stuck | Chief of staff | `delivery-loop` (options per situation) | Exists (D-120); live test pending |
 | J8 stop | Owner | CLI | Exists; chat path open |
 | J9 research | Researcher | `deep-research` (Researcher profile, D-116) | **Partial**: nothing yet routes the owner's question to the Researcher or turns its brief into a draft |
 | J10 marketing | Marketing (low-trust profile, D-121), Chief of staff | `positioning`, `launch-plan`, `announce`; `conversation` relays drafts through `propose-draft` | Exists; live test pending |
@@ -206,5 +206,5 @@ Two things must change first:
 2. ~~**The front door:** the #decisions vs #crew split, the one-shape decision posts, and the spec-ready notice (J2).~~ Done (D-114).
 3. ~~**J0 and J1:** onboarding and set-direction, so the first hour feels like meeting a crew, not configuring one.~~ Done (D-115).
 4. **The business side:** the HQ repository, Product's research (J9), then Marketing (J10) and Sales (J11).
-5. **J2b and J7:** specs from owner issues, and option sets for stuck work.
+5. ~~**J2b and J7:** specs from owner issues, and option sets for stuck work.~~ Done offline (D-120); live test pending.
 6. Then dogfood for two weeks on Deftfolk's own backlog, measure, and only then return to S8.

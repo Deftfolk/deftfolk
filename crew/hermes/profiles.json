@@ -171,12 +171,13 @@
           "name": "feedback",
           "schedule": "every 30m",
           "skills": [
-            "feedback-triage"
+            "feedback-triage",
+            "write-spec"
           ],
           "monitor_script": "feedback_state.py",
           "deliver": "mattermost:decisions",
           "catch_up": "off",
-          "prompt": "Triage new user feedback with the feedback-triage skill. The feedback list follows."
+          "prompt": "Triage new user feedback with the feedback-triage skill, and turn the owner's own new issues (IDEAS) into specs with the write-spec skill. The lists follow."
         }
       ],
       "scripts_dir": "crew/scripts/pm",
