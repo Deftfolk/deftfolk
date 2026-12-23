@@ -123,7 +123,7 @@ Start: arrives Monday in #decisions.
 1. Product's review: goals, what shipped, what waits on the owner, up to three proposed priorities.
 2. The owner replies in the thread to discuss, and approves chosen items in GitHub.
 
-Support: `weekly-review`. Proven live (AT-13). **Gap:** replies in the thread reach Product only with a mention; the review should invite the reply explicitly.
+Support: `weekly-review` (the review ends by inviting the owner to reply in the thread and naming how to reach Product: the `@pm` mention or the Product DM). Proven live (AT-13).
 
 ### J7 Something is stuck
 
@@ -193,7 +193,7 @@ Two things must change first:
 | J3 status | Chief of staff | `conversation`, `needs-you-brief` | Exists |
 | J4 feedback | Product | `feedback-triage` | Exists; live test pending |
 | J5 release | Chief of staff | `conversation` | Exists |
-| J6 weekly | Product | `weekly-review` | Exists; invite the reply |
+| J6 weekly | Product | `weekly-review` | Exists; proven live (AT-13) |
 | J7 stuck | Chief of staff | `delivery-loop` (options per situation) | Exists (D-120); live test pending |
 | J8 stop | Owner | CLI | Exists; chat path open |
 | J9 research | Researcher | `deep-research` (Researcher profile, D-116) | **Partial**: nothing yet routes the owner's question to the Researcher or turns its brief into a draft |
