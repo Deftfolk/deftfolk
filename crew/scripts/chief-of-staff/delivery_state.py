@@ -60,22 +60,57 @@ def profile_token():
     return ""
 
 
-def gh(path):
-    r = subprocess.run(["gh", "api", "-H", "Accept: application/vnd.github+json", path], capture_output=True, text=True,
-                       env={**os.environ, "GH_TOKEN": TOKEN} if TOKEN else None)
+TIMEOUT = 60  # seconds per GitHub or board read; a hung read must not stall the tick (S8 chaos)
+READ_ERRORS = (RuntimeError, KeyError, TypeError, ValueError, AttributeError, IndexError)
+
+
+def redact(text):
+    return text.replace(TOKEN, "***") if TOKEN else text
+
+
+def read(args, what, token=True):
+    """One read. Errors, timeouts and empty or malformed output raise RuntimeError: never an empty answer (D-122)."""
+    try:
+        r = subprocess.run(args, capture_output=True, text=True, timeout=TIMEOUT,
+                           env={**os.environ, "GH_TOKEN": TOKEN} if TOKEN and token else None)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"{what} timed out after {TIMEOUT}s") from None
+    except OSError as e:
+        raise RuntimeError(f"{what} could not run: {e.strerror or e}") from None
     if r.returncode != 0:
-        raise RuntimeError(f"GitHub read failed for {path.split('?')[0]}: {r.stderr.strip()[:200]}")
-    return json.loads(r.stdout or "null")
+        raise RuntimeError(f"{what}: {redact(r.stderr.strip())[:200]}")
+    if not r.stdout.strip():
+        raise RuntimeError(f"{what}: empty response")
+    try:
+        return json.loads(r.stdout)
+    except ValueError:
+        raise RuntimeError(f"{what}: malformed response") from None
+
+
+def gh(path):
+    return read(["gh", "api", "-H", "Accept: application/vnd.github+json", path], f"GitHub read failed for {path.split('?')[0]}")
+
+
+def gh_list(path):
+    items = gh(path)
+    if not isinstance(items, list):
+        raise RuntimeError(f"GitHub read failed for {path.split('?')[0]}: expected a list")
+    return items
 
 
 def gh_pages(path, key=None):
     """Every page of a list endpoint (audit B5-B7): a later item must never hide behind page one."""
-    r = subprocess.run(["gh", "api", "--paginate", "--slurp", "-H", "Accept: application/vnd.github+json", path],
-                       capture_output=True, text=True, env={**os.environ, "GH_TOKEN": TOKEN} if TOKEN else None)
-    if r.returncode != 0:
-        raise RuntimeError(f"GitHub read failed for {path.split('?')[0]}: {r.stderr.strip()[:200]}")
-    pages = json.loads(r.stdout or "[]")
-    return [item for page in pages for item in (page.get(key, []) if key else page)]
+    what = f"GitHub read failed for {path.split('?')[0]}"
+    pages = read(["gh", "api", "--paginate", "--slurp", "-H", "Accept: application/vnd.github+json", path], what)
+    if not isinstance(pages, list) or not pages:
+        raise RuntimeError(f"{what}: unexpected response")
+    out = []
+    for page in pages:
+        items = page.get(key) if key and isinstance(page, dict) else (page if not key else None)
+        if not isinstance(items, list):  # an error object or a cut-off page is not "no items"
+            raise RuntimeError(f"{what}: unexpected page")
+        out += items
+    return out
 
 
 def since(days):
@@ -83,17 +118,17 @@ def since(days):
 
 
 def cards():
-    r = subprocess.run(["hermes", "kanban", "list", "--json"], capture_output=True, text=True)
-    if r.returncode != 0:
-        raise RuntimeError(f"board read failed: {r.stderr.strip()[:200]}")
-    return {c["title"]: c for c in json.loads(r.stdout or "[]") if c.get("title", "").startswith("Deliver ")}
+    board = read(["hermes", "kanban", "list", "--json"], "board read failed", token=False)  # the board needs no GitHub token
+    if not isinstance(board, list):
+        raise RuntimeError("board read failed: expected a list")
+    return {c["title"]: c for c in board if c.get("title", "").startswith("Deliver ")}
 
 
 def runs_by_issue(repo):
     out = {}
     for run in gh_pages(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?per_page=100&created=>={since(RUN_WINDOW_DAYS)}",
                         "workflow_runs"):
-        m = RUN_NAME.match(run.get("display_title") or run.get("name") or "")
+        m = RUN_NAME.fullmatch(run.get("display_title") or run.get("name") or "")
         if m:
             out.setdefault(int(m[1]), []).append({"mode": m[2], "pr": int(m[3]) if m[3] else None, "status": run["status"],
                                                   "conclusion": run.get("conclusion"), "created": run["created_at"],
@@ -106,7 +141,7 @@ def review_runs(repo):
     out = []
     for run in gh_pages(f"repos/{repo}/actions/workflows/{REVIEW_WORKFLOW}/runs?per_page=100&created=>={since(RUN_WINDOW_DAYS)}",
                         "workflow_runs"):
-        m = re.match(r"^Reviewer #(\d+)$", run.get("display_title") or "")
+        m = re.fullmatch(r"Reviewer #(\d+)", run.get("display_title") or "")
         out.append({"pr": int(m[1]) if m else None, "sha": run.get("head_sha", ""), "event": run.get("event"),
                     "status": run["status"], "conclusion": run.get("conclusion"), "created": run["created_at"],
                     "url": run["html_url"]})
@@ -123,10 +158,10 @@ def gh_graphql(query, **fields):
     args = ["gh", "api", "graphql", "-f", f"query={query}"]
     for k, v in fields.items():
         args += ["-F" if isinstance(v, int) else "-f", f"{k}={v}"]
-    r = subprocess.run(args, capture_output=True, text=True, env={**os.environ, "GH_TOKEN": TOKEN} if TOKEN else None)
-    if r.returncode != 0:
-        raise RuntimeError(f"GitHub GraphQL read failed: {r.stderr.strip()[:200]}")
-    return json.loads(r.stdout)["data"]
+    body = read(args, "GitHub GraphQL read failed")
+    if not isinstance(body, dict) or body.get("errors") or not body.get("data"):
+        raise RuntimeError("GitHub GraphQL read failed: the response carried errors or no data")
+    return body["data"]
 
 
 def approval(repo, number, owner):
@@ -137,12 +172,14 @@ def approval(repo, number, owner):
     Returns (approver_login, edited_by_or_None, approved_at). Attempts count only from approved_at, so the owner
     retries stuck work by removing and re-adding agent:ready (J7, D-120)."""
     o, r = repo.split("/", 1)
-    issue = gh_graphql(APPROVAL_QUERY, o=o, r=r, n=int(number))["repository"]["issue"]
+    issue = (gh_graphql(APPROVAL_QUERY, o=o, r=r, n=int(number)).get("repository") or {}).get("issue")
+    if not issue:  # an unreadable issue is an outage, never "no approval needed"
+        raise RuntimeError(f"GitHub GraphQL read failed: issue {repo}#{number} not returned")
     events = issue["timelineItems"]["nodes"]
     labels = [e for e in events if e["__typename"] == "LabeledEvent" and (e.get("label") or {}).get("name") == "agent:ready"]
     if not labels:
         return None, None, ""
-    last = labels[-1]
+    last = sorted(labels, key=lambda e: e["createdAt"])[-1]  # the newest label decides, whatever the order
     since, who = last["createdAt"], (last.get("actor") or {}).get("login")
     changes = [(e["createdAt"], (e.get("actor") or {}).get("login")) for e in events if e["__typename"] == "RenamedTitleEvent"]
     changes += [(e["editedAt"], (e.get("editor") or {}).get("login")) for e in issue["userContentEdits"]["nodes"]]
@@ -150,17 +187,28 @@ def approval(repo, number, owner):
     return who, (later[-1] if later else None), since
 
 
+def verdict(body):
+    """The review's last `Verdict:` line (D-101). Quoting the pass line mid-sentence, or ending with another verdict,
+    is not a pass; a footer gh-aw appends after the verdict does not hide it."""
+    lines = [line.strip().strip("*_`> ").strip() for line in (body or "").splitlines()]
+    verdicts = [line for line in lines if line.startswith("Verdict:")]
+    return verdicts[-1] if verdicts else ""
+
+
 def pr_facts(repo, pr):
     full = gh(f"repos/{repo}/pulls/{pr['number']}")
     head = full["head"]["sha"]
     head_date = gh(f"repos/{repo}/commits/{head}")["commit"]["committer"]["date"]
-    checks = gh(f"repos/{repo}/commits/{head}/check-runs?check_name=test").get("check_runs", [])
+    # Only the GitHub Actions `test` check counts, as in branch protection (D-108 item 6): another App's check run
+    # with the same name must not make a pull request look green.
+    checks = [c for c in gh(f"repos/{repo}/commits/{head}/check-runs?check_name=test")["check_runs"]
+              if (c.get("app") or {}).get("slug") == "github-actions"]
     test = checks[0]["conclusion"] or checks[0]["status"] if checks else "missing"
     reviews = [r for r in gh_pages(f"repos/{repo}/pulls/{pr['number']}/reviews?per_page=100") if r["user"]["login"] == REVIEWER]
     latest = reviews[-1] if reviews else None
     review = "none"
     if latest:
-        passed = latest["state"] == "COMMENTED" and PASS_LINE in (latest.get("body") or "")
+        passed = latest["state"] == "COMMENTED" and verdict(latest.get("body")) == PASS_LINE
         review = ("changes-requested" if latest["state"] == "CHANGES_REQUESTED" else "passed" if passed else "unverified") + \
                  ("" if latest["commit_id"] == head else " (older commit)")
     return {"number": pr["number"], "url": pr["html_url"], "head": head[:7], "head_date": head_date,
@@ -176,7 +224,7 @@ def repo_state(repo, owner, board, actions, lines):
     reviews_ran = review_runs(repo)
     # Every open PR (a PR waiting for the owner must never look missing), plus the newest closed ones for merges.
     pulls = [p for p in gh_pages(f"repos/{repo}/pulls?state=open&per_page=100")
-             + gh(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100")
+             + gh_list(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100")
              if p["user"]["login"] == ENGINEER and p["title"].startswith("[agent] ")]
     pr_for = {}
     for p in pulls:
@@ -185,7 +233,8 @@ def repo_state(repo, owner, board, actions, lines):
             pr_for.setdefault(int(m[1]), []).append(p)
     issues = {i["number"]: i for i in gh_pages(f"repos/{repo}/issues?labels=agent:ready&state=open&per_page=100")
               if "pull_request" not in i}
-    tracked = {int(t.split("#")[-1]) for t in board if t.startswith(f"Deliver {repo}#")}
+    # Board titles are not trusted (D-64): only an exact "Deliver owner/repo#N" title tracks an issue.
+    tracked = {int(m[1]) for t in board for m in [re.fullmatch(rf"Deliver {re.escape(repo)}#(\d+)", t)] if m}
     lines.append(f"repo {repo} (default branch {default}); engineer {'busy' if busy else 'idle'}")
     # V2: a finished spec reaches the owner as a decision right away, not only in the next brief.
     for spec in gh_pages(f"repos/{repo}/issues?labels=triage:done&state=open&per_page=100"):
@@ -314,8 +363,8 @@ def main():
         board = cards()
         for repo in repos:
             repo_state(repo, owner, board, actions, lines)
-    except RuntimeError as e:  # stable text, so a lasting outage wakes the agent once, not every tick
-        print(f"delivery: cannot read state: {e}")
+    except READ_ERRORS as e:  # stable text, so a lasting outage wakes the agent once, not every tick
+        print(f"delivery: cannot read state: {e if isinstance(e, RuntimeError) else 'unexpected response (' + type(e).__name__ + ')'}")
         print("ACTIONS\ntell-owner state-unavailable")
         return
     window = int(time.time()) // 1800

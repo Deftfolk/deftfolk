@@ -26,9 +26,8 @@ def waiting(repo, owner, issues=None):
     out = []
     for issue in issues if issues is not None else pf.open_issues(repo):
         user = issue.get("user") or {}
+        # The owner's own issues (the HQ issue among them) are skipped; anyone else's is feedback, whatever its title.
         if user.get("login") == owner or user.get("type") == "Bot" or pf.labels(issue) & SKIP:
-            continue
-        if issue.get("title") == pf.HQ_TITLE:
             continue
         out.append((issue["created_at"], f"feedback repo={repo} issue={issue['number']} author={user.get('login')} "
                                          f"title={pf.title(issue)}"))
@@ -64,8 +63,8 @@ def main(now=None):
             found += ideas(repo, owner, now, issues)
         found.sort(key=lambda t: (t[0], t[1], t[2]["number"]))
         idea_lines = [idea_line(repo, issue, owner) for _, repo, issue in found[:MAX_ITEMS]]
-    except RuntimeError as e:
-        print(f"FEEDBACK unavailable: {e}")
+    except pf.READ_ERRORS as e:
+        print(f"FEEDBACK unavailable: {e if isinstance(e, RuntimeError) else 'unexpected response (' + type(e).__name__ + ')'}")
         return
     items.sort()
     print(f"FEEDBACK {len(items)} waiting" if items else "FEEDBACK none")
