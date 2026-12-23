@@ -1,5 +1,13 @@
-# Private search engine for the research worker (D-116). Local only; JSON output enabled for the worker.
-use_default_settings: true
+# Private search engine for the Researcher (D-116, D-117). Local only; JSON output for Hermes.
+# Engines are chosen for tolerance of a single self-hosted instance: DuckDuckGo and Google block quickly.
+use_default_settings:
+  engines:
+    keep_only: [brave, bing, mojeek, startpage, qwant, wikipedia, github, stackoverflow, hackernews, reddit, arxiv]
+engines:
+  - {name: bing, disabled: false}
+  - {name: brave, disabled: false}
+  - {name: qwant, disabled: false}
+  - {name: hackernews, disabled: false}
 server:
   bind_address: "127.0.0.1"
   port: 8888
@@ -9,5 +17,8 @@ server:
 search:
   formats: [html, json]
   safe_search: 0
+outgoing:
+  request_timeout: 6.0
+  max_request_timeout: 12.0
 general:
   instance_name: "deftfolk-research"
