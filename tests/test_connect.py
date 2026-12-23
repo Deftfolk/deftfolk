@@ -181,3 +181,16 @@ class ConnectTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class EndpointLeak(unittest.TestCase):  # owner rule: no model endpoint in a public repository
+    def test_compiled_files_with_endpoint_are_detected(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "config").mkdir()
+            (Path(d) / "config/models.json").write_text(json.dumps(
+                {"model_host": "models.private-gateway.test", "builder_model": "vendor/team/models/m1"}))
+            with mock.patch.object(connect, "DIR", Path(d)):
+                files = {"a.lock.yml": "allowDomains: models.private-gateway.test", "b.lock.yml": "model: vendor/team/models/m1",
+                         "c.lock.yml": "nothing here"}
+                self.assertEqual(connect.endpoint_leaks(files), ["a.lock.yml", "b.lock.yml"])

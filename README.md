@@ -1,43 +1,89 @@
 # Deftfolk
 
-**Direction (draft, under review):** Deftfolk is becoming an agent office in a box for one owner who delivers software products. A crew of agents does the work on a Mac mini, and GitHub enforces the owner's authority. Read the [product definition](docs/product.md), the [decision record](docs/decisions.md), the [assumptions to verify](docs/assumptions.md) the [architecture](docs/architecture.md) and the [Phase 2 spike report](docs/spike-report.md). The rest of this README describes the earlier offline compiler, which stays in place until the build phase replaces it.
+**Your own crew of AI agents, for everything it takes to run what you build.**
 
-Define an organization once. A product selects the work it needs, adds domain expertise and inherits the same review rules. The owner stays accountable for decisions across products.
+Deftfolk gives one person a small, capable crew: a chief of staff, a product manager, an engineer, an independent reviewer and a release and growth lead. You tell them what you want in chat. They turn it into work, do it, check each other, and come back only when they need your decision. Nothing important happens without your approval.
 
-**Implemented today:** a versioned product contract, offline plan compiler, workflow and policy validation, private Hermes configuration rendering, read-only Mattermost checks and cross-product registration checks. Hermes is the default for managed conversations. Products supply their own engineering, analysis and operations providers. See [product-owned work](docs/providers.md). Python runs during preparation and verification. No custom chat relay is required.
+It runs on a Mac you own, with the AI models you choose, and uses GitHub as the record of everything the crew does.
 
-**Runtime boundary:** plans describe assignments. `python3 -m office.assign` routes a work item to a shared employee and records evidence. It does not perform a product side effect. Generated gateways can look up skills, with skill editing and isolated execution skills refused. No live deployment, inference, automatic approval or infrastructure change is performed by this repository.
+> **Status: early.** The crew works end to end on a test project: requests become specs, approved specs become reviewed pull requests, releases get drafted, and a weekly review and daily brief arrive in chat. Deftfolk is now becoming its own first customer. Expect rough edges, and an install that still needs some care.
 
-## Skill quality
+## Who it is for
 
-Each of the 40 shared skills has a versioned procedure, typed worked example, stop conditions and a separate challenge. [Read the skill guide](docs/skill-quality.md) for authoring, output validation, evaluation and compatibility requirements. Use `make skills-check` to verify the catalog. The compiler rejects stale procedures and publishes required capabilities in each plan. No live model or runtime has been certified.
+A builder working alone, or nearly alone, who has more to do than hours in the day: writing the product, hearing from users, deciding what comes next, shipping it and telling people about it. Deftfolk is for that whole loop, not only the coding part of it.
 
-## Start here
+## What it is like to use
 
-Use Python 3.10+ and Make from this directory. The offline commands require no credentials or additional packages.
+You talk to your crew in **Mattermost**, you decide in **GitHub**, and you never have to go looking for what needs you.
+
+- **"We need a way to export reports."** The chief of staff picks it up and the product manager writes it up as a clear spec with testable criteria. It shows up in your brief, ready for you to approve (a direct *spec ready* message is coming next).
+- **You approve it** with one label in GitHub. The engineer builds it with tests; a reviewer running on a different company's model checks every criterion. If something fails, they fix it between themselves.
+- **"Ready to merge"** arrives with the evidence. You merge. Done.
+- **"What's blocked?"** gets a straight answer with links, any time.
+- **A user reports a bug.** The product manager sorts it, links related issues and drafts a reply for you to post.
+- **"Release v1.2."** You get a draft release and an announcement ready to publish.
+- **Every morning,** a short brief lists only what needs you. **Every Monday,** a review of the week against your goals, with proposed priorities.
+
+The goal is that your Mattermost inbox (`#decisions`) holds only things that need you, with everything else in a quiet activity feed; that split is the next piece of work. See [the experience design](docs/experience.md).
+
+## The crew
+
+| Member | What they do for you | Where you meet them |
+|---|---|---|
+| **Chief of staff** | Your single point of contact. Turns requests into work, follows it to the end, briefs you daily, escalates with options | Chat (direct messages, `#decisions`) |
+| **Product manager** | Turns ideas and user feedback into clear specs, drafts replies to users, runs the weekly review against your goals | Chat (`#decisions`) |
+| **Engineer** | Builds one approved change at a time, with tests | GitHub pull requests |
+| **Reviewer** | Checks each change independently, on a different vendor's model. Cannot approve | GitHub reviews |
+| **Release & growth** | Drafts release notes and announcements | GitHub releases and pull requests |
+
+More roles fit the same pattern later: research, design, operations, support. See [the product definition](docs/product.md).
+
+## You stay in charge
+
+- **Only you approve, merge and publish.** GitHub enforces this, not the agents' instructions. No agent identity can merge or push to your main branch, and that is tested.
+- **The crew checks itself.** Work starts only when you approved it and nobody changed it since. The reviewer is a different model from the builder.
+- **One command stops everything.** `deftfolk stop` halts all agent work and keeps your chat available.
+- **Your data and keys stay yours.** Everything runs on your Mac and in your GitHub account. Credentials live only on your machine and in GitHub secrets, never in a repository.
+
+How the safety works, and what was tested: [threat model](docs/threat-model.md), [acceptance tests](docs/acceptance.md), [decision record](docs/decisions.md).
+
+## Get started
+
+You need a Mac (an always-on Mac mini is ideal), Podman, a GitHub organization, and an OpenAI-compatible model endpoint.
+
+Installation is guided: open this repository in Claude Code and ask it to *install Deftfolk*. It follows the [bring-up guide](.claude/skills/deftfolk-bringup/SKILL.md) and stops at each step that needs you, such as creating the crew's GitHub Apps.
+
+The operator commands, once installed:
 
 ```sh
-make check
-make plan
-make site
+deploy/bin/deftfolk status            # is everything running?
+deploy/bin/deftfolk connect owner/repo # give the crew a repository to work on
+deploy/bin/deftfolk stop | resume      # the stop switch
+deploy/bin/deftfolk backup | restore   # encrypted backups
 ```
 
-The default input is the [Altoguarda reference manifest](examples/altoguarda/product.json). It is a proposed consumer contract, separate from live product configuration. Use `make plan PRODUCT=../alt-engineering/product.json` once the product owns its manifest. The plan prints no site credentials. Treat its product objectives and instructions as internal data.
+## What is built from
 
-| Question | Where to look |
-| --- | --- |
-| How is the system built? | [Architecture (draft)](docs/architecture.md) |
-| How do I add a product, skill or specialist? | [Product contract and upgrade procedure](docs/products.md) |
-| Who can do what? | [Identities](org/agents.json), [roles](org/roles.json), [skills](org/skills/README.md) |
-| What work can a product select? | [Workflow definitions](workflows/catalog.json) and [governance](governance/README.md) |
-| How should the owner use Mattermost? | [Operating guide](docs/mattermost.md) |
-| How do I prepare an isolated release? | [Infrastructure runbook](infrastructure/README.md) |
-| What should the next coding agent implement? | [Engineering handoff](AGENTS.md) |
+Deftfolk is mostly configuration of proven open-source tools, with a small amount of glue:
 
-## One product can grow in place
+- [Hermes Agent](https://github.com/NousResearch/hermes-agent) runs the chief of staff and product manager, their schedules and the work board.
+- [GitHub Agentic Workflows](https://github.com/github/gh-aw) runs the engineer, reviewer and release lead in sandboxed GitHub Actions.
+- [Mattermost](https://mattermost.com) is the chat, self-hosted.
+- GitHub holds the record and enforces your authority. Podman runs it all on your Mac; restic keeps encrypted backups.
 
-Start with discovery. This activates Product and Chief of Staff. Selecting delivery adds the technical roles needed to produce and verify changes. A local skill can extend Product without another service. A specialist who needs a distinct audience or data boundary can get a separate identity. A product controls when it adopts a new core revision.
+## Learn more
 
-The shared library contains eight identity definitions, 26 specialist roles, 40 skills and four workflows. The Altoguarda reference resolves nine logical roles into five managed Hermes identities and four product-owned assignments. The template includes eight private channels. A separate service owns alert delivery.
+| | |
+|---|---|
+| What it is and why | [Product definition](docs/product.md) |
+| What using it is like | [Experience design](docs/experience.md) |
+| How it works | [Architecture](docs/architecture.md) |
+| How it stays safe | [Threat model](docs/threat-model.md) |
+| Every decision and why | [Decision record](docs/decisions.md) |
+| Contributing | [Engineering guide](AGENTS.md) |
 
-The initial shared catalog and gateway tooling were adapted from the owner's MIT-licensed alt-engineering repository at revision f7e5b8cdadb440117f92428725d2d2c487d5bb5e. See [LICENSE](LICENSE).
+This repository also contains an earlier, offline organisation compiler (`office/`, `org/`, `workflows/`, `governance/`, `examples/`). It is not used by the running crew and will be retired or folded in; see [products.md](docs/products.md) for what it does.
+
+## License
+
+[MIT](LICENSE).
