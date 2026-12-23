@@ -1,8 +1,56 @@
 # Architecture
 
-Status: **v1.0** (Phase 2 complete; see [spike-report.md](spike-report.md)). Claims tagged `A-xx` link to their verification result in [assumptions.md](assumptions.md). Reasons for each choice are in [decisions.md](decisions.md), and the product is defined in [product.md](product.md).
+Status: **target design adopted (D-112), v1 as built below it.** The target architecture comes first; the sections after it describe the v1 system as built and tested (Phase 2, [spike-report.md](spike-report.md)), and are revised as each part moves to the target. Claims tagged `A-xx` link to [assumptions.md](assumptions.md); reasons are in [decisions.md](decisions.md); the product is in [product.md](product.md) and [experience.md](experience.md); the choice of open-source parts is in [landscape.md](landscape.md).
 
-## Principles
+## Target architecture
+
+Deftfolk composes the best-fit open-source project for each layer. Its value is not in any component but in what the whole does for the owner: one conversation running a business and an engineering loop, decisions in one click, research before building, ship then tell, and authority the owner can trust (see the roadmap in [product.md](product.md)).
+
+```
+ EXPERIENCE   Mattermost (talk, inbox) · GitHub (decide, record) · office view
+     │
+ CREW         Hermes: Chief of staff, Product, Marketing, Sales (conversation, memory, skills)
+ (judgment)   Deep Agents: research · gh-aw: Engineer, Release · PR-Agent: Reviewer (trial)
+     │
+ PROCESS      Temporal: delivery, research and launch workflows;
+ (durability) daily brief, weekly review, feedback, backup and refresh schedules
+     │        optional: Paperclip APIs for budgets, cost tracking and goals
+ AUTHORITY    GitHub: branch protection, CODEOWNERS, one App per persona,
+              the Engineer's own approval gate
+     │
+ PLATFORM     Podman on the owner's Mac · any OpenAI-compatible endpoint · restic
+```
+
+### Who decides what
+
+| Decision | Made by | Examples |
+|---|---|---|
+| **What** to do and **how** | Agents (judgment) | Which side a request belongs to; whether an idea is worth building; the plan for open-ended work; the spec, code, review verdict, launch copy, outreach draft |
+| **That** it happens, in order, within limits | Temporal (durability) | Steps run and resume after a crash; retries and fix rounds capped; stuck work escalated; schedules kept |
+| **Whether** it is allowed | GitHub (authority) | Only the owner approves, merges and publishes; enforced whatever the agents or workflows do |
+
+Open-ended work stays agentic: for a launch or a research question an agent writes the plan, and a workflow executes its steps durably and returns to the owner. Workflows never hold authority. An approval reaches a workflow only as an owner action read from GitHub, never as a button in a workflow tool.
+
+### How the layers connect
+
+- **Hermes is the front door.** The Chief of staff starts workflows when the owner asks and posts their updates. It stops being the delivery coordinator.
+- **Workflows call agents as activities.** An activity asks a Hermes persona to do a piece of work, runs the Deep Agents research worker, dispatches a gh-aw run and waits for it, or reads GitHub. Temporal retries, times out and records each one.
+- **GitHub events reach workflows by polling activities**, such as waiting for the owner's `agent:ready` or merge. No webhooks or tunnels are needed on a Mac.
+- **Paperclip is a capability, not a layer.** Where its features help (budgets, cost tracking, goal hierarchies), agents or workflows call its API. GitHub stays the record, and Paperclip never holds authority.
+- **Every layer can be swapped.** OpenClaw can replace Hermes and the OpenHands SDK can replace gh-aw, without the product changing.
+
+### Moving from v1 to the target
+
+1. Trial Temporal on the delivery flow, judged by the delivery acceptance tests (AT-05 to AT-09) and the code it removes.
+2. Move the scheduled jobs (brief, weekly, feedback, backup, refresh) to Temporal Schedules.
+3. Add the research workflow with the Deep Agents worker, then the launch workflow (release, Marketing, Sales).
+4. Retire `delivery_state.py`, the launchd jobs and the unused `office/` compiler.
+
+Unresolved for any design: running engineering agents on GitHub-hosted runners against a private model endpoint exposes the endpoint in public repositories (D-109). It needs private repositories on GitHub Team, a public model provider, an owner-controlled proxy, or a hardened local worker.
+
+## v1 as built
+
+### Principles
 
 1. **GitHub is the record and the only place authority is exercised** (D-30). The owner approves, merges, publishes and approves deployments there.
 2. **Hermes Kanban runs the work** (D-17). Every unit of work is a card linked to a GitHub issue or pull request.
