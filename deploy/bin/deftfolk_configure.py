@@ -67,6 +67,10 @@ def configure_hermes():
         if name not in existing:
             hermes("profile", "create", name, "--no-credentials", "--no-skills", "--no-alias")
         h = ["-p", name, "config", "set"]
+        # Profiles do not inherit the root config, so D-64's board settings go to each one too;
+        # otherwise the Chief of staff subscribes to its cards and posts their completions to #decisions.
+        for key, val in pack["kanban"].items():
+            hermes(*h, f"kanban.{key}", json.dumps(val))
         model = spec["model"]
         for key in ("provider", "base_url", "key_env", "default", "context_length"):
             hermes(*h, f"model.{key}", str(model[key]))
