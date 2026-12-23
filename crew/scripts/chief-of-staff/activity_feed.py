@@ -6,12 +6,22 @@ silently so a new install does not flood the channel. Read-only towards GitHub.
 """
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import delivery_state as ds  # noqa: E402
 
 MAX_LINES = 15
+AUTHORS = {"[agent] ": ds.ENGINEER, "[release] ": "deftfolk-release-growth[bot]"}  # a title prefix alone proves nothing
+MARKDOWN = re.compile(r'([\\"`*_{}\[\]()<>#+!|~])')
+
+
+def shown(text, n=70):
+    """Untrusted text posted verbatim to Mattermost with no model in between (D-122): one line, quoted, truncated,
+    Markdown escaped, and @-mentions broken with a zero-width space so a title cannot ping @channel or @all."""
+    text = " ".join((text or "").split())[:n]
+    return '"' + MARKDOWN.sub(r"\\\1", text).replace("@", "@\u200b") + '"'
 
 
 def events(repo):
@@ -19,19 +29,20 @@ def events(repo):
     out = []
     for run in ds.gh_pages(f"repos/{repo}/actions/workflows/{ds.WORKFLOW}/runs?per_page=100&created=>={ds.since(7)}",
                            "workflow_runs"):
-        title = run.get("display_title") or run.get("name") or "Engineer run"
+        title = shown(run.get("display_title") or run.get("name") or "Engineer run")
         out.append((f"run-start-{run['id']}", f"Started: {title} ({repo}) {run['html_url']}"))
         if run.get("status") == "completed" and run.get("conclusion") not in ("success", "skipped", None):
-            out.append((f"run-end-{run['id']}", f"Run ended ({run['conclusion']}): {title} {run['html_url']}"))
-    for pr in ds.gh(f"repos/{repo}/pulls?state=all&sort=updated&direction=desc&per_page=50"):
-        if not pr["title"].startswith(("[agent] ", "[release] ")):
-            continue
-        out.append((f"pr-open-{pr['number']}", f"Opened: {ds.quoted(pr['title'])} {pr['html_url']}"))
+            out.append((f"run-end-{run['id']}", f"Run ended ({shown(run['conclusion'], 20)}): {title} {run['html_url']}"))
+    for pr in ds.gh_list(f"repos/{repo}/pulls?state=all&sort=updated&direction=desc&per_page=50"):
+        prefix = next((p for p in AUTHORS if pr["title"].startswith(p)), None)
+        if not prefix or (pr.get("user") or {}).get("login") != AUTHORS[prefix]:
+            continue  # anyone can open a pull request titled "[agent] …"; only the crew's own are news
+        out.append((f"pr-open-{pr['number']}", f"Opened: {shown(pr['title'])} {pr['html_url']}"))
         if pr.get("merged_at"):
-            out.append((f"pr-merged-{pr['number']}", f"Shipped: {ds.quoted(pr['title'])} merged {pr['html_url']}"))
-    for rel in ds.gh(f"repos/{repo}/releases?per_page=10"):
+            out.append((f"pr-merged-{pr['number']}", f"Shipped: {shown(pr['title'])} merged {pr['html_url']}"))
+    for rel in ds.gh_list(f"repos/{repo}/releases?per_page=10"):
         state = "draft ready" if rel.get("draft") else "published"
-        out.append((f"release-{rel['id']}-{state}", f"Release {rel['tag_name']} {state} {rel['html_url']}"))
+        out.append((f"release-{rel['id']}-{state}", f"Release {shown(rel['tag_name'], 40)} {state} {rel['html_url']}"))
     return out
 
 
@@ -46,8 +57,8 @@ def main():
         seen, first = set(), True
     try:
         current = [e for repo in repos for e in events(repo)]
-    except RuntimeError:
-        return  # the delivery job reports outages; the feed stays quiet
+    except ds.READ_ERRORS:
+        return  # the delivery job reports outages; the feed stays quiet and records nothing
     new = [line for key, line in current if key not in seen]
     with open(path, "w", encoding="utf-8") as f:
         json.dump(sorted(seen | {key for key, _ in current}), f)

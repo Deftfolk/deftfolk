@@ -390,7 +390,7 @@ class StuckOptions(unittest.TestCase):  # J7, D-120
             if path == "repos/o/r/pulls/9":
                 return {"head": {"sha": "abcdef1234"}, "mergeable_state": "clean", "merged_at": None, "state": "open"}
             if path.startswith("repos/o/r/commits/abcdef1234/check-runs"):
-                return {"check_runs": [{"conclusion": pr, "status": "completed"}]}
+                return {"check_runs": [{"conclusion": pr, "status": "completed", "app": {"slug": "github-actions"}}]}
             if path.startswith("repos/o/r/commits/"):
                 return {"commit": {"committer": {"date": "2026-12-11T00:00:00Z"}}}
             return []

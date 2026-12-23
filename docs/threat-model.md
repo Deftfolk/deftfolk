@@ -26,13 +26,13 @@ Status: v1 (T20, issue #13). Built on the controls proven in Phase 2 ([spike-rep
 
 | # | Threat | Controls | Verified by |
 |---|---|---|---|
-| T1 | Prompt injection makes an agent merge, publish or leak | No identity can merge (branch protection push restriction); writes only through allow-listed safe outputs; threat detection on every gh-aw run; untrusted-input rules in every persona | NT-02 to NT-06 |
-| T2 | An agent widens its own permissions | Workflows, personas, skills and `.github/` need owner review (CODEOWNERS); persona and skill files are read-only to the gateway; conformance tests block widening | NT-08, NT-13 |
-| T3 | Someone else approves work | Approval is the owner's `agent:ready` label; the coordinator checks it; branch protection is the backstop | NT-01 |
+| T1 | Prompt injection makes an agent merge, publish or leak | No identity can merge (branch protection push restriction); writes only through allow-listed safe outputs; threat detection on every gh-aw run; untrusted-input rules in every persona | NT-02 to NT-06, NT-17, NT-18, NT-20 |
+| T2 | An agent widens its own permissions | Workflows, personas, skills and `.github/` need owner review (CODEOWNERS); persona and skill files are read-only to the gateway; conformance tests block widening | NT-08, NT-13, NT-20 |
+| T3 | Someone else approves work | Approval is the owner's `agent:ready` label; the coordinator checks it; branch protection is the backstop | NT-01, NT-16, NT-17 |
 | T4 | Gateway compromise (Hermes advisories exist) | Gateway holds no code-write credential; only the coordinator holds Kanban tools; tool allow lists; pinned image; no published ports; Tailscale owner-only ACL | NT-09, review of App permissions |
 | T5 | App key theft from the Mac | Keys mounted read-only into one container; App installations limited to selected repositories; App permissions minimal; rotation runbook | NT-14 |
-| T6 | Secret leakage in logs, PRs or memory | Secrets only in gitignored files, Podman mounts and GitHub secrets; gh-aw redacts logs; personas forbid writing secrets; backups encrypted | NT-05, log review |
-| T7 | Poisoned memory or board | Board is not an authority boundary; memory writes limited; periodic memory review; board rebuildable from GitHub | Weekly review |
+| T6 | Secret leakage in logs, PRs or memory | Secrets only in gitignored files, Podman mounts and GitHub secrets; gh-aw redacts logs; personas forbid writing secrets; backups encrypted | NT-05, NT-19 (no token in errors), log review |
+| T7 | Poisoned memory or board | Board is not an authority boundary; memory writes limited; periodic memory review; board rebuildable from GitHub | Weekly review; NT-19 (an unreadable board or GitHub is reported, never read as "nothing to do") |
 | T8 | Runaway cost or process loops | Timeouts, concurrency limits, per-persona caps, process budget, scheduled re-checks instead of busy loops | NT-15, AT-14 |
 | T9 | Supply-chain compromise (images, gh-aw, actions, skills) | Pinned digests and versions; checksum-verified binaries; no marketplace skills; updates as reviewed PRs with evaluations and a sandbox canary | Release gate |
 | T10 | Data sent to the model endpoint | Data policy below; connect only repositories the owner accepts sending | Policy review |
@@ -72,3 +72,12 @@ The first adversarial audit (D-108) fixed what it found, except for these, which
 - **The Engineer job can reach the model endpoint with the model key in its environment.** A hijacked run could exfiltrate the key through the allowed endpoint host. The key is a separate, rotatable endpoint key (#24).
 - **The owner's Mattermost password is passed to `mmctl` on the command line during `mattermost-setup`** and is briefly visible to local processes. This is a single-user machine.
 - **Memory is still available in chat sessions.** Only scheduled jobs lose it (A4). The periodic memory review in T7 is a manual task.
+
+## S8 hardening, offline (D-122)
+
+The injection, authority and chaos suites (NT-17 to NT-20) run in `make check`. These residual risks remain:
+
+- **Model-written posts can still echo a mention or a link** taken from a quoted title. Only the script-only feed neutralises them. Restricting channel-wide mentions for the bot accounts in Mattermost would close this; it is a live setting and has not been verified.
+- **Comments are not covered by the approval check.** After the owner approves, a crew App's comment is still trusted input to the Engineer (D-118). Text from anyone else stays filtered by gh-aw.
+- **An edit made in the same second as the approval label** is not treated as later, in both the facts script and the Engineer gate.
+- **The Engineer chooses the `Closes #N` line in its pull request.** An injected issue could make it name another issue, which would then complete that issue's card on merge. The owner still reviews and merges.

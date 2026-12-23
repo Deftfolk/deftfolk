@@ -323,8 +323,11 @@ class Labels(unittest.TestCase):
         owner_only = {k for k, v in spec.items() if isinstance(v, dict) and v.get("owner_only")}
         self.assertIn("agent:ready", owner_only)
         for wf in (CREW / "workflows").glob("*.md"):
-            for line in block(frontmatter(wf), "add-labels"):
+            section = block(frontmatter(wf), "add-labels")
+            for line in section.splitlines():  # by line: iterating the string itself would check single characters
                 self.assertFalse(owner_only & set(re.findall(r"[a-z]+:[a-z]+", line)), f"{wf.name} may add an owner-only label")
+            if "add-labels" in frontmatter(wf):
+                self.assertRegex(section, r"allowed:\s*\[[^\]]+\]", f"{wf.name}: the label check must see the allow list")
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,7 +14,7 @@ HQ_TITLE = "Deftfolk HQ"
 
 def awaiting(repo):
     out = []
-    for issue in ds.gh(f"repos/{repo}/issues?state=open&per_page=100"):
+    for issue in ds.gh_pages(f"repos/{repo}/issues?state=open&per_page=100"):  # page two must not look like "none"
         if "pull_request" in issue:
             continue
         labels = {l["name"] for l in issue.get("labels", [])}
@@ -26,7 +26,7 @@ def awaiting(repo):
 
 
 def hq_issue(repo):
-    for issue in ds.gh(f"repos/{repo}/issues?state=open&per_page=100&creator={os.environ.get('DEFTFOLK_OWNER', '')}"):
+    for issue in ds.gh_pages(f"repos/{repo}/issues?state=open&per_page=100&creator={os.environ.get('DEFTFOLK_OWNER', '')}"):
         if issue["title"] == HQ_TITLE and "pull_request" not in issue:
             return f"{repo}#{issue['number']}"
     return "none"
@@ -43,8 +43,8 @@ def main():
         lines = [line for repo in repos for line in awaiting(repo)]
         print("\n".join(lines) if lines else "  none")
         print(f"HQ {hq_issue(repos[0])}")
-    except RuntimeError as e:
-        print(f"  cannot read: {e}")
+    except ds.READ_ERRORS as e:
+        print(f"  cannot read: {e if isinstance(e, RuntimeError) else 'unexpected response (' + type(e).__name__ + ')'}")
 
 
 if __name__ == "__main__":
