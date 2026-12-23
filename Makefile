@@ -1,7 +1,7 @@
 PRODUCT ?= examples/altoguarda/product.json
 .PHONY: check plan site assign
 check: skills-check
-	python3 -m unittest discover -s tests -v
+	CREW_DIR= python3 -m unittest discover -s tests -v  # test this tree's crew pack, never a pinned release (D-119)
 plan:
 	@python3 -m office.product "$(PRODUCT)"
 site:
