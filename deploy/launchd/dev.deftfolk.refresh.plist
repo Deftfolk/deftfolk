@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Runs `deftfolk refresh` weekly: recompiles crew workflows before their 30-day stop-after (D-99). Install: replace REPO and HOME, copy to ~/Library/LaunchAgents,
+     then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.deftfolk.refresh.plist`. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.deftfolk.refresh</string>
+  <key>ProgramArguments</key>
+  <array><string>REPO/deploy/bin/deftfolk</string><string>refresh</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string><key>HOME</key><string>HOME</string></dict>
+  <key>StartInterval</key><integer>604800</integer>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>/tmp/deftfolk-refresh.log</string>
+</dict>
+</plist>

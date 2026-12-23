@@ -1,0 +1,24 @@
+{
+  "source": "https://www.gov.uk/government/publications/the-green-book-appraisal-and-evaluation-in-central-government/the-green-book-2026",
+  "capability": "evidence.read",
+  "trigger": "an accepted goal needs a sequence of independently verifiable assignments",
+  "inputs": {
+    "outcome": "Publish an internal usage report",
+    "constraints": "Only aggregate data",
+    "owners": "Data lead and report owner"
+  },
+  "steps": [
+    "Start from the observable outcome and identify data, implementation and verification deliverables.",
+    "Assign one accountable owner per item. Attach dependencies, acceptance evidence and estimated effort.",
+    "Sort prerequisites first and check for cycles, missing dependencies and unowned tasks. Identify the first unblocked item."
+  ],
+  "outputs": {
+    "tasks": "T1 data lead prepares aggregate counts. T2 report owner renders totals.",
+    "sequence": "T1 then T2",
+    "acceptance": "T1 reconciles totals. T2 shows matching totals without raw records."
+  },
+  "stop": "Return cyclic or ownerless dependencies to the planning lead. Do not silently assign work outside the authorized team.",
+  "version": "1.0.0",
+  "mode": "analysis",
+  "description": "Split a goal into assignments"
+}

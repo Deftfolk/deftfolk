@@ -1,0 +1,41 @@
+{
+ "_comment": "One GitHub App per persona (D-32). Permissions are derived from what each compiled gh-aw workflow or Hermes profile needs (D-80). Never grant administration.",
+ "engineer": {
+  "actions": "write",
+  "checks": "read",
+  "contents": "write",
+  "issues": "write",
+  "metadata": "read",
+  "pull_requests": "write"
+ },
+ "reviewer": {
+  "actions": "read",
+  "checks": "read",
+  "contents": "read",
+  "issues": "write",
+  "metadata": "read",
+  "pull_requests": "write"
+ },
+ "release-growth": {
+  "actions": "read",
+  "checks": "read",
+  "contents": "write",
+  "issues": "write",
+  "metadata": "read",
+  "pull_requests": "write"
+ },
+ "chief-of-staff": {
+  "actions": "write",
+  "checks": "read",
+  "contents": "read",
+  "issues": "write",
+  "metadata": "read",
+  "pull_requests": "read"
+ },
+ "pm": {
+  "contents": "read",
+  "issues": "write",
+  "metadata": "read",
+  "pull_requests": "read"
+ }
+}

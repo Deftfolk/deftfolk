@@ -1,0 +1,24 @@
+{
+  "source": "https://www.gov.uk/service-manual/user-research/using-in-depth-interviews",
+  "capability": "evidence.read",
+  "trigger": "a potential customer needs assessment against documented fit criteria",
+  "inputs": {
+    "criteria": "Weekly reports and a named budget owner",
+    "facts": "Weekly reporting confirmed by authorized interview",
+    "unknowns": "Budget ownership"
+  },
+  "steps": [
+    "Translate each criterion into observable evidence. Distinguish hard disqualifiers from preferences.",
+    "Map authorized facts to met, unmet or unknown. Keep missing evidence separate from negative evidence.",
+    "Choose a disposition and one neutral follow-up that resolves the largest uncertainty. Keep personal data out of the report."
+  ],
+  "outputs": {
+    "fit": "Weekly reporting met. Budget owner unknown.",
+    "disposition": "Needs discovery before qualification.",
+    "follow_up": "Who is responsible for approving reporting tools?"
+  },
+  "stop": "If criteria rely on sensitive personal traits or data provenance is unclear, stop and consult the business owner.",
+  "version": "1.0.0",
+  "mode": "analysis",
+  "description": "Assess a prospective account"
+}

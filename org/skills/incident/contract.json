@@ -1,0 +1,24 @@
+{
+  "source": "https://sre.google/sre-book/managing-incidents/",
+  "capability": "telemetry.read",
+  "trigger": "an operator needs an evidence-based assessment of a service interruption",
+  "inputs": {
+    "observations": "09:00 UTC error spike and 09:03 UTC failed readiness",
+    "scope": "Report service in staging",
+    "changes": "Deployment at 08:58 UTC"
+  },
+  "steps": [
+    "Record environment, impact, incident ID and time basis. Distinguish observed failures from uncertain scope.",
+    "Order changes and symptoms. Test competing explanations against permitted read-only evidence. Assign an incident owner and communication checkpoint.",
+    "Recommend reversible containment and a concrete recovery check. Keep remediation and execution authority separate."
+  ],
+  "outputs": {
+    "timeline": "08:58 deploy, 09:00 errors, 09:03 readiness failure in staging.",
+    "assessment": "Deploy is correlated. Cause and affected count unconfirmed.",
+    "next": "Platform checks dependency health and prior revision. Confirm readiness and error recovery before closure."
+  },
+  "stop": "Escalate widening impact or stale telemetry immediately. Never restart, roll back or close an incident on inference alone.",
+  "version": "1.0.0",
+  "mode": "read-only",
+  "description": "Prepare incident response"
+}

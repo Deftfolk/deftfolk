@@ -1,0 +1,24 @@
+{
+  "source": "https://www.gov.uk/service-manual/agile-delivery/writing-user-stories",
+  "capability": "evidence.read",
+  "trigger": "a requirement needs a reproducible test matrix",
+  "inputs": {
+    "requirement": "Create one report per unique request key",
+    "boundaries": "Duplicate, concurrent and invalid requests",
+    "oracle": "Persisted report count and returned ID"
+  },
+  "steps": [
+    "Assign a stable case ID and expected observation to each requirement. Identify isolation and cleanup needs.",
+    "Specify setup, action and oracle for normal, boundary, invalid, repeated and concurrent cases. Avoid ordering assumptions.",
+    "Identify missing rules, untested risks and environment prerequisites. Distinguish planned coverage from executed results."
+  ],
+  "outputs": {
+    "cases": "T1 unique key creates one. T2 identical retries return its ID. T3 concurrent duplicates create one.",
+    "oracle": "Count persisted reports and compare IDs after both replies.",
+    "gaps": "T4 conflicting payload needs an explicit error rule."
+  },
+  "stop": "If the oracle is undefined, flag the case as pending a product decision. Never report planned tests as passed.",
+  "version": "1.0.0",
+  "mode": "analysis",
+  "description": "Derive a test matrix"
+}

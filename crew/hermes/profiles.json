@@ -1,0 +1,166 @@
+{
+  "_comment": "Hermes profile settings applied with `hermes -p <profile> config set`. Validated in the Phase 2 spikes (#5, #6, #7). Values in {{...}} are filled at install time.",
+  "image": "localhost/deftfolk-hermes:v1.0.8-gh2.108.0-mcp2.4.2",
+  "kanban": {
+    "auto_decompose": false,
+    "auto_subscribe_on_create": false,
+    "review_dispatch": false
+  },
+  "disabled_toolsets": [
+    "terminal",
+    "file",
+    "code_execution",
+    "browser",
+    "computer_use",
+    "delegation",
+    "cronjob",
+    "connections",
+    "web",
+    "search",
+    "image_gen",
+    "vision",
+    "tts",
+    "skills_hub"
+  ],
+  "profiles": {
+    "chief-of-staff": {
+      "persona": "crew/personas/chief-of-staff/SOUL.md",
+      "model": {
+        "provider": "custom",
+        "base_url": "{{model_base_url}}",
+        "key_env": "DEFTFOLK_MODEL_API_KEY",
+        "default": "{{coordinator_model}}",
+        "context_length": 131072,
+        "extra_body": {
+          "reasoning_effort": "low"
+        },
+        "fallback": "{{coordinator_fallback_model}}"
+      },
+      "toolsets": [
+        "skills",
+        "todo",
+        "memory",
+        "kanban",
+        "mcp-github"
+      ],
+      "plugins": [],
+      "skills_writable": false,
+      "github_app": "chief-of-staff",
+      "github_tools": [
+        "actions_run_trigger",
+        "actions_get",
+        "actions_list",
+        "get_job_logs",
+        "issue_read",
+        "list_issues",
+        "search_issues",
+        "add_issue_comment",
+        "pull_request_read",
+        "list_pull_requests",
+        "search_pull_requests",
+        "get_commit",
+        "list_commits",
+        "get_label",
+        "get_latest_release",
+        "get_release_by_tag"
+      ],
+      "completion_contract_token": "read-only fine-grained token (D-87)",
+      "mattermost_home_channel": "decisions",
+      "jobs": [
+        {
+          "name": "delivery",
+          "schedule": "every 5m",
+          "skills": [
+            "delivery-loop"
+          ],
+          "monitor_script": "delivery_state.py",
+          "deliver": "mattermost",
+          "catch_up": "off",
+          "prompt": "Run the delivery loop with the delivery-loop skill. The delivery state and its ACTIONS follow."
+        },
+        {
+          "name": "brief",
+          "schedule": "0 8 * * *",
+          "skills": [
+            "needs-you-brief"
+          ],
+          "script": "brief_state.py",
+          "deliver": "mattermost",
+          "catch_up": "on",
+          "prompt": "Write today's needs-you brief with the needs-you-brief skill. The facts follow."
+        }
+      ],
+      "scripts_dir": "crew/scripts/chief-of-staff",
+      "config": {
+        "cron.preflight": false
+      }
+    },
+    "pm": {
+      "persona": "crew/personas/pm/SOUL.md",
+      "model": {
+        "provider": "custom",
+        "base_url": "{{model_base_url}}",
+        "key_env": "DEFTFOLK_MODEL_API_KEY",
+        "default": "{{coordinator_model}}",
+        "context_length": 131072,
+        "extra_body": {
+          "reasoning_effort": "low"
+        },
+        "fallback": "{{coordinator_fallback_model}}"
+      },
+      "toolsets": [
+        "skills",
+        "todo",
+        "memory",
+        "mcp-github"
+      ],
+      "plugins": [],
+      "skills_writable": false,
+      "github_app": "pm",
+      "github_tools": [
+        "issue_read",
+        "list_issues",
+        "search_issues",
+        "add_issue_comment",
+        "issue_write",
+        "get_label",
+        "list_issue_types",
+        "pull_request_read",
+        "list_pull_requests",
+        "get_file_contents",
+        "search_code"
+      ],
+      "mattermost_home_channel": "crew",
+      "completion_contract_token": "read-only fine-grained token for job scripts (D-87, D-106)",
+      "jobs": [
+        {
+          "name": "weekly",
+          "schedule": "30 8 * * 1",
+          "skills": [
+            "weekly-review"
+          ],
+          "script": "weekly_state.py",
+          "deliver": "mattermost:decisions",
+          "catch_up": "on",
+          "prompt": "Write this week's plan and review with the weekly-review skill. The facts follow."
+        },
+        {
+          "name": "feedback",
+          "schedule": "every 30m",
+          "skills": [
+            "feedback-triage"
+          ],
+          "monitor_script": "feedback_state.py",
+          "deliver": "mattermost:decisions",
+          "catch_up": "off",
+          "prompt": "Triage new user feedback with the feedback-triage skill. The feedback list follows."
+        }
+      ],
+      "scripts_dir": "crew/scripts/pm",
+      "config": {
+        "cron.preflight": false
+      }
+    }
+  },
+  "_comment_config": "profiles.<name>.config: extra `hermes config set` keys. cron.preflight is off for the Chief of staff because the shared gateway's preflight reads the default profile's Mattermost connection, not the job profile's (D-100); deftfolk configure checks the model key and skills instead."
+}

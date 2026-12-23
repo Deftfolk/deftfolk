@@ -1,0 +1,35 @@
+{
+  "source": "https://sre.google/workbook/canarying-releases/",
+  "capability": "evidence.read",
+  "trigger": "a specific artifact is proposed for a named target and needs a readiness recommendation",
+  "inputs": {
+    "candidate": "digest-A",
+    "target": "staging",
+    "tested": "digest-A",
+    "reviewed": "digest-A",
+    "approved": "digest-A",
+    "independent": true,
+    "approval_current": false,
+    "rollback_verified": true,
+    "health_defined": false,
+    "approved_target": "staging",
+    "provenance_verified": true,
+    "checks_passed": true,
+    "window_open": true
+  },
+  "steps": [
+    "Match candidate digest, target and policy to test, provenance and independent review records.",
+    "Verify approval scope, expiry and separation from the author. Check health criteria, window and known rollback artifact.",
+    "Report each missing gate. Propose a staged rollout with a stop signal and a named verifier. Leave execution to the release service."
+  ],
+  "outputs": {
+    "recommendation": "Hold pending confirmation of approval expiry and health thresholds.",
+    "evidence_map": "Tests, review and staging approval refer to digest-A. Prior recovery path verified.",
+    "recovery": "Platform invokes the verified recovery procedure only after separate authorization.",
+    "disposition": "hold"
+  },
+  "stop": "Hold on any missing or stale approval, revision drift, failed gate or untested recovery path. Escalate to the release owner.",
+  "version": "1.0.0",
+  "mode": "analysis",
+  "description": "Assess release readiness"
+}

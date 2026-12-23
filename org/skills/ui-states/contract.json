@@ -1,0 +1,24 @@
+{
+  "source": "https://www.w3.org/TR/WCAG22/",
+  "capability": "evidence.read",
+  "trigger": "a user interaction needs explicit behavior for every state",
+  "inputs": {
+    "interaction": "Load a report",
+    "states": "Loading, empty, error and populated",
+    "access": "Keyboard and screen reader"
+  },
+  "steps": [
+    "Map entry, exit and retry triggers for each state. Differentiate no records from lack of permission or failure.",
+    "Define visible copy, allowed actions, keyboard focus and accessible status announcements. Avoid using color alone.",
+    "Walk the keyboard sequence through a failure and recovery. Verify stale content is labeled and previously focused controls remain meaningful."
+  ],
+  "outputs": {
+    "transitions": "Loading becomes results, empty or error. Retry returns to loading.",
+    "accessibility": "Announce status changes and keep a keyboard-reachable retry action.",
+    "verification": "Check tab order and screen reader feedback across error and successful retry."
+  },
+  "stop": "If permission state is unknown, request product clarification. Do not display restricted cached data as current.",
+  "version": "1.0.0",
+  "mode": "analysis",
+  "description": "Specify interface behavior"
+}

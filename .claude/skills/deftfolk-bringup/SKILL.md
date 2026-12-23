@@ -1,0 +1,54 @@
+---
+name: deftfolk-bringup
+description: Install and start the Deftfolk stack on a Mac (Podman, Hermes, Mattermost) with human checkpoints. Use when asked to install, set up, bring up, rebuild or recover Deftfolk on a machine.
+---
+
+# Bring up Deftfolk on a Mac
+
+Follow these steps in order. **Stop at every "Owner:" step** and wait for the owner. Never run destructive commands on containers, pods or volumes that do not start with `deftfolk`. Never print secrets.
+
+## 1. Check the machine
+- Apple Silicon, at least 32 GB memory, 512 GB disk (D-46). Run `sysctl hw.memsize`, `df -h /`.
+- Podman installed and its machine running: `podman machine list`. If missing: **Owner:** `brew install podman && podman machine init && podman machine start`.
+- `gh` signed in: `gh auth status`. If not: **Owner:** `gh auth login`.
+- If other stacks run in the same Podman machine, leave them alone (D-51).
+
+## 2. Create the instance directory
+- `export DEFTFOLK_DIR=$HOME/.deftfolk` (any path under `$HOME`; Podman on macOS cannot see `/tmp`).
+- `mkdir -p $DEFTFOLK_DIR/secrets/apps $DEFTFOLK_DIR/secrets/hermes-apps $DEFTFOLK_DIR/config && chmod 700 $DEFTFOLK_DIR/secrets`.
+- Copy `deploy/config.example.env` to `$DEFTFOLK_DIR/config.env`; set `MM_OWNER_USERNAME` and `CONNECTED_REPOS`.
+- Copy `crew/models.example.json` to `$DEFTFOLK_DIR/config/models.json`; set the endpoint URL and host.
+- Generate passwords: `printf 'MM_DB_PASSWORD=%s\nMM_OWNER_PASSWORD=%s\n' "$(openssl rand -hex 16)" "Df-$(openssl rand -hex 10)!" > $DEFTFOLK_DIR/secrets/mattermost.env` and `openssl rand -base64 32 > $DEFTFOLK_DIR/secrets/restic.pass`. Set mode 600 on every file in `secrets/`.
+
+## 3. Owner: credentials
+- **Owner:** put the model endpoint key in `$DEFTFOLK_DIR/secrets/endpoint.env` as `DEFTFOLK_MODEL_API_KEY=...` (and `DEFTFOLK_MODEL_BASE_URL=...`).
+- **Owner:** create the persona GitHub Apps with the permissions in `crew/apps.json`, installed on **selected repositories only**. Save each App's `client_id`, `installation_id` and private key as `secrets/apps/<name>.json` and `.pem`. Copy `chief-of-staff.pem` and `pm.pem` into `secrets/hermes-apps/`.
+- **Owner:** create a read-only fine-grained token (administration, contents, pull requests, commit statuses, checks: read) for the connected repositories, saved as `secrets/gh-readonly.token` (D-87).
+
+## 4. Start and configure
+- `deploy/bin/deftfolk up`, then wait until `deploy/bin/deftfolk status` shows `mattermost ping: HTTP 200`.
+- `deploy/bin/deftfolk mattermost-setup`, then `deploy/bin/deftfolk configure`.
+- Check: `deploy/bin/deftfolk heartbeat` prints `healthy`.
+
+## 5. Owner: access from phone and laptop
+- **Owner:** Tailscale on the free Personal plan with a personal identity (D-97). Mac mini: `brew install tailscale && sudo brew services start tailscale && sudo tailscale up`.
+- `deploy/bin/deftfolk expose` (tailscale serve, never funnel). **Owner:** restrict access to your devices in the Tailscale ACL, turn on device approval.
+- **Owner:** sign in to Mattermost (username from `config.env`, password from `secrets/mattermost.env`), then change the password.
+
+## 6. Owner: always-on and backups
+- **Owner:** `sudo pmset -a autorestart 1 sleep 0`; keep FileVault on (D-60).
+- Inside the Podman machine: `podman machine ssh -- systemctl --user enable --now podman-restart.service` and `podman machine ssh -- loginctl enable-linger $(whoami)`.
+- **Owner:** create the backup bucket and set `RESTIC_REPOSITORY` (and `RESTIC_ENV_FILE` with its credentials) in `config.env`. Run `deploy/bin/deftfolk backup` once and confirm it succeeds.
+- **Owner:** create a heartbeat check (healthchecks.io or similar), set `HEARTBEAT_URL`, and install `deploy/launchd/dev.deftfolk.heartbeat.plist`.
+
+## 7. Connect a repository
+- The repository must be public on GitHub Free (D-75) and have `AGENTS.md` plus a CI job named `test` that passes on the default branch.
+- **Owner:** install the persona Apps on that repository (selected repositories only).
+- `deploy/bin/deftfolk plan OWNER/REPO`; show the owner the planned changes. **Owner:** confirm.
+- `deploy/bin/deftfolk connect OWNER/REPO`, then `deploy/bin/deftfolk check OWNER/REPO` exits 0.
+- **Owner:** install `deploy/launchd/dev.deftfolk.refresh.plist` (weekly refresh, D-99).
+
+## 8. Verify
+- Ask `@chief-of-staff` and `@pm` in `#decisions` who they are; both answer as themselves.
+- `deploy/bin/deftfolk stop` then `deploy/bin/deftfolk resume`.
+- Report what was done, what the owner still has to do, and anything that failed, with the command output.

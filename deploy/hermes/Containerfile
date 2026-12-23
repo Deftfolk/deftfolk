@@ -1,0 +1,15 @@
+# Hermes v1.0.8 plus the GitHub CLI, needed by Kanban PR completion contracts (D-82).
+FROM docker.io/nousresearch/hermes-agent@sha256:799b427a32ba53571d1d07eff3360b2d1ca904e5c9ea27a465dc9c6c4ce71df0
+ARG GH_VERSION=2.108.0
+ARG GH_SHA256=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02
+RUN curl -fsSL -o /tmp/gh.tgz "https://github.com/cli/cli/releases/download/v${GH_VERSION}/gh_${GH_VERSION}_linux_arm64.tar.gz" \
+ && echo "${GH_SHA256}  /tmp/gh.tgz" | sha256sum -c - \
+ && tar -xzf /tmp/gh.tgz -C /tmp && install -m 0755 /tmp/gh_${GH_VERSION}_linux_arm64/bin/gh /usr/local/bin/gh \
+ && rm -rf /tmp/gh.tgz /tmp/gh_${GH_VERSION}_linux_arm64
+# GitHub MCP server for Hermes profiles, GitHub App auth in stdio mode (D-86).
+ARG MCP_VERSION=2.4.2
+ARG MCP_SHA256=612118fc5c876ff6fdfee377584f482bdb95f352a502fa5821a72a3ade4b7908
+RUN curl -fsSL -o /tmp/mcp.tgz "https://github.com/github/github-mcp-server/releases/download/v${MCP_VERSION}/github-mcp-server_Linux_arm64.tar.gz" \
+ && echo "${MCP_SHA256}  /tmp/mcp.tgz" | sha256sum -c - \
+ && mkdir -p /tmp/mcp && tar -xzf /tmp/mcp.tgz -C /tmp/mcp && install -m 0755 /tmp/mcp/github-mcp-server /usr/local/bin/github-mcp-server \
+ && rm -rf /tmp/mcp.tgz /tmp/mcp

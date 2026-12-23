@@ -1,0 +1,28 @@
+{
+  "source": "https://platform.openai.com/docs/guides/evaluation-best-practices",
+  "capability": "evidence.read",
+  "trigger": "an AI change needs a repeatable comparison against a baseline",
+  "inputs": {
+    "suite": "Fixed 20-case synthetic set v1",
+    "baseline": "15 passed, median 1 second, USD 1 total",
+    "candidate": "17 passed, median 2 seconds, USD 2 total",
+    "total_cases": 20,
+    "baseline_passed": 15,
+    "candidate_passed": 17
+  },
+  "steps": [
+    "Freeze dataset revision, exclusions, prompt, model settings, scoring rubric and safety gates. Separate development from held-out cases.",
+    "Compare the same cases under the same conditions. Record errors, retries, latency, costs, run count and variation.",
+    "Report counts, denominators and failure slices. Flag contamination, small samples and hard safety failures before recommending adoption."
+  ],
+  "outputs": {
+    "quality": "17 of 20 versus 15 of 20. Increase of 10 percentage points.",
+    "tradeoff": "Median latency and total cost both doubled.",
+    "decision": "No adoption decision until safety failures, repeated runs and uncertainty are reviewed.",
+    "pass_delta": 2
+  },
+  "stop": "Hold promotion if the comparison is contaminated, versions differ unexpectedly or any mandatory safety check fails.",
+  "version": "1.0.0",
+  "mode": "analysis",
+  "description": "Evaluate model behavior"
+}

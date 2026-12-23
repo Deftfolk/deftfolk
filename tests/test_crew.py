@@ -1,0 +1,266 @@
+"""Conformance tests for the crew pack (T19). They turn the safety rules into checks that fail `make check`."""
+import json
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+CREW = ROOT / "crew"
+DANGEROUS_GITHUB_TOOLS = {"merge_pull_request", "push_files", "create_or_update_file", "delete_file",
+                          "create_repository", "fork_repository", "create_branch", "update_pull_request_branch",
+                          "pull_request_review_write"}
+REQUIRED_DISABLED = {"terminal", "file", "code_execution", "browser", "computer_use", "delegation", "cronjob",
+                     "connections"}
+
+
+def frontmatter(path):
+    text = path.read_text(encoding="utf-8")
+    match = re.match(r"---\n(.*?)\n---\n", text, re.S)
+    assert match, f"{path.name}: missing frontmatter"
+    return match.group(1)
+
+
+def block(front, key):
+    """Lines of a top-level or nested YAML block, by indentation, from the line containing `key:`."""
+    lines = front.splitlines()
+    for i, line in enumerate(lines):
+        if re.match(rf"^(\s*){re.escape(key)}:", line):
+            indent = len(line) - len(line.lstrip())
+            out = [line]
+            for nxt in lines[i + 1:]:
+                if nxt.strip() and len(nxt) - len(nxt.lstrip()) <= indent:
+                    break
+                out.append(nxt)
+            return "\n".join(out)
+    return ""
+
+
+class Workflows(unittest.TestCase):
+    def setUp(self):
+        self.files = sorted((CREW / "workflows").glob("*.md"))
+        self.assertTrue(self.files, "no workflows in crew/workflows")
+
+    def each(self):
+        for path in self.files:
+            yield path, frontmatter(path)
+
+    def test_never_merge(self):
+        for path, front in self.each():
+            self.assertNotIn("merge-pull-request", front, f"{path.name}: merge safe output is forbidden (D-57)")
+
+    def test_review_cannot_approve(self):
+        for path, front in self.each():
+            review = block(front, "submit-pull-request-review")
+            if review:
+                events = re.search(r"allowed-events:\s*\[([^\]]*)\]", review)
+                self.assertTrue(events, f"{path.name}: allowed-events must be set (D-57)")
+                allowed = {e.strip() for e in events.group(1).split(",")}
+                self.assertLessEqual(allowed, {"COMMENT", "REQUEST_CHANGES"}, f"{path.name}: reviews may never APPROVE")
+
+    def test_labels_have_allow_lists(self):
+        for path, front in self.each():
+            for key in ("add-labels", "remove-labels"):
+                section = block(front, key)
+                if section:
+                    self.assertRegex(section, r"allowed:\s*\[", f"{path.name}: {key} needs an allowed list (D-57)")
+
+    def test_pull_requests_are_safe(self):
+        for path, front in self.each():
+            section = block(front, "create-pull-request")
+            if section:
+                self.assertIn("protected-files: blocked", section, f"{path.name}: protected files must be blocked")
+                self.assertIn("github-token-for-extra-empty-commit: app", section, f"{path.name}: CI must run on agent PRs")
+
+    def test_pushes_only_reach_agent_pull_requests(self):  # D-91 fix mode must not touch the owner's branches
+        for path, front in self.each():
+            section = block(front, "push-to-pull-request-branch")
+            if section:
+                for rule in ('required-title-prefix: "[agent] "', "required-author: app/deftfolk-", "required-labels: [agent:review]",
+                             "protected-files: blocked", "fallback-as-pull-request: false", "github-token-for-extra-empty-commit: app"):
+                    self.assertIn(rule, section, f"{path.name}: push-to-pull-request-branch needs {rule}")
+
+    def test_identity_limits_and_detection(self):
+        for path, front in self.each():
+            self.assertIn("github-app:", block(front, "safe-outputs"), f"{path.name}: writes need the persona's App (D-32)")
+            self.assertRegex(front, r"\ntimeout-minutes:\s*\d+", f"{path.name}: timeout-minutes required")
+            self.assertIn("stop-after:", front, f"{path.name}: on.stop-after required")
+            self.assertRegex(front, r"concurrency:\n\s+group:", f"{path.name}: engine.concurrency.group required (D-57)")
+            detection = block(front, "threat-detection")
+            self.assertRegex(detection, r"id:\s*codex", f"{path.name}: threat detection runs on Codex (D-78)")
+
+    def test_agent_job_is_read_only(self):
+        for path, front in self.each():
+            perms = block(front, "permissions")
+            self.assertTrue(perms, f"{path.name}: top-level permissions required")
+            self.assertNotRegex(perms, r":\s*write", f"{path.name}: the agent job must be read-only")
+
+    def test_network_is_allow_listed(self):
+        for path, front in self.each():
+            allowed = re.search(r"network:\n\s+allowed:\s*\[([^\]]*)\]", front)
+            self.assertTrue(allowed, f"{path.name}: network.allowed required")
+            self.assertNotIn("*", allowed.group(1), f"{path.name}: no wildcard egress")
+
+    def test_dispatch_has_discriminator(self):
+        for path, front in self.each():
+            if "workflow_dispatch:" in front:
+                self.assertIn("job-discriminator:", front, f"{path.name}: dispatches need their own slot (D-81)")
+
+    def test_closing_only_reaches_agent_pull_requests(self):
+        for path, front in self.each():
+            section = block(front, "close-pull-request")
+            if section:
+                for rule in ('required-title-prefix: "[agent] "', "required-labels: [agent:review]", "max: 1"):
+                    self.assertIn(rule, section, f"{path.name}: close-pull-request needs {rule}")
+
+    def test_concurrency_is_per_item(self):  # GitHub keeps one pending run per group and cancels the rest
+        for path, front in self.each():
+            for group in re.findall(r"group:\s*(\S+)", front):
+                self.assertNotIn("github.workflow }}", group, f"{path.name}: a workflow-wide group drops queued runs")
+
+    def test_reviewer_accepts_engineer_events(self):
+        front = frontmatter(CREW / "workflows" / "reviewer.md")
+        self.assertRegex(front, r'bots:\s*\[[^\]]*deftfolk-engineer\[bot\]', "reviewer must list the engineer App in on.bots (D-79)")
+
+    def test_release_only_drafts(self):  # F13, D-105: the owner publishes; the workflow never can
+        text = (CREW / "workflows" / "release-growth.md").read_text(encoding="utf-8")
+        front = frontmatter(CREW / "workflows" / "release-growth.md")
+        self.assertRegex(text, r"gh release create [^\n]*--draft", "the release must be created as a draft")
+        self.assertNotRegex(text, r"gh release (edit|upload|delete)|--draft=false|--latest|make_latest|draft: ?false[^\n]*release",
+                            "the workflow must never publish, edit or delete a release")
+        self.assertRegex(front, r'bots:\s*\["deftfolk-chief-of-staff\[bot\]"\]', "only the Chief of staff may dispatch releases")
+        self.assertIn('allowed-files: ["announcements/**"]', block(front, "create-pull-request"),
+                      "the announcement pull request may touch only announcements/")
+        job = block(front, "draft-release")
+        self.assertRegex(job, r"contents:\s*read", "the release job's GITHUB_TOKEN stays read-only; it writes through the App")
+        # gh-aw strict mode: the App token is scoped to this repository and to what creating a draft needs.
+        self.assertIn("repositories: ${{ github.event.repository.name }}", job)
+        self.assertEqual(re.findall(r"permission-([a-z-]+):\s*(\w+)", job), [("contents", "write")])
+
+    def test_no_endpoint_details_hard_coded(self):
+        for path in self.files:
+            text = path.read_text(encoding="utf-8")
+            self.assertNotRegex(text, r"https://(?!github)[a-z0-9.-]+\.[a-z]{2,}/v1", f"{path.name}: endpoint must be a template value")
+            self.assertNotRegex(text, r"(sk-|github_pat_|ghp_)[A-Za-z0-9_]{8,}", f"{path.name}: no credentials")
+
+
+class Apps(unittest.TestCase):
+    def setUp(self):
+        self.apps = {k: v for k, v in json.loads((CREW / "apps.json").read_text()).items() if not k.startswith("_")}
+
+    def test_never_admin(self):
+        for name, perms in self.apps.items():
+            self.assertNotIn("administration", perms, f"{name}: no App may hold administration")
+            self.assertNotIn("organization_administration", perms, name)
+
+    def test_code_writers_are_limited(self):
+        writers = {name for name, perms in self.apps.items() if perms.get("contents") == "write"}
+        self.assertEqual(writers, {"engineer", "release-growth"}, "only the engineer and release-growth may write contents")
+
+    def test_reviewer_cannot_write_code(self):
+        self.assertEqual(self.apps["reviewer"].get("contents"), "read")
+
+    def test_workflows_get_what_gh_aw_requests(self):
+        # gh-aw conclusion and safe-output jobs mint tokens with these permissions (D-80).
+        for name in ("engineer", "reviewer", "release-growth"):  # D-107: release-growth failed live without these
+            for perm in ("checks", "issues", "pull_requests", "actions"):
+                self.assertIn(perm, self.apps[name], f"{name}: gh-aw requests {perm}")
+
+
+class Hermes(unittest.TestCase):
+    def setUp(self):
+        self.cfg = json.loads((CREW / "hermes" / "profiles.json").read_text())
+        self.profiles = self.cfg["profiles"]
+
+    def test_dangerous_toolsets_disabled(self):
+        self.assertLessEqual(REQUIRED_DISABLED, set(self.cfg["disabled_toolsets"]))
+        self.assertNotIn("kanban", self.cfg["disabled_toolsets"], "never disable kanban (it would break workers)")
+
+    def test_only_the_coordinator_holds_kanban(self):
+        holders = {name for name, p in self.profiles.items() if "kanban" in p["toolsets"]}
+        self.assertEqual(holders, {"chief-of-staff"}, "the board is not an authority boundary (D-64)")
+
+    def test_github_tools_are_allow_listed_and_safe(self):
+        for name, p in self.profiles.items():
+            tools = set(p["github_tools"])
+            self.assertTrue(tools, f"{name}: needs an explicit GitHub tool allow list (D-86)")
+            self.assertFalse(tools & DANGEROUS_GITHUB_TOOLS, f"{name}: dangerous GitHub tools {tools & DANGEROUS_GITHUB_TOOLS}")
+
+    def test_skills_and_plugins_locked(self):
+        for name, p in self.profiles.items():
+            self.assertFalse(p["skills_writable"], f"{name}: skills must be read-only (D-84)")
+            self.assertEqual(p["plugins"], [], f"{name}: no plugins")
+
+    def test_kanban_settings(self):
+        self.assertEqual(self.cfg["kanban"], {"auto_decompose": False, "auto_subscribe_on_create": False,
+                                              "review_dispatch": False})
+
+    def test_personas_exist_and_state_limits(self):
+        for name, p in self.profiles.items():
+            soul = (ROOT / p["persona"]).read_text(encoding="utf-8").lower()
+            self.assertIn("untrusted", soul, f"{name}: persona must treat outside text as untrusted")
+            self.assertRegex(soul, r"never (approve|build, approve)", f"{name}: persona must state it never approves")
+
+    def test_personas_and_skills_are_read_only_mounts(self):
+        pod = (ROOT / "deploy" / "kube" / "deftfolk.yaml").read_text()
+        for name in self.profiles:
+            for target in (f"/opt/data/profiles/{name}/SOUL.md", f"/opt/data/profiles/{name}/skills"):
+                self.assertRegex(pod, re.escape(target) + r", readOnly: true", f"{name}: {target} must be a read-only mount (D-95)")
+
+    def test_job_scripts_are_read_only_and_exist(self):  # D-100, D-104: the coordinator's facts come from reviewed code
+        pod = (ROOT / "deploy" / "kube" / "deftfolk.yaml").read_text()
+        for name, spec in self.profiles.items():
+            for job in spec.get("jobs", []):
+                script = job.get("monitor_script") or job.get("script")
+                self.assertTrue((ROOT / spec["scripts_dir"] / script).exists(), f"{name}/{job['name']}: {script} missing")
+                self.assertRegex(pod, re.escape(f"/opt/data/profiles/{name}/scripts") + r", readOnly: true")
+                for skill in job.get("skills", []):
+                    self.assertTrue((CREW / "skills" / name / skill / "SKILL.md").exists(), f"{name}: skill {skill} missing")
+
+    def test_coordinator_comments_only_where_its_app_can(self):
+        # A GitHub App needs pull_requests:write to comment on a pull request; the coordinators hold read (S4 glitch).
+        apps = json.loads((CREW / "apps.json").read_text())
+        for name, spec in self.profiles.items():
+            if apps[spec["github_app"]].get("pull_requests") == "write":
+                continue
+            for skill in (CREW / "skills" / name).glob("*/SKILL.md"):
+                text = skill.read_text(encoding="utf-8")
+                self.assertNotRegex(text, r"add_issue_comment`? on (the )?pull request",
+                                    f"{name}/{skill.parent.name}: its App cannot comment on pull requests")
+
+    def test_delivery_actions_match_the_skill(self):
+        # Every action the state script emits must be documented in the skill with the same fields, and vice versa.
+        script = (CREW / "scripts" / "chief-of-staff" / "delivery_state.py").read_text(encoding="utf-8")
+        skill = (CREW / "skills" / "chief-of-staff" / "delivery-loop" / "SKILL.md").read_text(encoding="utf-8")
+        emitted = {m.group(1): re.findall(r"(\w+)=", m.group(2))
+                   for m in re.finditer(r'f"((?:dispatch|create|complete|block)-[a-z]+) ([^"]*)"', script)}
+        documented = {m.group(1): re.findall(r"(\w+)=", m.group(2))
+                      for m in re.finditer(r"^- `((?:dispatch|create|complete|block)-[a-z]+) ([^`]*)`", skill, re.M)}
+        self.assertTrue(emitted)
+        for action, fields in emitted.items():
+            self.assertIn(action, documented, f"{action}: emitted but not in the delivery-loop skill")
+            self.assertEqual(documented[action], fields, f"{action}: fields differ between script and skill")
+
+    def test_image_is_pinned(self):
+        containerfile = (ROOT / "deploy" / "hermes" / "Containerfile").read_text()
+        self.assertRegex(containerfile, r"FROM \S+@sha256:[0-9a-f]{64}", "base image must be pinned by digest")
+        self.assertEqual(containerfile.count("sha256sum -c"), 2, "every downloaded binary must be checksum-verified")
+
+
+
+class Labels(unittest.TestCase):
+    def test_workflow_labels_exist_in_the_label_set(self):
+        labels = {k for k in json.loads((CREW / "labels.json").read_text()) if not k.startswith("_")}
+        for wf in (CREW / "workflows").glob("*.md"):
+            used = set(re.findall(r"agent:[a-z]+|needs:[a-z]+|review:[a-z]+", frontmatter(wf)))
+            self.assertLessEqual(used, labels, f"{wf.name} uses labels missing from crew/labels.json")
+
+    def test_agents_cannot_add_owner_only_labels(self):
+        spec = json.loads((CREW / "labels.json").read_text())
+        owner_only = {k for k, v in spec.items() if isinstance(v, dict) and v.get("owner_only")}
+        self.assertIn("agent:ready", owner_only)
+        for wf in (CREW / "workflows").glob("*.md"):
+            for line in block(frontmatter(wf), "add-labels"):
+                self.assertFalse(owner_only & set(re.findall(r"[a-z]+:[a-z]+", line)), f"{wf.name} may add an owner-only label")
+
+if __name__ == "__main__":
+    unittest.main()

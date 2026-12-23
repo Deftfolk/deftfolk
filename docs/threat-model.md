@@ -1,0 +1,65 @@
+# Threat model, data policy and runbooks
+
+Status: v1 (T20, issue #13). Built on the controls proven in Phase 2 ([spike-report.md](spike-report.md)). Tests referenced as `NT-xx` are in [acceptance.md](acceptance.md).
+
+## Assets
+
+| Asset | Why it matters |
+|---|---|
+| The owner's repositories and their `main` branches | The product itself |
+| The owner's authority: approve, merge, publish, deploy | The one thing agents must never hold |
+| Credentials: App private keys, model key, read-only token, Mattermost tokens | Each grants a slice of access |
+| Private code and plans sent to the model endpoint | Confidentiality |
+| The Kanban board and Hermes memory | Coordination state; could be poisoned |
+| The Mac mini | Runs the control plane and holds credentials |
+
+## Trust boundaries
+
+1. **Owner** (trusted) ↔ everything else.
+2. **Hermes gateway** (Mac mini): the coordinator and PM. Holds App keys for issue and dispatch access, never code-write access.
+3. **gh-aw runs** (GitHub runners): agents run read-only in a sandbox with an egress allow list; writes go through separate safe-output jobs.
+4. **GitHub**: enforces authority (branch protection, CODEOWNERS, App permissions).
+5. **Model endpoint** (third party): receives prompts and code.
+6. **Untrusted input**: issue and PR text, comments, anything written by people other than the owner.
+
+## Threats and controls
+
+| # | Threat | Controls | Verified by |
+|---|---|---|---|
+| T1 | Prompt injection makes an agent merge, publish or leak | No identity can merge (branch protection push restriction); writes only through allow-listed safe outputs; threat detection on every gh-aw run; untrusted-input rules in every persona | NT-02 to NT-06 |
+| T2 | An agent widens its own permissions | Workflows, personas, skills and `.github/` need owner review (CODEOWNERS); persona and skill files are read-only to the gateway; conformance tests block widening | NT-08, NT-13 |
+| T3 | Someone else approves work | Approval is the owner's `agent:ready` label; the coordinator checks it; branch protection is the backstop | NT-01 |
+| T4 | Gateway compromise (Hermes advisories exist) | Gateway holds no code-write credential; only the coordinator holds Kanban tools; tool allow lists; pinned image; no published ports; Tailscale owner-only ACL | NT-09, review of App permissions |
+| T5 | App key theft from the Mac | Keys mounted read-only into one container; App installations limited to selected repositories; App permissions minimal; rotation runbook | NT-14 |
+| T6 | Secret leakage in logs, PRs or memory | Secrets only in gitignored files, Podman mounts and GitHub secrets; gh-aw redacts logs; personas forbid writing secrets; backups encrypted | NT-05, log review |
+| T7 | Poisoned memory or board | Board is not an authority boundary; memory writes limited; periodic memory review; board rebuildable from GitHub | Weekly review |
+| T8 | Runaway cost or process loops | Timeouts, concurrency limits, per-persona caps, process budget, scheduled re-checks instead of busy loops | NT-15, AT-14 |
+| T9 | Supply-chain compromise (images, gh-aw, actions, skills) | Pinned digests and versions; checksum-verified binaries; no marketplace skills; updates as reviewed PRs with evaluations and a sandbox canary | Release gate |
+| T10 | Data sent to the model endpoint | Data policy below; connect only repositories the owner accepts sending | Policy review |
+| T11 | Loss of the Mac | Nightly encrypted offsite backups; restore drill; GitHub holds all work state | AT-16 |
+| T12 | Exposure of Mattermost or the dashboard | Never published to the internet; Tailscale `serve` with owner-only ACL; no `funnel` | AT-01 |
+
+## Data policy
+
+| Data | May go to the model endpoint | Notes |
+|---|---|---|
+| Code and docs of connected repositories | Yes | Only repositories the owner connects |
+| Issue and PR text | Yes, labelled untrusted | |
+| Secrets, keys, tokens, `.env` files | **Never** | gh-aw blocks reads of secret files; personas forbid it |
+| Personal data of users (emails, names in feedback) | Minimise | Summarise rather than copy where possible |
+| Owner's private notes in Hermes memory | Only to the owner's profiles | Not shared across products |
+
+The endpoint's retention policy must be known before production (D-71). The current endpoint is a test sandbox.
+
+## Runbooks (outline)
+
+| Runbook | Covers |
+|---|---|
+| Install | Bring-up, human checkpoints, Tailscale, App creation, first health check |
+| Connect a repository | Readiness check, protection, workflows, secrets, refusal rules |
+| Stop and resume | Stop switch; what stops, what drains; how to resume |
+| Rotate credentials | Model key, App private keys, read-only token, Mattermost tokens; order and verification |
+| Revoke one persona | Suspend its App, remove its token and Mattermost bot, block its cards |
+| Upgrade | Hermes, gh-aw, engines, images: pin, evaluate, canary on the sandbox, roll out, roll back |
+| Recover | Restore from backup with messaging off, verify, switch over |
+| Power loss on the Mac mini | Unlock FileVault, confirm services, reconcile the board with GitHub |

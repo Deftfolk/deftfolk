@@ -1,0 +1,24 @@
+{
+  "source": "https://www.gov.uk/government/publications/the-government-data-quality-framework/the-government-data-quality-framework",
+  "capability": "evidence.read",
+  "trigger": "a decision maker needs changes since a previous checkpoint",
+  "inputs": {
+    "checkpoint": "Monday 09:00 UTC",
+    "updates": "T1 verified, T2 awaiting review since Tuesday",
+    "audience": "Owner"
+  },
+  "steps": [
+    "Select revisions newer than the checkpoint. Deduplicate by item and revision and keep the latest known state.",
+    "Separate verified completions, outstanding work and decisions. Retain owner and due date when present.",
+    "Remove private material outside the audience. Mark stale or missing feeds and link back to authorized records."
+  ],
+  "outputs": {
+    "completed": "T1 verified",
+    "open": "T2 review pending since Tuesday. Due date unknown.",
+    "decision": "Request reviewer and deadline for T2."
+  },
+  "stop": "If the checkpoint or audience is ambiguous, request clarification before sharing. Never equate silence with healthy status.",
+  "version": "1.0.1",
+  "mode": "analysis",
+  "description": "Summarize progress"
+}

@@ -1,0 +1,26 @@
+{
+  "source": "https://csrc.nist.gov/pubs/sp/800/218/final",
+  "capability": "evidence.read",
+  "trigger": "a patch requires independent review against a precise requirement",
+  "inputs": {
+    "revision": "Candidate B relative to A",
+    "requirement": "Warn at or above 80 percent",
+    "diff": "Line 14 uses greater than 80",
+    "author": "worker-a",
+    "reviewer": "reviewer-b"
+  },
+  "steps": [
+    "Verify immutable base and candidate, reviewer independence and allowed scope. Inspect the whole diff including generated files and dependencies.",
+    "Trace affected paths against requirements. Test boundary, error and authorization behavior using permitted evidence.",
+    "Report actionable findings with file or line, witness input, expected and observed behavior and severity. Separate uncertain observations from verified blockers."
+  ],
+  "outputs": {
+    "finding": "Line 14 excludes equality.",
+    "witness": "At exactly 80 the comparison is false while the requirement expects a warning.",
+    "verdict": "Request changes to B and require an equality test."
+  },
+  "stop": "If the patch changed after review or the reviewer authored it, withhold approval and request fresh independent review.",
+  "version": "1.0.0",
+  "mode": "analysis",
+  "description": "Review a proposed patch"
+}

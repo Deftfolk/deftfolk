@@ -1,0 +1,52 @@
+{
+  "_comment": "Labels a connected repository needs (S2). Owner-only labels are the approval signals agents must never add (D-30).",
+  "agent:ready": {
+    "color": "0e8a16",
+    "description": "Owner approved: the crew may implement this issue",
+    "owner_only": true
+  },
+  "agent:working": {
+    "color": "fbca04",
+    "description": "The Engineer is implementing this issue"
+  },
+  "agent:review": {
+    "color": "1d76db",
+    "description": "Pull request waiting for the Reviewer"
+  },
+  "agent:failed": {
+    "color": "b60205",
+    "description": "An agent run failed; the Chief of Staff will report it"
+  },
+  "review:passed": {
+    "color": "0e8a16",
+    "description": "The Reviewer found no blocking problems"
+  },
+  "changes-requested": {
+    "color": "e99695",
+    "description": "The Reviewer asked for changes"
+  },
+  "needs:owner": {
+    "color": "d93f0b",
+    "description": "Waiting for an owner decision"
+  },
+  "triage:done": {
+    "color": "ededed",
+    "description": "The PM has triaged this issue"
+  },
+  "release": {
+    "color": "5319e7",
+    "description": "Release & Growth announcement waiting for the owner"
+  },
+  "feedback:bug": {
+    "color": "d73a4a",
+    "description": "User feedback: a bug report (classified by the PM)"
+  },
+  "feedback:idea": {
+    "color": "a2eeef",
+    "description": "User feedback: a request for new or changed behaviour"
+  },
+  "feedback:question": {
+    "color": "d876e3",
+    "description": "User feedback: a question that needs an answer"
+  }
+}

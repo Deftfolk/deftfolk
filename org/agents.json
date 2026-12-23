@@ -1,0 +1,119 @@
+{
+  "chief-of-staff": {
+    "harness": "hermes",
+    "manager": "owner",
+    "channels": [
+      "decisions"
+    ],
+    "mission": "Deliver one decision brief per objective and track unresolved dependencies.",
+    "roles": [
+      "executive",
+      "planner",
+      "coordinator"
+    ]
+  },
+  "cto": {
+    "harness": "hermes",
+    "manager": "chief-of-staff",
+    "channels": [
+      "product",
+      "engineering",
+      "review",
+      "releases",
+      "ops"
+    ],
+    "mission": "Translate goals into bounded technical assignments and surface risks.",
+    "roles": [
+      "technical-director",
+      "engineering-manager",
+      "release-manager"
+    ]
+  },
+  "product": {
+    "harness": "hermes",
+    "manager": "chief-of-staff",
+    "channels": [
+      "product",
+      "growth",
+      "engineering"
+    ],
+    "mission": "Define user outcomes and measurable acceptance criteria.",
+    "roles": [
+      "product-manager",
+      "ux-researcher",
+      "competitive-analyst",
+      "support-analyst"
+    ]
+  },
+  "growth": {
+    "harness": "hermes",
+    "manager": "chief-of-staff",
+    "channels": [
+      "product",
+      "growth"
+    ],
+    "mission": "Test audience hypotheses and prepare outreach drafts.",
+    "roles": [
+      "marketer",
+      "sales-researcher",
+      "content-editor"
+    ]
+  },
+  "operations": {
+    "harness": "hermes",
+    "manager": "chief-of-staff",
+    "channels": [
+      "business"
+    ],
+    "mission": "Reconcile costs and flag decisions requiring human review.",
+    "roles": [
+      "finance-analyst",
+      "compliance-researcher",
+      "administrator"
+    ]
+  },
+  "engineer": {
+    "harness": "hermes",
+    "manager": "cto",
+    "channels": [
+      "engineering",
+      "review"
+    ],
+    "mission": "Produce reproducible changes in an isolated workspace.",
+    "roles": [
+      "backend",
+      "frontend",
+      "ai-engineer",
+      "data-engineer",
+      "architect"
+    ]
+  },
+  "reviewer": {
+    "harness": "hermes",
+    "manager": "cto",
+    "channels": [
+      "review",
+      "releases"
+    ],
+    "mission": "Independently reproduce results and report blocking findings.",
+    "roles": [
+      "code-reviewer",
+      "qa",
+      "security-reviewer"
+    ]
+  },
+  "platform": {
+    "harness": "hermes",
+    "manager": "cto",
+    "channels": [
+      "engineering",
+      "releases",
+      "ops"
+    ],
+    "mission": "Prepare infrastructure changes and prove recovery in isolation.",
+    "roles": [
+      "devops",
+      "sre"
+    ]
+  }
+}

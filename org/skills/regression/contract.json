@@ -1,0 +1,28 @@
+{
+  "source": "https://csrc.nist.gov/pubs/sp/800/218/final",
+  "capability": "tests.read",
+  "trigger": "a reported fix needs before-and-after evidence on the same fixture",
+  "inputs": {
+    "baseline": "Revision A failed case T1",
+    "candidate": "Revision B passed T1 and T2",
+    "conditions": "Same fixture F1 and command suite run",
+    "same_fixture": true,
+    "baseline_failed": true,
+    "candidate_passed": true
+  },
+  "steps": [
+    "Confirm revision identities, fixture, dependencies, command and environment match except for the intended change.",
+    "Compare failing baseline with the candidate and adjacent cases. Capture skipped cases, retries and unexpected differences.",
+    "Limit the verdict to observed coverage. Link both result records and name remaining gaps."
+  ],
+  "outputs": {
+    "before": "A failed T1 under F1.",
+    "after": "B passed T1 and T2 under F1.",
+    "verdict": "T1 regression cleared within this fixture. Other environments unverified.",
+    "reproduced_fix": true
+  },
+  "stop": "If fixtures differ, the original failure cannot be reproduced or results are flaky, mark inconclusive. Request matched reruns.",
+  "version": "1.0.0",
+  "mode": "read-only",
+  "description": "Verify a regression fix"
+}

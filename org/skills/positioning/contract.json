@@ -1,0 +1,24 @@
+{
+  "source": "https://www.ftc.gov/business-guidance/resources/advertising-faqs-guide-small-business",
+  "capability": "evidence.read",
+  "trigger": "a specific audience needs an evidence-backed product message",
+  "inputs": {
+    "audience": "Weekly reporting leads",
+    "workaround": "Copying rows from two reports",
+    "proof": "Verified single combined export in the current release"
+  },
+  "steps": [
+    "Describe the user's task and the limits of the existing workaround.",
+    "Connect the documented capability to one concrete benefit. Separate measured outcomes from expected effects.",
+    "Draft one sentence and map every performance or comparative claim to dated evidence. Remove unsupported qualifiers."
+  ],
+  "outputs": {
+    "message": "Reporting leads can export both reports together instead of copying rows by hand.",
+    "support": "Combined export verified in the current release.",
+    "excluded": "No claim about time saved until measured."
+  },
+  "stop": "Withhold unsupported performance guarantees and send claims requiring review to the content owner.",
+  "version": "1.0.0",
+  "mode": "analysis",
+  "description": "Draft a value proposition"
+}

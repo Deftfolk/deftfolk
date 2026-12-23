@@ -1,0 +1,24 @@
+{
+  "source": "https://sre.google/sre-book/managing-incidents/",
+  "capability": "evidence.read",
+  "trigger": "a support report needs an impact-based disposition",
+  "inputs": {
+    "symptom": "Export shows an empty file",
+    "scope": "Two confirmed users since 10:00 UTC",
+    "expected": "File includes visible rows"
+  },
+  "steps": [
+    "Collect sanitized evidence, environment and the last known working state. Record expected and observed results.",
+    "Check for a duplicate incident and separate user impact from suspected cause. Use only the supplied severity policy.",
+    "Give minimal reproduction steps, safe workaround if verified, owner and next update time. Route urgent impact immediately."
+  ],
+  "outputs": {
+    "reproduction": "Export a view with visible rows and compare file row count.",
+    "impact": "Two users confirmed. Extent and severity tier unknown.",
+    "routing": "Report owner investigates. Reassess scope by 10:30 UTC."
+  },
+  "stop": "Escalate suspected disclosure, corruption or widespread service loss to incident response. Do not request credentials.",
+  "version": "1.0.0",
+  "mode": "analysis",
+  "description": "Classify a support report"
+}

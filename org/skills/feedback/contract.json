@@ -1,0 +1,24 @@
+{
+  "source": "https://www.gov.uk/service-manual/user-research/using-in-depth-interviews",
+  "capability": "evidence.read",
+  "trigger": "sanitized observations need grouping by customer problem",
+  "inputs": {
+    "observations": "U1 delay twice, U2 delay once, U3 no delay",
+    "unit": "Distinct users",
+    "period": "Current feedback batch"
+  },
+  "steps": [
+    "Define the unit and cohort. Remove duplicate submissions while retaining distinct experiences.",
+    "Group by pain point and retain traceable anonymized examples. Count distinct units and disclose overlaps.",
+    "Report the denominator and conflicting evidence. Separate hypotheses about causes from observed behavior."
+  ],
+  "outputs": {
+    "theme": "Delay reported by U1 and U2",
+    "frequency": "2 of 3 distinct users in this batch",
+    "counterexample": "U3 saw no delay. The batch cannot establish population prevalence."
+  },
+  "stop": "If a reliable denominator is unavailable, report qualitative themes only. Escalate exposed identifiers to the data owner.",
+  "version": "1.0.0",
+  "mode": "analysis",
+  "description": "Analyze sanitized feedback"
+}

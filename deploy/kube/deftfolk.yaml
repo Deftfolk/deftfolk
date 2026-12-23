@@ -1,0 +1,87 @@
+# Deftfolk stack on the Mac (D-94): run with `deploy/bin/deftfolk up`, which fills the ${...} values.
+# One pod: containers share localhost. Mattermost is published on 127.0.0.1 only (D-88, reach it via Tailscale serve).
+apiVersion: v1
+kind: Secret
+metadata:
+  name: deftfolk-mm-db
+stringData:
+  password: ${MM_DB_PASSWORD}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: deftfolk
+  labels:
+    app: deftfolk
+spec:
+  restartPolicy: Always
+  # A fixed SELinux level keeps file labels stable across restarts. With random per-start categories,
+  # files written by an earlier container instance become unreadable, which broke backup and restore (D-96).
+  securityContext:
+    seLinuxOptions: {level: "s0:c117,c441"}
+  containers:
+    - name: postgres
+      image: docker.io/library/postgres@sha256:e7642ac3e515e24afb33f63eb6a21f3326e4c0ae6110129f5ef206ee48502c93
+      # Keep dynamic shared memory in the data volume rather than the pod's shared /dev/shm (D-96).
+      args: ["postgres", "-c", "dynamic_shared_memory_type=mmap"]
+      env:
+        - {name: POSTGRES_USER, value: mmuser}
+        - {name: POSTGRES_DB, value: mattermost}
+        - name: POSTGRES_PASSWORD
+          valueFrom: {secretKeyRef: {name: deftfolk-mm-db, key: password}}
+      resources: {limits: {memory: 512Mi}}
+      volumeMounts:
+        - {name: mm-db, mountPath: /var/lib/postgresql/data}
+    - name: mattermost
+      # Official Team Edition is amd64-only; `deftfolk up` pre-pulls it for amd64 and Podman emulates it (D-61).
+      image: docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956
+      env:
+        - {name: MM_SQLSETTINGS_DRIVERNAME, value: postgres}
+        - {name: MM_SQLSETTINGS_DATASOURCE, value: "postgres://mmuser:${MM_DB_PASSWORD}@127.0.0.1:5432/mattermost?sslmode=disable&connect_timeout=10"}
+        - {name: MM_SERVICESETTINGS_SITEURL, value: "${MM_SITE_URL}"}
+        - {name: MM_SERVICESETTINGS_ENABLELOCALMODE, value: "true"}
+        - {name: MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION, value: "true"}
+        - {name: MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS, value: "true"}
+        - {name: MM_TEAMSETTINGS_ENABLEOPENSERVER, value: "false"}
+        - {name: MM_PLUGINSETTINGS_ENABLEUPLOADS, value: "false"}
+      ports:
+        - {containerPort: 8065, hostPort: ${MM_HOST_PORT}, hostIP: 127.0.0.1}
+      resources: {limits: {memory: 2Gi}}
+      volumeMounts:
+        - {name: mm-data, mountPath: /mattermost/data}
+    - name: hermes
+      image: ${HERMES_IMAGE}
+      args: ["gateway", "run"]
+      resources: {limits: {memory: 2Gi, cpu: "2"}}
+      volumeMounts:
+        - {name: hermes-data, mountPath: /opt/data}
+        - {name: app-keys, mountPath: /run/deftfolk, readOnly: true}
+        # Personas and skills are mounted read-only from the crew pack: the kernel refuses writes
+        # whatever the ownership, which the image resets on every start (D-95).
+        - {name: soul-chief-of-staff, mountPath: /opt/data/profiles/chief-of-staff/SOUL.md, readOnly: true}
+        - {name: skills-chief-of-staff, mountPath: /opt/data/profiles/chief-of-staff/skills, readOnly: true}
+        - {name: scripts-chief-of-staff, mountPath: /opt/data/profiles/chief-of-staff/scripts, readOnly: true}
+        - {name: soul-pm, mountPath: /opt/data/profiles/pm/SOUL.md, readOnly: true}
+        - {name: skills-pm, mountPath: /opt/data/profiles/pm/skills, readOnly: true}
+        - {name: scripts-pm, mountPath: /opt/data/profiles/pm/scripts, readOnly: true}
+  volumes:
+    - name: mm-db
+      persistentVolumeClaim: {claimName: deftfolk-mm-db}
+    - name: mm-data
+      persistentVolumeClaim: {claimName: deftfolk-mm-data}
+    - name: hermes-data
+      persistentVolumeClaim: {claimName: deftfolk-hermes-data}
+    - name: app-keys
+      hostPath: {path: ${APP_KEYS_DIR}, type: Directory}
+    - name: soul-chief-of-staff
+      hostPath: {path: ${CREW_DIR}/personas/chief-of-staff/SOUL.md, type: File}
+    - name: skills-chief-of-staff
+      hostPath: {path: ${CREW_DIR}/skills/chief-of-staff, type: Directory}
+    - name: scripts-chief-of-staff
+      hostPath: {path: ${CREW_DIR}/scripts/chief-of-staff, type: Directory}
+    - name: soul-pm
+      hostPath: {path: ${CREW_DIR}/personas/pm/SOUL.md, type: File}
+    - name: skills-pm
+      hostPath: {path: ${CREW_DIR}/skills/pm, type: Directory}
+    - name: scripts-pm
+      hostPath: {path: ${CREW_DIR}/scripts/pm, type: Directory}

@@ -1,0 +1,191 @@
+#!/usr/bin/env bash
+# Deftfolk operator command (S1). Thin glue over official CLIs: podman, hermes, gh, restic (D-12).
+set -euo pipefail
+
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+DEFTFOLK_DIR="${DEFTFOLK_DIR:-$HOME/.deftfolk}"
+CONFIG="$DEFTFOLK_DIR/config.env"
+SECRETS="$DEFTFOLK_DIR/secrets"
+POD=deftfolk
+
+die() { echo "deftfolk: $*" >&2; exit 1; }
+load() {
+  [ -f "$CONFIG" ] || die "missing $CONFIG (copy deploy/config.example.env)"
+  set -a; . "$CONFIG"; [ -f "$SECRETS/mattermost.env" ] && . "$SECRETS/mattermost.env"; set +a
+  : "${MM_HOST_PORT:=8065}" "${MM_SITE_URL:=http://127.0.0.1:$MM_HOST_PORT}" "${HERMES_IMAGE:?set HERMES_IMAGE in config.env}"
+  APP_KEYS_DIR="$SECRETS/hermes-apps"; CREW_DIR="$REPO/crew"; export MM_HOST_PORT MM_SITE_URL HERMES_IMAGE APP_KEYS_DIR CREW_DIR
+}
+hx() { podman exec -u 10000 -e HERMES_HOME=/opt/data "$POD-hermes" hermes "$@"; }
+
+render() {  # fill ${VAR} placeholders in the pod definition from the environment, refusing unset ones
+  python3 - "$REPO/deploy/kube/deftfolk.yaml" <<'EOF'
+import os, re, sys
+text = open(sys.argv[1]).read()
+missing = sorted({m for m in re.findall(r"\$\{([A-Z_]+)\}", text) if m not in os.environ})
+if missing: sys.exit("deftfolk: unset values: " + ", ".join(missing))
+sys.stdout.write(re.sub(r"\$\{([A-Z_]+)\}", lambda m: os.environ[m.group(1)], text))
+EOF
+}
+
+cmd_build() {
+  load
+  podman image exists "$HERMES_IMAGE" || podman build -t "$HERMES_IMAGE" "$REPO/deploy/hermes"
+}
+
+cmd_up() {
+  load
+  [ -n "${MM_DB_PASSWORD:-}" ] || die "missing MM_DB_PASSWORD in $SECRETS/mattermost.env"
+  [ -d "$APP_KEYS_DIR" ] || die "missing $APP_KEYS_DIR (chief-of-staff.pem, pm.pem)"
+  cmd_build
+  podman image exists docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956 \
+    || podman pull --arch amd64 docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956
+  for v in deftfolk-mm-db deftfolk-mm-data deftfolk-hermes-data; do podman volume exists "$v" || podman volume create "$v" >/dev/null; done
+  # Relabel the volumes to the pod's fixed SELinux level (D-96); idempotent.
+  podman pod exists "$POD" && podman pod stop "$POD" >/dev/null 2>&1 || true
+  for v in deftfolk-mm-db deftfolk-mm-data deftfolk-hermes-data; do
+    podman run --rm --security-opt label=level:s0:c117,c441 -v "$v:/data:Z" docker.io/library/alpine:3.21 true
+  done
+  export MM_DB_PASSWORD
+  render | podman kube play --replace -
+  echo "deftfolk: up. Mattermost on 127.0.0.1:$MM_HOST_PORT"
+}
+
+cmd_down() { podman pod stop "$POD" >/dev/null && echo "deftfolk: stopped (volumes kept)"; }
+
+cmd_status() {
+  podman pod ps --filter "name=^$POD\$" --format '{{.Name}} {{.Status}}'
+  podman ps --filter "pod=$POD" --format '  {{.Names}} {{.Status}}'
+  load >/dev/null 2>&1 && curl -s -o /dev/null -w "  mattermost ping: HTTP %{http_code}\n" "http://127.0.0.1:$MM_HOST_PORT/api/v4/system/ping" || true
+  podman exec "$POD-hermes" true 2>/dev/null && hx kanban list 2>/dev/null | tail -5 | sed 's/^/  /' || true
+}
+
+cmd_configure() { load; python3 "$REPO/deploy/bin/deftfolk_configure.py" hermes; }
+cmd_connect() { load; [ -n "${2:-}" ] || die "usage: deftfolk $1 owner/repo"; python3 "$REPO/deploy/bin/deftfolk_connect.py" "$1" "$2"; }
+cmd_refresh() {  # D-99: keep every connected repository at the crew pack and renew workflow stop-after
+  load; local rc=0
+  for r in ${CONNECTED_REPOS:-}; do python3 "$REPO/deploy/bin/deftfolk_connect.py" connect "$r" || rc=1; done
+  return $rc
+}
+cmd_mattermost_setup() { load; python3 "$REPO/deploy/bin/deftfolk_configure.py" mattermost; }
+
+cmd_stop() {  # stop switch (F7, AT-15): no new agent runs, bots silent; Mattermost stays up so the owner can see
+  load
+  for r in ${CONNECTED_REPOS:-}; do
+    for w in engineer.lock.yml reviewer.lock.yml release-growth.lock.yml; do gh workflow disable "$w" --repo "$r" >/dev/null 2>&1 || true; done
+    echo "deftfolk: agent workflows disabled in $r"
+  done
+  podman stop "$POD-hermes" >/dev/null && echo "deftfolk: Hermes stopped (no dispatch, no bot replies)"
+}
+
+cmd_resume() {
+  load
+  podman start "$POD-hermes" >/dev/null && echo "deftfolk: Hermes started"
+  for r in ${CONNECTED_REPOS:-}; do
+    for w in engineer.lock.yml reviewer.lock.yml release-growth.lock.yml; do gh workflow enable "$w" --repo "$r" >/dev/null 2>&1 || true; done
+    echo "deftfolk: agent workflows enabled in $r"
+  done
+}
+
+cmd_backup() {  # F16: Hermes full backup + Mattermost database, encrypted with restic (D-47, D-68)
+  load
+  : "${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY in config.env}"
+  local stage; stage="$(mktemp -d)"; trap 'rm -rf "$stage"' RETURN
+  # Exit 1 means "incomplete": only Hermes's bundled default skill descriptions are unreadable, and the image
+  # regenerates them on start. Accept it when the zip exists; anything else (for example 2, already running) fails.
+  local rc=0 warnings; warnings="$(hx backup -o /opt/data/backups/latest.zip 2>&1 | grep -c 'Permission denied' || true)"; rc=${PIPESTATUS[0]:-0}
+  podman exec "$POD-hermes" test -s /opt/data/backups/latest.zip || die "hermes backup produced no archive"
+  [ "${warnings:-0}" -gt 0 ] && echo "deftfolk: note: $warnings bundled default skill files skipped (regenerated on start)"
+  podman cp "$POD-hermes":/opt/data/backups/latest.zip "$stage/hermes.zip"
+  podman exec -u 0 "$POD-hermes" rm -f /opt/data/backups/latest.zip
+  podman exec "$POD-postgres" pg_dump -U mmuser -d mattermost --clean > "$stage/mattermost.sql"
+  local stage_home="$DEFTFOLK_DIR/.backup-stage"; rm -rf "$stage_home"; mv "$stage" "$stage_home"; stage="$stage_home"
+  local repo_mount=() repo="$RESTIC_REPOSITORY"
+  if [[ "$repo" == /* ]]; then mkdir -p "$repo"; repo_mount=(-v "$repo:/repo"); repo=/repo; fi
+  podman run --rm --memory 512m -e RESTIC_PASSWORD_FILE=/pass -v "$SECRETS/restic.pass:/pass:ro" -v "$stage:/stage:ro" "${repo_mount[@]}" \
+    ${RESTIC_ENV_FILE:+--env-file "$RESTIC_ENV_FILE"} docker.io/restic/restic:0.18.1 -r "$repo" snapshots >/dev/null 2>&1 \
+    || podman run --rm -e RESTIC_PASSWORD_FILE=/pass -v "$SECRETS/restic.pass:/pass:ro" "${repo_mount[@]}" ${RESTIC_ENV_FILE:+--env-file "$RESTIC_ENV_FILE"} docker.io/restic/restic:0.18.1 -r "$repo" init >/dev/null
+  podman run --rm --memory 512m -e RESTIC_PASSWORD_FILE=/pass -v "$SECRETS/restic.pass:/pass:ro" -v "$stage:/stage:ro" "${repo_mount[@]}" \
+    ${RESTIC_ENV_FILE:+--env-file "$RESTIC_ENV_FILE"} docker.io/restic/restic:0.18.1 -r "$repo" backup --quiet --tag deftfolk /stage
+  rm -rf "$stage"
+  echo "deftfolk: backup stored in $RESTIC_REPOSITORY"
+}
+
+cmd_restore() {  # AT-16: restore the latest snapshot; Hermes restarts with messaging and routines paused (D-85)
+  load
+  : "${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY in config.env}"
+  local stage="$DEFTFOLK_DIR/.restore-stage" repo_mount=() repo="$RESTIC_REPOSITORY"
+  rm -rf "$stage"; mkdir -p "$stage"
+  if [[ "$repo" == /* ]]; then repo_mount=(-v "$repo:/repo"); repo=/repo; fi
+  podman run --rm -e RESTIC_PASSWORD_FILE=/pass -v "$SECRETS/restic.pass:/pass:ro" -v "$stage:/out" "${repo_mount[@]}" \
+    ${RESTIC_ENV_FILE:+--env-file "$RESTIC_ENV_FILE"} docker.io/restic/restic:0.18.1 -r "$repo" restore latest --target /out >/dev/null
+  [ -s "$stage/stage/hermes.zip" ] && [ -s "$stage/stage/mattermost.sql" ] || die "snapshot is missing hermes.zip or mattermost.sql"
+  podman cp "$stage/stage/hermes.zip" "$POD-hermes":/tmp/restore.zip
+  podman exec -u 0 "$POD-hermes" chown 10000:10000 /tmp/restore.zip
+  # Personas and skills are read-only mounts from the crew pack (D-95), so the import cannot and must not
+  # overwrite them. Accept an "incomplete" import only when those are the sole skipped files.
+  local out skipped
+  out="$(hx import /tmp/restore.zip --force --keep-host --messaging-off --routines-paused 2>&1 || true)"
+  skipped="$(printf '%s\n' "$out" | grep -E '^\s+\S+: \[Errno' || true)"
+  if printf '%s\n' "$out" | grep -q 'Import refused'; then die "hermes import refused: $(printf '%s\n' "$out" | grep 'Import refused')"; fi
+  if [ -n "$skipped" ] && printf '%s\n' "$skipped" | grep -v -E '^\s+profiles/[a-z-]+/(SOUL\.md|skills/)' | grep -q .; then
+    die "hermes import skipped unexpected files: $(printf '%s\n' "$skipped" | grep -v -E 'profiles/[a-z-]+/(SOUL\.md|skills/)')"
+  fi
+  podman exec -u 0 "$POD-hermes" rm -f /tmp/restore.zip
+  podman exec -i "$POD-postgres" psql -q -U mmuser -d mattermost < "$stage/stage/mattermost.sql" >/dev/null
+  rm -rf "$stage"
+  podman restart "$POD-hermes" "$POD-mattermost" >/dev/null
+  echo "deftfolk: restored. Messaging and routines are paused; run 'deftfolk configure' to reconnect the bots."
+}
+
+cmd_expose() {  # D-88: private HTTPS for Mattermost on the owner's tailnet only. Never funnel.
+  load
+  command -v tailscale >/dev/null || die "install Tailscale first (Mac mini: brew install tailscale; sudo brew services start tailscale)"
+  tailscale serve --bg --https=443 "http://127.0.0.1:$MM_HOST_PORT"
+  tailscale serve status
+  echo "deftfolk: Mattermost is private to your tailnet. Restrict it to your devices with the ACL in docs/threat-model.md."
+}
+
+cmd_heartbeat() {  # off-machine health check: ping only when the stack is healthy, so silence means trouble
+  load
+  local ok=1
+  [ "$(podman pod ps --filter "name=^$POD\$" --format '{{.Status}}')" = "Running" ] || ok=0
+  for c in postgres mattermost hermes; do podman ps --filter "name=^$POD-$c\$" --format '{{.Names}}' | grep -q . || ok=0; done
+  curl -sf -o /dev/null "http://127.0.0.1:$MM_HOST_PORT/api/v4/system/ping" || ok=0
+  if [ "$ok" = 1 ]; then
+    [ -n "${HEARTBEAT_URL:-}" ] && curl -fsS -m 10 -o /dev/null "$HEARTBEAT_URL"
+    echo "deftfolk: healthy"
+  else
+    [ -n "${HEARTBEAT_URL:-}" ] && curl -fsS -m 10 -o /dev/null "${HEARTBEAT_URL%/}/fail" || true
+    die "unhealthy"
+  fi
+}
+
+cmd_help() {
+  cat <<EOF
+usage: deftfolk <command>
+  build              build the derived Hermes image if missing
+  up                 start the stack (podman kube play)
+  down               stop the stack, keep data
+  status             pod, containers, Mattermost, board
+  configure          apply crew/hermes/profiles.json to Hermes
+  mattermost-setup   create owner, team, channels and one bot per profile
+  stop | resume      stop switch: disable agent workflows and Hermes, or bring them back
+  backup             encrypted backup of Hermes and Mattermost (restic)
+  restore            restore the latest backup (messaging and routines paused)
+  expose             private HTTPS for Mattermost via tailscale serve (never funnel)
+  heartbeat          health check; pings HEARTBEAT_URL when healthy
+  plan    OWNER/REPO what connecting a repository would change (changes nothing)
+  connect OWNER/REPO connect a public repository: labels, CODEOWNERS, workflows, secrets, branch protection
+  refresh            re-apply the crew pack to every connected repository (weekly)
+  check   OWNER/REPO readiness and conformance report for a repository (changes nothing)
+Config: \$DEFTFOLK_DIR (default ~/.deftfolk) with config.env and secrets/.
+EOF
+}
+
+case "${1:-help}" in
+  build) cmd_build ;; up) cmd_up ;; down) cmd_down ;; status) cmd_status ;;
+  configure) cmd_configure ;; mattermost-setup) cmd_mattermost_setup ;;
+  stop) cmd_stop ;; resume) cmd_resume ;; backup) cmd_backup ;; restore) cmd_restore ;; expose) cmd_expose ;; heartbeat) cmd_heartbeat ;;
+  connect|plan|check) cmd_connect "$@" ;; refresh) cmd_refresh ;;
+  *) cmd_help ;;
+esac

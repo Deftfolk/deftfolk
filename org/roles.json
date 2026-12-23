@@ -1,0 +1,106 @@
+{
+  "executive": [
+    "decision-brief",
+    "evidence-check"
+  ],
+  "planner": [
+    "work-breakdown",
+    "priority"
+  ],
+  "coordinator": [
+    "status-digest",
+    "escalation"
+  ],
+  "technical-director": [
+    "tradeoff",
+    "risk-log"
+  ],
+  "engineering-manager": [
+    "work-breakdown",
+    "dependency-map"
+  ],
+  "release-manager": [
+    "release-check",
+    "escalation"
+  ],
+  "product-manager": [
+    "requirements",
+    "acceptance"
+  ],
+  "ux-researcher": [
+    "interview-plan",
+    "feedback"
+  ],
+  "competitive-analyst": [
+    "comparison",
+    "evidence-check"
+  ],
+  "support-analyst": [
+    "triage",
+    "feedback"
+  ],
+  "marketer": [
+    "positioning",
+    "experiment"
+  ],
+  "sales-researcher": [
+    "qualification",
+    "outreach"
+  ],
+  "content-editor": [
+    "search-intent",
+    "copy-review"
+  ],
+  "finance-analyst": [
+    "forecast",
+    "reconciliation"
+  ],
+  "compliance-researcher": [
+    "obligation-map",
+    "evidence-check"
+  ],
+  "administrator": [
+    "procedure",
+    "risk-log"
+  ],
+  "backend": [
+    "api-contract",
+    "implementation"
+  ],
+  "frontend": [
+    "ui-states",
+    "implementation"
+  ],
+  "ai-engineer": [
+    "model-eval",
+    "implementation"
+  ],
+  "data-engineer": [
+    "data-contract",
+    "migration"
+  ],
+  "architect": [
+    "tradeoff",
+    "dependency-map"
+  ],
+  "code-reviewer": [
+    "diff-review",
+    "evidence-check"
+  ],
+  "qa": [
+    "test-design",
+    "regression"
+  ],
+  "security-reviewer": [
+    "access-review",
+    "dependency-review"
+  ],
+  "devops": [
+    "container-plan",
+    "release-check"
+  ],
+  "sre": [
+    "incident",
+    "restore"
+  ]
+}

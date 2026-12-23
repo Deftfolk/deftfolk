@@ -1,0 +1,51 @@
+"""Facts for the Chief of staff's daily needs-you brief (S4, F6, D-104).
+
+Prints the delivery state (same facts and actions as the delivery job), then what awaits the owner's decision, then
+the HQ issue to comment on. Read-only, like delivery_state.py, which it reuses.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import delivery_state as ds  # noqa: E402
+
+HQ_TITLE = "Deftfolk HQ"
+
+
+def awaiting(repo):
+    out = []
+    for issue in ds.gh(f"repos/{repo}/issues?state=open&per_page=100"):
+        if "pull_request" in issue:
+            continue
+        labels = {l["name"] for l in issue.get("labels", [])}
+        if "needs:owner" in labels:
+            out.append(f"  decide {issue['html_url']} \"{issue['title'][:70]}\" (needs:owner)")
+        elif "triage:done" in labels and "agent:ready" not in labels:
+            out.append(f"  approve {issue['html_url']} \"{issue['title'][:70]}\" (specified by the PM; add agent:ready to start)")
+    return out
+
+
+def hq_issue(repo):
+    for issue in ds.gh(f"repos/{repo}/issues?state=open&per_page=100&creator={os.environ.get('DEFTFOLK_OWNER', '')}"):
+        if issue["title"] == HQ_TITLE and "pull_request" not in issue:
+            return f"{repo}#{issue['number']}"
+    return "none"
+
+
+def main():
+    ds.TOKEN = ds.profile_token()
+    ds.main()
+    repos = os.environ.get("DEFTFOLK_REPOS", "").split()
+    if not repos:
+        return
+    print("AWAITING OWNER")
+    try:
+        lines = [line for repo in repos for line in awaiting(repo)]
+        print("\n".join(lines) if lines else "  none")
+        print(f"HQ {hq_issue(repos[0])}")
+    except RuntimeError as e:
+        print(f"  cannot read: {e}")
+
+
+if __name__ == "__main__":
+    main()

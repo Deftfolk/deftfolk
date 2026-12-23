@@ -1,0 +1,225 @@
+"""Apply the crew pack to the running stack (S1). Thin glue over `hermes config set`, `mmctl` and the Mattermost API.
+
+Usage: deftfolk_configure.py hermes|mattermost   (run through `deploy/bin/deftfolk`, which sets the environment)
+"""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+DIR = Path(os.environ.get("DEFTFOLK_DIR", Path.home() / ".deftfolk"))
+SECRETS = DIR / "secrets"
+POD = "deftfolk"
+
+
+def env_file(path):
+    if not path.exists():
+        return {}
+    pairs = (line.split("=", 1) for line in path.read_text().splitlines() if "=" in line and not line.startswith("#"))
+    return {k.strip(): v.split(" #")[0].strip() for k, v in pairs}
+
+
+def run(args, env=None, check=True):
+    result = subprocess.run(args, capture_output=True, text=True, env={**os.environ, **(env or {})})
+    if check and result.returncode != 0:
+        sys.exit(f"deftfolk: failed: {' '.join(args[:6])}…: {result.stderr.strip()[-300:]}")
+    return result.stdout
+
+
+def hermes(*args):
+    return run(["podman", "exec", "-u", "10000", "-e", "HERMES_HOME=/opt/data", f"{POD}-hermes", "hermes", *args])
+
+
+def as_root(script, env):
+    flags = [x for k in env for x in ("-e", k)]
+    run(["podman", "exec", "-u", "0", *flags, f"{POD}-hermes", "sh", "-c", script], env=env)
+
+
+def fill(value, models):
+    if isinstance(value, str):
+        for key, val in models.items():
+            value = value.replace("{{" + key + "}}", str(val))
+        return value
+    if isinstance(value, dict):
+        return {k: fill(v, models) for k, v in value.items()}
+    if isinstance(value, list):
+        return [fill(v, models) for v in value]
+    return value
+
+
+def configure_hermes():
+    pack = json.loads((REPO / "crew/hermes/profiles.json").read_text())
+    models = json.loads((DIR / "config/models.json").read_text())
+    endpoint = env_file(SECRETS / "endpoint.env")
+    mm = env_file(SECRETS / "mattermost.env")
+    readonly = (SECRETS / "gh-readonly.token").read_text().strip() if (SECRETS / "gh-readonly.token").exists() else ""
+    existing = hermes("profile", "list")
+    for key, val in pack["kanban"].items():
+        hermes("config", "set", f"kanban.{key}", json.dumps(val))
+    for name, spec in pack["profiles"].items():
+        spec = fill(spec, models)
+        if name not in existing:
+            hermes("profile", "create", name, "--no-credentials", "--no-skills", "--no-alias")
+        h = ["-p", name, "config", "set"]
+        model = spec["model"]
+        for key in ("provider", "base_url", "key_env", "default", "context_length"):
+            hermes(*h, f"model.{key}", str(model[key]))
+        if model.get("extra_body"):
+            hermes(*h, "model.extra_body", json.dumps(model["extra_body"]))
+        hermes(*h, "plugins.enabled", json.dumps(spec["plugins"]))
+        hermes(*h, "agent.disabled_toolsets", json.dumps(pack["disabled_toolsets"]))
+        hermes(*h, "platform_toolsets.cli", json.dumps(spec["toolsets"]))
+        hermes(*h, "platform_toolsets.mattermost", json.dumps(spec["toolsets"]))
+        hermes(*h, "platform_toolsets.cron", json.dumps(spec["toolsets"]))
+        hermes(*h, "skills.creation_nudge_interval", "0")
+        for key, val in spec.get("config", {}).items():
+            hermes(*h, key, json.dumps(val))
+        app = json.loads((SECRETS / "apps" / f"{spec['github_app']}.json").read_text())
+        server = {"command": "github-mcp-server", "args": ["stdio"], "prompts": False, "resources": False,
+                  "env": {"GITHUB_APP_ID": app["client_id"], "GITHUB_APP_INSTALLATION_ID": str(app["installation_id"]),
+                          "GITHUB_APP_PRIVATE_KEY_PATH": f"/run/deftfolk/{spec['github_app']}.pem",
+                          "GITHUB_TOOLSETS": "actions,issues,pull_requests,repos"},
+                  "tools": {"include": spec["github_tools"]}}
+        hermes(*h, "mcp_servers.github", json.dumps(server))
+        var = name.upper().replace("-", "_")
+        lines = {"DEFTFOLK_MODEL_API_KEY": endpoint["DEFTFOLK_MODEL_API_KEY"]}
+        if mm.get(f"MM_TOKEN_{var}"):
+            # Explicit, so stale config cannot silence a bot and scheduled jobs can deliver (D-100).
+            hermes(*h, "platforms.mattermost.enabled", "true")
+            channel = mm.get(f"MM_CHANNEL_{spec.get('mattermost_home_channel', '').upper()}", "")
+            lines.update({"MATTERMOST_URL": "http://127.0.0.1:8065", "MATTERMOST_TOKEN": mm[f"MM_TOKEN_{var}"],
+                          "MATTERMOST_ALLOWED_USERS": mm["MM_OWNER_ID"], "MATTERMOST_REQUIRE_MENTION": "true",
+                          "MATTERMOST_REPLY_MODE": "thread", "MATTERMOST_ALLOW_BOTS": "none",
+                          "MATTERMOST_HOME_CHANNEL": channel})
+        if spec.get("completion_contract_token") and readonly:
+            lines["GH_TOKEN"] = readonly
+        if spec.get("jobs"):
+            lines["DEFTFOLK_REPOS"] = os.environ.get("CONNECTED_REPOS", "").strip('"')
+            lines["DEFTFOLK_OWNER"] = owner_login()
+        env = {f"L_{i}": f"{k}={v}" for i, (k, v) in enumerate(lines.items())}
+        keys = " ".join(lines)
+        script = (f"f=/opt/data/profiles/{name}/.env; touch $f; for k in {keys}; do sed -i \"/^$k=/d\" $f; done; "
+                  + "; ".join(f'printf "%s\\n" "${k}" >> $f' for k in env)
+                  + f"; chown 10000:10000 $f; chmod 600 $f")
+        as_root(script, env)
+        # SOUL.md, skills/ and scripts/ are read-only mounts from the crew pack (D-95); nothing to copy.
+        print(f"deftfolk: configured profile {name}")
+    run(["podman", "restart", f"{POD}-hermes"])
+    for name, spec in pack["profiles"].items():
+        for job in spec.get("jobs", []):
+            apply_job(name, job, mm)
+    print("deftfolk: Hermes restarted with the crew pack")
+
+
+def owner_login():
+    return run(["gh", "api", "user", "--jq", ".login"]).strip()
+
+
+def owner_timezone():
+    """The Mac's timezone, so the brief arrives in the owner's morning."""
+    if os.environ.get("DEFTFOLK_TIMEZONE"):
+        return os.environ["DEFTFOLK_TIMEZONE"]
+    target = os.path.realpath("/etc/localtime")
+    return target.split("zoneinfo/", 1)[1] if "zoneinfo/" in target else "UTC"
+
+
+def delivery_target(deliver, mm):
+    """`mattermost:<channel name>` in the crew pack becomes `mattermost:<channel id>` for Hermes (D-106)."""
+    platform, _, channel = deliver.partition(":")
+    if platform != "mattermost" or not channel:
+        return deliver
+    channel_id = mm.get(f"MM_CHANNEL_{channel.upper()}")
+    if not channel_id:
+        raise SystemExit(f"deftfolk: unknown Mattermost channel '{channel}' in a job; run 'deftfolk mattermost-setup'")
+    return f"mattermost:{channel_id}"
+
+
+def apply_job(profile, job, mm=None):
+    """Create or update a scheduled job by name (S3). The agent's own cronjob toolset stays disabled."""
+    deliver = delivery_target(job["deliver"], mm or {})
+    flags = ["--name", job["name"], "--deliver", deliver, "--catch-up", job.get("catch_up", "off"),
+             "--no-wrap-response", "--timezone", owner_timezone()]
+    if job.get("monitor_script"):
+        flags += ["--monitor-script", job["monitor_script"]]
+    if job.get("script"):
+        flags += ["--script", job["script"]]
+    for skill in job.get("skills", []):
+        flags += ["--skill", skill]
+    listing = ""
+    for _ in range(30):  # the gateway needs a few seconds after the restart
+        result = subprocess.run(["podman", "exec", "-u", "10000", "-e", "HERMES_HOME=/opt/data", f"{POD}-hermes", "hermes",
+                                 "-p", profile, "cron", "list", "--all"], capture_output=True, text=True)
+        if result.returncode == 0:
+            listing = result.stdout
+            break
+        time.sleep(2)
+    jobs = dict((name, jid) for jid, name in re.findall(r"^\s*([0-9a-f]{8,})\s+\[[^\]]*\]\s*\n\s*Name:\s*(\S+)", listing, re.M))
+    job_id = jobs.get(job["name"])
+    if job_id:
+        hermes("-p", profile, "cron", "edit", job_id, "--schedule", job["schedule"], "--prompt", job["prompt"], *flags)
+        print(f"deftfolk: updated job {job['name']} for {profile}")
+    else:
+        hermes("-p", profile, "cron", "create", *flags, job["schedule"], job["prompt"])
+        print(f"deftfolk: created job {job['name']} for {profile}")
+
+
+def api(method, path, body=None, token=None, port=None):
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/v4{path}", method=method,
+                                 data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Content-Type": "application/json"})
+    if token:
+        req.add_header("Authorization", "Bearer " + token)
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            return resp.status, resp.headers, json.loads(resp.read() or b"null")
+    except urllib.error.HTTPError as exc:
+        return exc.code, exc.headers, json.loads(exc.read() or b"null")
+
+
+def configure_mattermost():
+    port = os.environ.get("MM_HOST_PORT", "8065")
+    path = SECRETS / "mattermost.env"
+    mm = env_file(path)
+    owner = os.environ.get("MM_OWNER_USERNAME") or sys.exit("deftfolk: set MM_OWNER_USERNAME in config.env")
+    email = os.environ.get("MM_OWNER_EMAIL", f"{owner}@users.noreply.github.com")
+    mmctl = ["podman", "exec", f"{POD}-mattermost", "mmctl", "--local"]
+    run(mmctl + ["user", "create", "--email", email, "--username", owner, "--password", mm["MM_OWNER_PASSWORD"], "--system-admin"], check=False)
+    run(mmctl + ["team", "create", "--name", "deftfolk", "--display-name", "Deftfolk", "--private"], check=False)
+    run(mmctl + ["team", "users", "add", "deftfolk", owner], check=False)
+    for channel, title in (("decisions", "Decisions"), ("crew", "Crew (agents)")):
+        run(mmctl + ["channel", "create", "--team", "deftfolk", "--name", channel, "--display-name", title, "--private"], check=False)
+        run(mmctl + ["channel", "users", "add", f"deftfolk:{channel}", owner], check=False)
+    status, headers, _ = api("POST", "/users/login", {"login_id": owner, "password": mm["MM_OWNER_PASSWORD"]}, port=port)
+    token = headers.get("Token") or sys.exit(f"deftfolk: owner login failed ({status})")
+    _, _, me = api("GET", "/users/me", token=token, port=port)
+    _, _, team = api("GET", "/teams/name/deftfolk", token=token, port=port)
+    channels = {c: api("GET", f"/teams/{team['id']}/channels/name/{c}", token=token, port=port)[2]["id"] for c in ("decisions", "crew")}
+    updates = {"MM_OWNER_ID": me["id"], "MM_CHANNEL_DECISIONS": channels["decisions"], "MM_CHANNEL_CREW": channels["crew"]}
+    pack = json.loads((REPO / "crew/hermes/profiles.json").read_text())
+    for name in pack["profiles"]:
+        var = name.upper().replace("-", "_")
+        display = "PM" if name == "pm" else name.replace("-", " ").capitalize()
+        status, _, bot = api("POST", "/bots", {"username": name, "display_name": display, "description": f"Deftfolk {name}"}, token, port)
+        uid = bot["user_id"] if status in (200, 201) else api("GET", f"/users/username/{name}", token=token, port=port)[2]["id"]
+        api("POST", f"/teams/{team['id']}/members", {"team_id": team["id"], "user_id": uid}, token, port)
+        for cid in channels.values():
+            api("POST", f"/channels/{cid}/members", {"user_id": uid}, token, port)
+        updates[f"MM_BOT_ID_{var}"] = uid
+        if not mm.get(f"MM_TOKEN_{var}"):
+            updates[f"MM_TOKEN_{var}"] = api("POST", f"/users/{uid}/tokens", {"description": "deftfolk"}, token, port)[2]["token"]
+        print(f"deftfolk: bot {name} ready")
+    merged = {**mm, **updates}
+    old = os.umask(0o077)
+    path.write_text("".join(f"{k}={v}\n" for k, v in merged.items()))
+    os.umask(old)
+    print("deftfolk: Mattermost configured; run `deftfolk configure` to connect the bots")
+
+
+if __name__ == "__main__":
+    {"hermes": configure_hermes, "mattermost": configure_mattermost}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
