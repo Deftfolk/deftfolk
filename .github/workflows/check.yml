@@ -3,7 +3,7 @@ on:
   push:
   pull_request:
 jobs:
-  check:
+  test:  # the required check name for a connected repository (connect, D-34)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
