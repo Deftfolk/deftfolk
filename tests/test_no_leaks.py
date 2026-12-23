@@ -14,9 +14,16 @@ ROOT = Path(__file__).resolve().parents[1]
 ALLOWED_HOSTS = {"your-endpoint.example", "chat.example.org", "example.org", "api.openai.com", "platform.openai.com"}
 
 
+GENERATED = re.compile(r"^\.github/(workflows/(engineer|reviewer|release-growth)(\.lock\.yml|\.md)|aw/)")
+
+
 def tracked_files():
+    """Tracked files, minus the workflows gh-aw generates when Deftfolk connects to itself: D-113 allows the endpoint
+    there (gh-aw compiles it into its firewall). Keys are still checked everywhere by test_no_credential_shapes."""
     out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
     for name in filter(None, out.split("\0")):
+        if GENERATED.match(name):
+            continue
         path = ROOT / name
         if path.is_file():
             try:
@@ -66,7 +73,9 @@ class NoLeaks(unittest.TestCase):
 
     def test_no_credential_shapes(self):
         shapes = r"(sk-[A-Za-z0-9]{32,}|github_pat_[A-Za-z0-9_]{40,}|gh[pousr]_[A-Za-z0-9]{36,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[bp]-[A-Za-z0-9-]{20,})"
-        for name, text in tracked_files():
+        out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
+        everything = [(n, (ROOT / n).read_text(errors="ignore")) for n in filter(None, out.split("\0")) if (ROOT / n).is_file()]
+        for name, text in everything:  # keys are checked in every file, generated workflows included
             if name.startswith("tests/"):
                 continue  # tests carry deliberately fake tokens
             self.assertNotRegex(text, shapes, f"{name}: looks like a credential")
