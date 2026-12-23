@@ -9,8 +9,8 @@ Deftfolk composes the best-fit open-source project for each layer. Its value is 
 ```
  EXPERIENCE   Mattermost (talk, inbox) · GitHub (decide, record) · office view
      │
- CREW         Hermes: Chief of staff, Product, Marketing, Sales (conversation, memory, skills)
- (judgment)   Researcher (Hermes, low-trust): research · gh-aw: Engineer, Release · PR-Agent: Reviewer (trial)
+ CREW         Hermes: Chief of staff, Product, Sales (conversation, memory, skills)
+ (judgment)   Researcher, Marketing (Hermes, low-trust): research, drafts · gh-aw: Engineer, Release · PR-Agent: Reviewer (trial)
      │
  PROCESS      Temporal: delivery, research and launch workflows;
  (durability) daily brief, weekly review, feedback, backup and refresh schedules

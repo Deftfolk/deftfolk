@@ -46,7 +46,7 @@ The owner sets direction and approves at both handoffs. The Chief of staff runs 
 | — | **Owner** (human) | Direction (mission, goals), approving specs and drafts, merging, publishing, anything that speaks or spends for the business | Mattermost, GitHub | Human | ✅ |
 | Both | **Chief of staff** | The owner's single point of contact. Routes requests to the right side, follows work through, daily brief, escalation with options | Mattermost, board | Bot (Hermes) | ✅ |
 | Business | **Product** | Research (proposals from the owner, engineering and users), strategy and priorities, specs, user feedback, the weekly review against the goals | HQ repository, product repositories (issues) | Bot (Hermes) + Researcher (low-trust Hermes profile) | ✅ (research: next) |
-| Business | **Marketing** | Positioning and messaging, website and README copy, content calendar, launch plans, announcements | HQ and site repositories (drafts as pull requests) | Bot | next |
+| Business | **Marketing** | Positioning and messaging, website and README copy, content calendar, launch plans, announcements | HQ repository (drafts under `hq/marketing/` as pull requests, through the Chief of staff) | Low-trust Hermes profile, no App (D-121) | built; live test pending |
 | Business | **Sales** | Ideal customer profile, prospect research from public sources, the pipeline, outreach and follow-up drafts. Never sends anything | HQ repository (private) | Bot | next |
 | Engineering | **Engineer** | One approved issue at a time as a pull request with tests | Product repositories | Worker (gh-aw) | ✅ |
 | Engineering | **Reviewer** | Independent review against the acceptance criteria, on another vendor's model; cannot approve | Product repositories | Worker (gh-aw) | ✅ |

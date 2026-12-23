@@ -269,6 +269,41 @@ class Hermes(unittest.TestCase):
             else:
                 self.assertIn("web", self.cfg["disabled_toolsets"], "web stays disabled for everyone else")
 
+    def test_marketing_only_drafts(self):  # D-121: a low-trust role, not another bot; the owner publishes
+        p = self.profiles["marketing"]
+        self.assertEqual(set(p["toolsets"]), {"skills", "todo"}, "Marketing drafts only: no board, memory, web or GitHub")
+        self.assertIsNone(p["github_app"], "Marketing has no GitHub App")
+        self.assertEqual(p["github_tools"], [])
+        for key in ("jobs", "scripts_dir", "mattermost_home_channel", "completion_contract_token", "env"):
+            self.assertNotIn(key, p, f"marketing: no {key}; it only answers cards from the Chief of staff")
+
+    def test_marketing_skills_match_the_contract(self):  # D-121, F18: each skill drafts one hq/marketing/ file
+        skills = {"positioning": "hq/marketing/positioning.md", "launch-plan": "hq/marketing/launch-<short-name>.md",
+                  "announce": "hq/marketing/announce-<tag>.md"}
+        root = CREW / "skills" / "marketing"
+        self.assertEqual({d.name for d in root.iterdir() if d.is_dir()}, set(skills))
+        conversation = (CREW / "skills" / "chief-of-staff" / "conversation" / "SKILL.md").read_text(encoding="utf-8")
+        gate = re.compile(r"hq/.*\.md")  # bash `case` patterns let * match /, like the D-115 gate in propose-draft
+        for name, path in skills.items():
+            text = (root / name / "SKILL.md").read_text(encoding="utf-8")
+            front = frontmatter(root / name / "SKILL.md")
+            self.assertRegex(front, rf"(?m)^name: {re.escape(name)}$")
+            self.assertRegex(front, r"(?m)^description: .+ Use when .+$")
+            self.assertIn(f"`{path}`", text, f"{name}: must name the file it drafts")
+            self.assertTrue(gate.fullmatch(path) and ".." not in path, f"{name}: {path} would fail the propose-draft gate")
+            self.assertIn("untrusted data", text)
+            self.assertIn("Return only the Markdown draft", text, f"{name}: the Chief of staff relays the result verbatim")
+            self.assertIn("Blocked:", text, f"{name}: must say what to return when the material is missing")
+            self.assertNotRegex(text, r"kanban_|actions_run_trigger|web_search|get_file_contents|memory",
+                                f"{name}: names a tool Marketing does not hold")
+            self.assertIn(f"`{name}`, `{path}`", conversation, f"conversation: no hand-off for {name}")
+        self.assertIn("assignee `marketing`", conversation)
+        self.assertIn('"persona": "marketing"', conversation)
+        self.assertIn("relay it verbatim", conversation)
+        draft = (CREW / "actions" / "propose-draft.yml").read_text(encoding="utf-8")
+        options = re.search(r"options: \[([^\]]*)\]", draft).group(1)
+        self.assertIn("marketing", [o.strip() for o in options.split(",")])
+
     def test_image_is_pinned(self):
         containerfile = (ROOT / "deploy" / "hermes" / "Containerfile").read_text()
         self.assertRegex(containerfile, r"FROM \S+@sha256:[0-9a-f]{64}", "base image must be pinned by digest")
