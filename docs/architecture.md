@@ -75,6 +75,20 @@ The owner contributes to public projects they do not control. Deftfolk reads tho
 
 `connect --upstream` records the fork in `config/upstreams.json` (accepted label, forbidden paths) and the owner's command records each proposal in `config/contributions.json`. The worker reads both through its read-only config mount, so the crew can neither add a contribution nor change a fork's rules.
 
+### From a question to approved work (D-139)
+
+Discovery, research, design decisions, specs and engineering approval are separate steps with separate owners. Each step's output is a draft or an issue the owner acts on; none of them can start the next step that needs authority.
+
+| Step | Trigger | Who acts | Output | Authority |
+|---|---|---|---|---|
+| Discovery | "should we…?", "X or Y?", a substantial or ambiguous proposal: a `Design:` card from the Chief of staff | Product (`design-discovery`) | reads docs, decisions, code, `hq/designs/` and `hq/research/`; one owner question at a time through a blocked card | read-only GitHub tools and the board; no new tool (the pm profile is pinned by tests) |
+| Research | discovery needs outside facts | Product opens a `Research:` card; the Researcher (`deep-research`) answers it; a child `Design:` card resumes when the brief is done | a brief under `hq/research/` | the Researcher has no GitHub, board or memory; the brief is untrusted |
+| Design decision | discovery finishes | the draft outbox proposes the card's result | `hq/designs/<slug>.md` as a `[draft]` pull request | the owner merges to accept; merging builds nothing. A `Continued:` result (skipped or waiting for research) is never proposed |
+| Spec | the owner asks for it ("spec hq/designs/<slug>.md") | Product (`write-spec`), only from a merged design | a spec issue labelled `triage:done` | Product never adds `agent:ready` |
+| Engineering approval | the owner adds `agent:ready` to the spec | `DeliveryWorkflow`, Engineer, Reviewer | a pull request, an independent review | unchanged D-108 and D-118 gates; only the owner merges |
+
+Bug fixes and routine changes skip discovery: the Chief of staff routes them as `Spec:` cards, and a `Design:` card that turns out to be obvious becomes a `Spec:` card. No new Temporal workflow: the existing draft outbox carries designs, and the board's parent links carry the wait for research.
+
 ### Moving from v1 to the target
 
 1. Trial Temporal on the delivery flow, judged by the delivery acceptance tests (AT-05 to AT-09) and the code it removes. **Built offline (D-124); the live trial is next, see below.**

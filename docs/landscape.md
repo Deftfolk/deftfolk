@@ -17,6 +17,7 @@ Deftfolk does not need to reinvent its parts: agent runtimes, sandboxed coding a
 | Research | **Adopt** (Hermes, built in) | Hermes's web, planning and delegation toolsets with a SearXNG backend and its `grounded-citations` skill, in a low-trust Researcher profile (D-116). Deep Agents and GPT Researcher were not needed |
 | Marketing | **Borrow** | Skill content from [marketingskills](https://github.com/coreyhaines31/marketingskills) (MIT): copywriting, CRO, SEO |
 | Quality skills | **Adopt** (skills) | [Superpowers](https://github.com/obra/superpowers) 7.1.0 (MIT): `test-driven-development`, `writing-good-tests` and `verification-before-completion` for the Engineer, `verification-before-completion` for the Reviewer, and an adapted `brainstorming` for Product (D-117) |
+| Design discovery | **Borrow** (method only) | [gstack](https://github.com/garrytan/gstack) office-hours (MIT, Garry Tan; read at commit 225af30): Builder mode, the premise challenge, "what if we do nothing", reuse before building and mandatory alternatives (minimal and ideal), rewritten as Product's `design-discovery` skill. No text copied; the startup diagnostic, YC closing and OpenClaw session and memory steps are left out (D-139) |
 | Sales | **Build** (skills only) | Drafts-only prospect research, pipeline and outreach. [OpenOutreach](https://github.com/eracle/OpenOutreach) sends email itself, so borrow only its research approach |
 | Self-hosted packaging, any model | **Adopt** (keep) | Podman, Hermes, restic |
 

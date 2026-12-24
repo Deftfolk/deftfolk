@@ -312,7 +312,8 @@ class Outbox(unittest.TestCase):
 
     def test_the_outbox_collects_upstream_cards(self):
         text = (CREW / "process/activities.py").read_text()
-        self.assertIn("(draft_path.UPSTREAM_PREFIX.strip(),)", text)
+        line = next(l for l in text.splitlines() if l.startswith("DRAFT_PREFIXES = "))
+        self.assertIn("draft_path.UPSTREAM_PREFIX.strip()", line)
 
 
 WRITE_TOOLS = ("add_issue_comment", "issue_write", "create_pull_request", "update_pull_request", "actions_run_trigger",

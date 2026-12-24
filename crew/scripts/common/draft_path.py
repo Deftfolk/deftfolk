@@ -23,6 +23,12 @@ MARKETING_KINDS = ("positioning", "launch", "announce")
 # Upstream contribution mode (D-131): Product's `Upstream: owner/repo` card becomes that project's contribution profile.
 UPSTREAM_PREFIX = "Upstream: "
 UPSTREAM_DIR = "hq/upstreams"
+# Design discovery (D-139): Product's `Design: <title>` card becomes a design document the owner accepts by merging. A
+# result starting `Continued:` means the work went on elsewhere (a spec card, or a design card waiting for research):
+# there is nothing to propose and nothing to report. It can only withhold a draft, never choose a path.
+DESIGN_PREFIX = "Design: "
+DESIGN_DIR = "hq/designs"
+CONTINUED = "Continued:"
 REPO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}/[A-Za-z0-9._-]{1,100}")
 SAFE_PATH = re.compile(r"hq/(?:[a-z]+/)?[a-z0-9]+(?:-[a-z0-9]+)*\.md")
 
@@ -68,8 +74,13 @@ def route(assignee, title, result):
         return None
     prefix, folder, persona = OUTBOX[assignee]
     upstream = assignee == "pm" and title.startswith(UPSTREAM_PREFIX)
+    design = assignee == "pm" and title.startswith(DESIGN_PREFIX)
     if upstream:
         prefix = UPSTREAM_PREFIX
+    elif design:
+        prefix, folder = DESIGN_PREFIX, DESIGN_DIR
+        if isinstance(result, str) and result.strip().startswith(CONTINUED):
+            return None  # the card's own summary says where the work went
     elif not title.startswith(prefix):
         return None  # for example a pm `Spec:` card, whose result is issue links
     # Notes in parentheses or after a dash are commentary, not the name: "positioning (redo)" is still positioning.

@@ -35,7 +35,7 @@ RELEASE = activity_feed.AUTHORS["[release] "]  # propose-draft opens `[draft]` p
 MAX_ENGINEERS = 2  # Engineer runs at once across all repositories; at most one per repository (as in D-100)
 LINK = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/\d+")
 DISPATCH_LOCK = threading.Lock()  # one worker process: check-then-dispatch is atomic across workflows
-DRAFT_PREFIXES = tuple(prefix.strip() for prefix, _, _ in draft_path.OUTBOX.values()) + (draft_path.UPSTREAM_PREFIX.strip(),)
+DRAFT_PREFIXES = tuple(prefix.strip() for prefix, _, _ in draft_path.OUTBOX.values()) + (draft_path.UPSTREAM_PREFIX.strip(), draft_path.DESIGN_PREFIX.strip())
 
 def delivery_iso(t, seconds=0):
     return (t + timedelta(seconds=seconds)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

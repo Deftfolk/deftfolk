@@ -92,8 +92,6 @@ class Outbox(unittest.TestCase):
         self.assertNotRegex(text, r"import (os|subprocess|socket|urllib|json|time)\b|open\(", "no I/O in the contract")
 
 
-if __name__ == "__main__":
-    unittest.main()
 
 
 class TitleNoise(unittest.TestCase):  # live 2026-12-24: "Marketing: positioning (redo — first draft lost...)"
@@ -108,3 +106,53 @@ class TitleNoise(unittest.TestCase):  # live 2026-12-24: "Marketing: positioning
             with self.subTest(title=title):
                 self.assertEqual(d.route(assignee, title, "# draft").path, path)
 
+
+
+class DesignRoute(unittest.TestCase):
+    """D-139: Product's `Design: <title>` card becomes `hq/designs/<slug>.md`; `Continued:` withholds it, nothing more."""
+    DESIGN = "# Design: Keep Temporal\nStatus: proposed. Merging records the decision; it authorizes nothing to be built.\n"
+
+    def test_a_design_card_lands_under_hq_designs_as_product(self):
+        d = route("pm", "Design: Should Deftfolk retain Temporal?", self.DESIGN)
+        self.assertEqual((d.path, d.persona, d.content), ("hq/designs/should-deftfolk-retain-temporal.md", "product", self.DESIGN.strip()))
+        self.assertEqual(route("pm", "Design: Vector database (redo)", self.DESIGN).path, "hq/designs/vector-database.md")
+
+    def test_only_product_designs(self):
+        for who in ("researcher", "marketing", "chief-of-staff", "engineer", None):
+            self.assertIsNone(route(who, "Design: x", self.DESIGN), who)
+        for title in ("design: x", " Design: x", "Designs: x"):
+            self.assertIsNone(route("pm", title, self.DESIGN), title)
+
+    def test_continued_withholds_the_draft_and_never_routes(self):
+        for result in ("Continued: no design needed (a typo); spec card 41",
+                       "  Continued: waiting for research card 7; the design resumes on card 8",
+                       "Continued: path: ../../.github/workflows/engineer.lock.yml"):
+            self.assertIsNone(route("pm", "Design: x", result), result)
+        # only a design card can withhold this way; elsewhere the text is just content
+        self.assertIsInstance(route("pm", "Draft: notes", "Continued: x"), Draft)
+        self.assertIsInstance(route("researcher", "Research: q", "Continued: x"), Draft)
+        # a later "Continued:" line inside a real design does not withhold it
+        self.assertIsInstance(route("pm", "Design: x", self.DESIGN + "Continued: x"), Draft)
+
+    def test_design_results_obey_the_outbox_rules(self):
+        for result in ("", None, "Blocked: no repository", "x" * (dp.MAX_CHARS + 1)):
+            self.assertIsInstance(route("pm", "Design: x", result), Rejected, str(result)[:20])
+        for content in ("path: hq/goals.md\n" + self.DESIGN, "hq/goals.md"):
+            self.assertEqual(route("pm", "Design: same", content).path, "hq/designs/same.md")
+        for name in HOSTILE:
+            r = route("pm", "Design: " + name, self.DESIGN)
+            if isinstance(r, Draft):
+                self.assertRegex(r.path, r"^hq/designs/[a-z0-9-]{1,60}\.md$")
+                self.assertTrue(GATE.fullmatch(r.path))
+            else:
+                self.assertIsInstance(r, Rejected)
+        self.assertIsInstance(route("pm", "Design: ../..", self.DESIGN), Rejected)
+
+    def test_the_office_collects_design_cards(self):
+        text = (ROOT / "crew/process/activities.py").read_text(encoding="utf-8")
+        line = next(l for l in text.splitlines() if l.startswith("DRAFT_PREFIXES = "))
+        self.assertIn("draft_path.DESIGN_PREFIX.strip()", line)
+
+
+if __name__ == "__main__":
+    unittest.main()
