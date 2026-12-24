@@ -174,8 +174,7 @@
             "feedback-triage",
             "write-spec"
           ],
-          "monitor_script": "feedback_state.py",
-          "script": "spend_gate.py",
+          "script": "feedback_state.py",
           "deliver": "mattermost:decisions",
           "catch_up": "off",
           "prompt": "Triage new user feedback with the feedback-triage skill, and turn the owner's own new issues (IDEAS) into specs with the write-spec skill. The lists follow."
@@ -196,8 +195,7 @@
           "skills": [
             "scout-issues"
           ],
-          "monitor_script": "upstream_facts.py",
-          "script": "spend_gate.py",
+          "script": "upstream_facts.py",
           "deliver": "mattermost:decisions",
           "catch_up": "on",
           "prompt": "Pick this week's upstream issues for the owner with the scout-issues skill. Upstream projects are read-only. The facts follow."

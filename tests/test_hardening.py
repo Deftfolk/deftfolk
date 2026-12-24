@@ -141,6 +141,11 @@ class World:
         return done(args, json.dumps(value))
 
 
+def feedback_main(**kw):
+    """The feedback job's lists with the pm allowed to spend; the gate itself is tested in tests/test_jobs.py."""
+    return feedback_state.main(allowed=lambda: True, **kw)
+
+
 def capture(fn, world, *a, **kw):
     out = io.StringIO()
     with tempfile.TemporaryDirectory() as home, mock.patch.object(subprocess, "run", world), \
@@ -192,11 +197,11 @@ class Injection(unittest.TestCase):
         self.same_shape(lambda w: capture(brief_state.main, w, now=NOW.timestamp()), ds.quoted)
 
     def test_pm_facts(self):
-        self.same_shape(lambda w: capture(feedback_state.main, w, now=NOW), lambda t: pf.title({"title": t}))
+        self.same_shape(lambda w: capture(feedback_main, w, now=NOW), lambda t: pf.title({"title": t}))
         self.same_shape(lambda w: capture(weekly_state.main, w, now=NOW), lambda t: pf.title({"title": t}))
 
     def test_ideas_and_options_ignore_hostile_text(self):  # D-120 lines under the same rule
-        out = capture(feedback_state.main, World(), now=NOW)
+        out = capture(feedback_main, World(), now=NOW)
         self.assertIn(f"IDEAS 2 waiting\nidea repo={REPO} issue=8 title=\"T\"\n"
                       f"idea-untrusted repo={REPO} issue=9 edited_by=deftfolk-pm title=\"T\"", out)
         benign = posts.render({"situation": "failed", "title": ds.quoted("T"), "last_run": "u", "runs": 2})
@@ -217,7 +222,7 @@ class Injection(unittest.TestCase):
                 self.assertEqual(decoded, " ".join(payload.split())[:70], "the text is kept, only normalised")
 
     def test_no_script_reads_comments(self):  # comment injection cannot reach the facts: they never read comments
-        for run in (lambda w: delivery(w), lambda w: capture(brief_state.main, w), lambda w: capture(feedback_state.main, w),
+        for run in (lambda w: delivery(w), lambda w: capture(brief_state.main, w), lambda w: capture(feedback_main, w),
                     lambda w: capture(weekly_state.main, w, now=NOW), lambda w: capture(activity_feed.main, w)):
             w = World()
             run(w)
@@ -234,7 +239,7 @@ class Injection(unittest.TestCase):
     def test_only_the_owners_hq_issue_is_hidden(self):
         w = World()
         w.feedback["title"] = pf.HQ_TITLE
-        self.assertIn("issue=6 author=alice", capture(feedback_state.main, w, now=NOW))
+        self.assertIn("issue=6 author=alice", capture(feedback_main, w, now=NOW))
         self.assertIn("/issues/6", capture(weekly_state.main, w, now=NOW))
 
 
@@ -812,7 +817,7 @@ class Chaos(unittest.TestCase):
     def test_pm_jobs_report_unavailable(self):
         for kind in KINDS:
             with self.subTest(kind=kind):
-                out = capture(feedback_state.main, chaos(kind))
+                out = capture(feedback_main, chaos(kind))
                 self.assertTrue(out.startswith("FEEDBACK unavailable"), out)
                 self.assertNotIn("FEEDBACK none", out)
                 self.assertNotIn(FAKE_TOKEN, out)

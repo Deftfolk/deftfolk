@@ -2,7 +2,9 @@
 import importlib.util
 import io
 import json
+import os
 import re
+import tempfile
 import sys
 import unittest
 from contextlib import redirect_stdout
@@ -33,6 +35,9 @@ def issue(n, login, labels=(), title="t", kind="User", created="2026-12-01T00:00
 
 
 def run(main, responses, editors=("owner",), **kw):
+    if main is feedback_state.main:  # the lists with the pm allowed to spend and no earlier offers
+        kw.setdefault("allowed", lambda: True)
+        kw.setdefault("state", os.path.join(tempfile.mkdtemp(), feedback_state.STATE))
     def gh(path):
         for prefix, value in responses.items():
             if path.startswith(prefix):
@@ -66,9 +71,9 @@ class Feedback(unittest.TestCase):
         self.assertEqual(out[-2], "and 3 more after these are triaged")
         self.assertEqual(out[-1], "IDEAS none")
 
-    def test_no_feedback_is_stable(self):
+    def test_nothing_listed_wakes_nobody(self):
         old = issue(1, "owner", created="2026-01-01T00:00:00Z")
-        self.assertEqual(run(feedback_state.main, {"repos/Org/app/issues": [old]}, now=NOW), "FEEDBACK none\nIDEAS none\n")
+        self.assertEqual(run(feedback_state.main, {"repos/Org/app/issues": [old]}, now=NOW), "")
 
     def test_read_failure_is_reported_not_raised(self):
         def gh(path):
@@ -125,7 +130,8 @@ class OwnerIdeas(unittest.TestCase):  # J2b, D-120
             self.assertIn(rule, section)
         # D-120 update: a new linked spec, never the owner's issue rewritten; labels are added, never replaced blind.
         for rule in ("**new** issue", "method `create`", "From the owner's idea #N", "`triage:specced`",
-                     "never edit the idea's title or body", "edited or renamed"):
+                     "never edit the idea's title or body", "edited or renamed",
+                     "add `needs:owner` (see **Adding a label** below), so it is not listed again"):  # D-151
             self.assertIn(rule, section)
         self.assertNotIn("method `update`): a short imperative title", spec)
         labels = spec.split("## Adding a label")[1]
@@ -136,6 +142,89 @@ class OwnerIdeas(unittest.TestCase):  # J2b, D-120
         triage = (ROOT / "crew/skills/pm/feedback-triage/SKILL.md").read_text()
         self.assertIn("never add a `feedback:` label to them", triage)
         self.assertIn("`IDEAS none`", triage)
+
+
+class FeedbackRetries(unittest.TestCase):
+    """D-151 (live S-040): Hermes commits a monitor's hash when a run is admitted, not when it succeeds, so an idea
+    offered to a run that failed was never offered again. The feedback job has no monitor: it wakes while something is
+    listed and offers each item again, with backoff, until Product labels it off the list."""
+
+    def setUp(self):
+        self.state = os.path.join(tempfile.mkdtemp(), feedback_state.STATE)
+        self.ideas = {"repos/Org/app/issues": [issue(55, "owner", created="2026-12-20T00:00:00Z", title="idea")]}
+
+    def offer(self, at, responses=None, allowed=lambda: True):
+        return run(feedback_state.main, responses or self.ideas, now=at, state=self.state, allowed=allowed)
+
+    def test_an_idea_survives_a_failed_run(self):
+        from datetime import timedelta
+        self.assertIn("idea repo=Org/app issue=55", self.offer(NOW))
+        # the run failed (an endpoint 401): nothing labelled the idea, so it is still listed
+        self.assertIn("all offered recently", self.offer(NOW + timedelta(minutes=10)), "not doubled within the window")
+        self.assertIn("idea repo=Org/app issue=55", self.offer(NOW + timedelta(minutes=30)), "the next run retries it")
+
+    def test_backoff_doubles_to_twelve_hours(self):
+        from datetime import timedelta
+        at, offered = NOW, []
+        for _ in range(9 * 24 * 2):  # every 30 minutes for nine days
+            if "issue=55" in self.offer(at):
+                offered.append(at)
+            at += timedelta(minutes=30)
+        gaps = [(b - a) / timedelta(hours=1) for a, b in zip(offered, offered[1:])]
+        self.assertEqual(gaps[:6], [0.5, 1, 2, 4, 8, 12])
+        self.assertTrue(all(g == 12 for g in gaps[5:]), "at most two runs a day for an item Product cannot finish")
+
+    def test_handled_items_leave_the_list_and_the_file(self):
+        from datetime import timedelta
+        self.offer(NOW)
+        labelled = {"repos/Org/app/issues": [issue(55, "owner", ["triage:specced"], created="2026-12-20T00:00:00Z")]}
+        self.assertEqual(self.offer(NOW + timedelta(hours=1), labelled), "")
+        self.assertEqual(json.loads(Path(self.state).read_text()), {})
+        self.assertIn("issue=55", self.offer(NOW + timedelta(hours=1, minutes=1)), "relisted (the label removed): new")
+
+    def test_new_items_are_offered_at_once_and_alone(self):
+        from datetime import timedelta
+        self.offer(NOW)
+        both = {"repos/Org/app/issues": self.ideas["repos/Org/app/issues"] + [issue(6, "alice", created="2026-12-21T00:00:00Z")]}
+        out = self.offer(NOW + timedelta(minutes=5), both)
+        self.assertIn("feedback repo=Org/app issue=6", out)
+        self.assertNotIn("issue=55", out, "the idea offered five minutes ago waits for its retry")
+
+    def test_held_or_unreadable_runs_offer_nothing(self):
+        from datetime import timedelta
+        self.assertIn("held", self.offer(NOW, allowed=lambda: False))
+        def gh(path):
+            raise RuntimeError("GitHub read failed for x: 503")
+        out = io.StringIO()
+        with mock.patch.object(pm_facts, "gh", gh), mock.patch.object(pm_facts, "gh_pages", gh), \
+                mock.patch.dict("os.environ", ENV), redirect_stdout(out):
+            self.assertFalse(feedback_state.main(now=NOW, state=self.state, allowed=lambda: True))
+        self.assertFalse(os.path.exists(self.state), "neither counted as an offer")
+        self.assertIn("issue=55", self.offer(NOW + timedelta(minutes=1)))
+
+    def test_unwritable_state_still_offers(self):
+        self.state = "/nonexistent-dir/feedback_offers.json"
+        self.assertIn("issue=55", self.offer(NOW))
+
+    def test_the_gate_is_the_last_line(self):
+        for wake, allowed, last in ((False, None, '{"wakeAgent": false}'),):
+            out = io.StringIO()
+            with redirect_stdout(out):
+                feedback_state.spend_gate(wake)
+            self.assertEqual(out.getvalue().strip().splitlines()[-1], last)
+        out = io.StringIO()
+        with mock.patch.dict(sys.modules, {"spend": None}), redirect_stdout(out):
+            feedback_state.spend_gate(True)
+        self.assertEqual(out.getvalue().strip(), '{"wakeAgent": false}', "without the meter the job holds")
+
+    def test_no_job_uses_a_hermes_monitor(self):
+        for name, spec in json.loads((ROOT / "crew/hermes/profiles.json").read_text())["profiles"].items():
+            for job in spec.get("jobs", []):
+                self.assertNotIn("monitor_script", job, f"{name}/{job['name']}: a monitor loses a failed run's change")
+                self.assertNotIn("monitor_url", job)
+        feedback = next(j for j in json.loads((ROOT / "crew/hermes/profiles.json").read_text())["profiles"]["pm"]["jobs"]
+                        if j["name"] == "feedback")
+        self.assertEqual(feedback["script"], "feedback_state.py")
 
 
 class Weekly(unittest.TestCase):

@@ -408,29 +408,40 @@ class Gate(unittest.TestCase):
         self.inst = Instance()
         self.addCleanup(self.inst.close)
 
+    def gate(self, script, wake=True):
+        """A PM job script's last lines (D-151: the job script gates itself; no Hermes monitor), run in a fresh
+        interpreter against this instance's meter."""
+        code = (f"import sys; sys.path.insert(0, {str(CREW / 'scripts/pm')!r}); import {script} as m; "
+                f"m.spend_gate({wake!r})")
+        env = {**os.environ, **self.inst.env()}
+        return subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, timeout=60)
+
     def run_script(self, path, extra_env=None):
         env = {**os.environ, **self.inst.env(), **(extra_env or {})}
         return subprocess.run([sys.executable, str(path)], capture_output=True, text=True, env=env, timeout=60)
 
     def test_pre_run_gate_output(self):
-        for path, persona in ((CREW / "scripts/pm/spend_gate.py", "pm"),):
-            with self.subTest(persona=persona):
-                out = self.run_script(path)
+        scripts = ("feedback_state", "upstream_facts")
+        for script in scripts:
+            with self.subTest(script=script):
+                out = self.gate(script)
                 self.assertEqual(out.returncode, 0, out.stderr)
                 self.assertTrue(out.stdout.strip(), "allowed: non-empty, or Hermes would skip the agent anyway")
                 self.assertTrue(hermes_hook(out.stdout))
-                self.inst.sessions(persona, [(M, datetime.now(timezone.utc).timestamp(), 0, 3_000_000, 0)])  # 12 USD today
-                out = self.run_script(path)
+                self.assertFalse(hermes_hook(self.gate(script, wake=False).stdout), "nothing to do: skipped")
+        self.inst.sessions("pm", [(M, datetime.now(timezone.utc).timestamp(), 0, 3_000_000, 0)])  # 12 USD today
+        for script in scripts:
+            with self.subTest(script=script, held=True):
+                out = self.gate(script)
                 self.assertEqual(out.stdout.strip().splitlines()[-1], '{"wakeAgent": false}')
                 self.assertFalse(hermes_hook(out.stdout))
 
     def test_gate_holds_when_spend_is_unavailable(self):
         (self.inst.config / "spend.json").unlink()
-        out = self.run_script(CREW / "scripts/pm/spend_gate.py")
-        self.assertFalse(hermes_hook(out.stdout), "hard caps fail closed")
+        self.assertFalse(hermes_hook(self.gate("feedback_state").stdout), "hard caps fail closed")
         self.inst.sessions("pm", [("unpriced/model", datetime.now(timezone.utc).timestamp(), 1, 1, 1)])
         (self.inst.config / "spend.json").write_text(json.dumps({"caps_usd": CAPS}))
-        self.assertFalse(hermes_hook(self.run_script(CREW / "scripts/pm/spend_gate.py").stdout))
+        self.assertFalse(hermes_hook(self.gate("feedback_state").stdout))
 
     def test_monitor_hold_line_is_stable(self):
         self.inst.sessions("pm", [(M, datetime.now(timezone.utc).timestamp(), 0, 3_000_000, 0)])
@@ -453,11 +464,9 @@ class Gate(unittest.TestCase):
                     text = script.read_text()
                     self.assertRegex(text, r'print_gate\("' + re.escape(name) + r'"', "the gate names the job's own persona")
                     tail = text.rsplit('if __name__ == "__main__":', 1)[1]
-                    self.assertRegex(tail.strip().splitlines()[-1], r"(spend_gate\(\)|gate\(\)|spend\.print_gate)",
+                    self.assertRegex(tail.strip().splitlines()[-1], r"(spend_gate\((main\(\))?\)|gate\(\)|spend\.print_gate)",
                                      "the gate prints last")
-                    if job.get("monitor_script"):
-                        monitor = (ROOT / spec["scripts_dir"] / job["monitor_script"]).read_text()
-                        self.assertIn(f'print_hold("{name}")', monitor, "a held monitor job must wake when the hold lifts")
+                    self.assertNotIn("monitor_script", job, "D-151: a Hermes monitor loses a failed run's change")
 
     def test_meter_is_mounted_beside_job_scripts(self):
         pod = (ROOT / "deploy/kube/deftfolk.yaml").read_text()

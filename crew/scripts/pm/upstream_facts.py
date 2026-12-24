@@ -1,6 +1,6 @@
 """Facts for upstream contribution mode, Phase A (D-131): read-only, about public projects Deftfolk does not own.
 
-Three modes, each ending with the spend hold line (D-128):
+Three modes:
 
 - `upstream_facts.py` (the weekly `upstream-scout` job): every project in the merged `hq/upstreams.md` whose
   owner-written user story is filled in and whose merged profile recommends `contribute`, at most MAX_PROJECTS;
@@ -12,8 +12,10 @@ Three modes, each ending with the spend hold line (D-128):
 For each project it prints the project facts (license, contribution files, outsider merge rate and median time to a
 first maintainer review over the last WINDOW_DAYS, open pull requests, last push) and up to MAX_CANDIDATES open issues
 ranked by `score`. Issue titles are untrusted and JSON-quoted; issue bodies are read only for paths that raise a risk
-flag, and are never printed. No comment text is read. Output is stable (dates, not ages), so the jobs wake the model
-only when the facts change. Every read is a GitHub GET, a GraphQL read query or `hermes kanban list`:
+flag, and are never printed. No comment text is read. In the weekly job it is the pre-run script, not a Hermes monitor
+(D-151: a monitor commits its hash when a run is admitted, so a failed run's facts were never offered again): the job
+wakes the model each week that something needs Product (a project's facts, an unreadable read, a missing user story),
+and the last line is the spend gate (D-128). Every read is a GitHub GET, a GraphQL read query or `hermes kanban list`:
 this script never posts, comments, labels, assigns or claims anything. A failed read prints `unavailable`, never
 `none`.
 
@@ -239,18 +241,21 @@ def recommendation(profile):
 
 
 def scout(now):
+    """Print the weekly facts. Returns whether anything needs Product: a project to scout, an unreadable read or a
+    missing user story (the scout-issues skill says each); `SCOUT none` and other skips need nobody."""
     repos = pf.repos()
     if not repos:
         print("SCOUT unavailable: DEFTFOLK_REPOS is not set")
-        return
+        return True
     hq = repos[0]  # where hq/ lives (D-115)
     try:
         text = pf.merged_file(hq, WATCHLIST)
     except pf.READ_ERRORS as e:
         print(f"SCOUT unavailable: {e if isinstance(e, RuntimeError) else type(e).__name__}")
-        return
+        return True
     entries = watchlist(text)
     print(f"SCOUT {len(entries)} watched hq={hq}" if entries else f"SCOUT none: no project in a merged {WATCHLIST}")
+    needed = False
     for repo, fork, story, profile in entries[:MAX_PROJECTS]:
         name = upstream_repo(repo)
         if not name:
@@ -258,6 +263,7 @@ def scout(now):
             continue
         if not story or re.fullmatch(r"<.*>", story):
             print(f"skip {name}: the owner has not written why they use it")
+            needed = True
             continue
         if profile != upstream_path(name):
             print(f"skip {name}: profile must be {upstream_path(name)}")
@@ -266,13 +272,16 @@ def scout(now):
             verdict = recommendation(pf.merged_file(hq, profile))
         except pf.READ_ERRORS as e:
             print(f"UPSTREAM {name} unavailable: {e if isinstance(e, RuntimeError) else type(e).__name__}")
+            needed = True
             continue
         if verdict != "contribute":
             print(f"skip {name}: profile recommendation is {verdict}")
             continue
         report(name, now, f"UPSTREAM {name} fork={json.dumps(fork[:100])} profile={profile} why_i_use_it={json.dumps(' '.join(story.split())[:300])}")
+        needed = True
     if len(entries) > MAX_PROJECTS:
         print(f"and {len(entries) - MAX_PROJECTS} more projects; trim {WATCHLIST}")
+    return needed
 
 
 def assess(now):
@@ -300,6 +309,7 @@ def assess(now):
 
 
 def main(argv=None, now=None):
+    """Returns, for the weekly job (no arguments), whether to wake the model; None for the other modes."""
     argv = sys.argv[1:] if argv is None else argv
     now = now or datetime.now(timezone.utc)
     if argv == ["--assess"]:
@@ -307,19 +317,24 @@ def main(argv=None, now=None):
     elif argv and upstream_repo(argv[0]):
         report(upstream_repo(argv[0]), now, f"UPSTREAM {upstream_repo(argv[0])}")
     else:
-        scout(now)
+        return scout(now)
+    return None
 
 
-def spend_hold():
-    """D-128: a stable hold line while the pm may not spend, so this monitor wakes the job when it lifts."""
+def spend_gate(wake):
+    """The weekly job's last line (D-128): closed when nothing needs Product, else the pm's own spend gate."""
+    if wake is None:
+        return  # run by hand for one project or the assess preview: no job to gate
+    if not wake:
+        print('{"wakeAgent": false}')
+        return
     try:
         import spend
     except ImportError:
-        print("SPEND HOLD pm unavailable")
+        print('{"wakeAgent": false}')
         return
-    spend.print_hold("pm")
+    spend.print_gate("pm")
 
 
 if __name__ == "__main__":
-    main()
-    spend_hold()
+    spend_gate(main())
