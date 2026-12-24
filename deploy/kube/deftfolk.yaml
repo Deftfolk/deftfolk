@@ -91,7 +91,7 @@ spec:
       # binary with SQLite persistence on a pod volume and the open-source Web UI, the first office view (D-124).
       # Every port listens on 127.0.0.1; only the UI is published, on the host's loopback.
       image: docker.io/temporalio/temporal@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00
-      args: ["server", "start-dev", "--ip", "127.0.0.1", "--port", "7233", "--http-port", "7243", "--ui-ip", "127.0.0.1",
+      args: ["server", "start-dev", "--ip", "127.0.0.1", "--port", "7233", "--http-port", "7243", "--ui-ip", "0.0.0.0",
              "--ui-port", "8233", "--ui-disable-news-fetch", "--db-filename", "/data/temporal.db"]
       securityContext: {runAsUser: 1000, runAsGroup: 1000}
       ports:
