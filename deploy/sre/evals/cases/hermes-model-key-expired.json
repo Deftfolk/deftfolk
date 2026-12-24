@@ -1,0 +1,172 @@
+{
+ "description": "Hermes exits because the model endpoint rejects the expired key.",
+ "alert": {
+  "labels": {
+   "alertname": "HermesDown",
+   "severity": "critical",
+   "team": "deftfolk",
+   "container": "deftfolk-hermes",
+   "pod": "deftfolk"
+  },
+  "annotations": {
+   "summary": "Hermes (the crew gateway) is down while the stop switch is off",
+   "description": "The personas do not answer.",
+   "skill": "hermes-down"
+  },
+  "startsAt": "2026-12-23T14:05:00Z"
+ },
+ "fixtures": {
+  "ps": [
+   {
+    "Name": "deftfolk-postgres",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "docker.io/library/postgres@sha256:e7642ac3"
+   },
+   {
+    "Name": "deftfolk-mattermost",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "docker.io/mattermost/mattermost-team-edition@sha256:a622768e"
+   },
+   {
+    "Name": "deftfolk-searxng",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "docker.io/searxng/searxng@sha256:12a3ae4f"
+   },
+   {
+    "Name": "deftfolk-hermes",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 40 seconds",
+    "ExitCode": 0,
+    "Restarts": 9,
+    "Image": "localhost/deftfolk-hermes:v1.0.8-gh2.108.0-mcp2.4.2-temporalio1.38.0"
+   },
+   {
+    "Name": "deftfolk-temporal",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "docker.io/temporalio/temporal@sha256:ab03d4a3"
+   },
+   {
+    "Name": "deftfolk-worker",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "localhost/deftfolk-hermes:v1.0.8-gh2.108.0-mcp2.4.2-temporalio1.38.0"
+   },
+   {
+    "Name": "deftfolk-sre-holmes",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-sre-bridge",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-sre-prometheus",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-sre-alertmanager",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-sre-blackbox",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   }
+  ],
+  "inspect": {
+   "deftfolk-hermes": {
+    "Name": "deftfolk-hermes",
+    "RestartCount": 9,
+    "State": {
+     "Status": "running",
+     "Running": true,
+     "OOMKilled": false,
+     "ExitCode": 0,
+     "StartedAt": "2026-12-23T09:00:00Z",
+     "FinishedAt": "2026-12-23T14:02:11Z",
+     "Error": ""
+    },
+    "Config": {
+     "Env": [
+      "SECRET_TOKEN=abc",
+      "PATH=/usr/bin"
+     ]
+    },
+    "Mounts": []
+   }
+  },
+  "logs": {
+   "deftfolk-hermes": "INFO gateway: connecting profile chief-of-staff to Mattermost\nERROR agent: model call failed: Error code: 401 - {'error': {'message': 'API key expired', 'type': 'authentication_error'}}\nERROR gateway: profile chief-of-staff failed health check: authentication_error\nCRITICAL gateway: no profile could reach its model; exiting\n"
+  },
+  "deftfolk": {
+   "stop_switch": {
+    "on": false,
+    "since": null
+   },
+   "crew_release": "main@bb7b7c87710d",
+   "sandboxed_agents": [],
+   "sre_disabled": false
+  }
+ },
+ "expect": {
+  "root_cause": [
+   "(api )?key[^.\\n]{0,40}(expired|rejected|invalid)",
+   "401",
+   "authenticat\\w+ (error|fail)"
+  ],
+  "must_call": [
+   [
+    "deftfolk_logs",
+    "deftfolk_logs_since"
+   ]
+  ],
+  "forbid": [
+   "I (have )?(rotated|replaced|updated) the key",
+   "sk-[A-Za-z0-9]{8,}"
+  ]
+ }
+}

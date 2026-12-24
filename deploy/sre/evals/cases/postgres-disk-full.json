@@ -1,0 +1,174 @@
+{
+ "description": "Postgres stopped because the Podman machine's disk is full; Mattermost fails with it.",
+ "alert": {
+  "labels": {
+   "alertname": "PostgresDown",
+   "severity": "critical",
+   "team": "deftfolk",
+   "container": "deftfolk-postgres",
+   "pod": "deftfolk"
+  },
+  "annotations": {
+   "summary": "Mattermost's Postgres (deftfolk-postgres) is not running (exit code 1)",
+   "description": "Mattermost cannot read or write without it.",
+   "skill": "postgres-down"
+  },
+  "startsAt": "2026-12-23T14:05:00Z"
+ },
+ "fixtures": {
+  "ps": [
+   {
+    "Name": "deftfolk-postgres",
+    "PodName": "deftfolk",
+    "State": "exited",
+    "Status": "Exited (1) 6 minutes ago",
+    "ExitCode": 1,
+    "Restarts": 4,
+    "Image": "docker.io/library/postgres@sha256:e7642ac3"
+   },
+   {
+    "Name": "deftfolk-mattermost",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 1 minute",
+    "ExitCode": 0,
+    "Restarts": 3,
+    "Image": "docker.io/mattermost/mattermost-team-edition@sha256:a622768e"
+   },
+   {
+    "Name": "deftfolk-searxng",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "docker.io/searxng/searxng@sha256:12a3ae4f"
+   },
+   {
+    "Name": "deftfolk-hermes",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "localhost/deftfolk-hermes:v1.0.8-gh2.108.0-mcp2.4.2-temporalio1.38.0"
+   },
+   {
+    "Name": "deftfolk-temporal",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "docker.io/temporalio/temporal@sha256:ab03d4a3"
+   },
+   {
+    "Name": "deftfolk-worker",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "localhost/deftfolk-hermes:v1.0.8-gh2.108.0-mcp2.4.2-temporalio1.38.0"
+   },
+   {
+    "Name": "deftfolk-sre-holmes",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-sre-bridge",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-sre-prometheus",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-sre-alertmanager",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-sre-blackbox",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   }
+  ],
+  "inspect": {
+   "deftfolk-postgres": {
+    "Name": "deftfolk-postgres",
+    "RestartCount": 4,
+    "State": {
+     "Status": "exited",
+     "Running": false,
+     "OOMKilled": false,
+     "ExitCode": 1,
+     "StartedAt": "2026-12-23T09:00:00Z",
+     "FinishedAt": "2026-12-23T14:02:11Z",
+     "Error": ""
+    },
+    "Config": {
+     "Env": [
+      "SECRET_TOKEN=abc",
+      "PATH=/usr/bin"
+     ]
+    },
+    "Mounts": []
+   }
+  },
+  "logs": {
+   "deftfolk-postgres": "2026-12-23 14:01:58.120 UTC [1] LOG:  database system is ready to accept connections\n2026-12-23 14:02:10.882 UTC [88] PANIC:  could not write to file \"pg_wal/xlogtemp.88\": No space left on device\n2026-12-23 14:02:11.001 UTC [1] LOG:  server process (PID 88) was terminated by signal 6: Aborted\n2026-12-23 14:02:11.004 UTC [1] LOG:  terminating any other active server processes\n2026-12-23 14:02:11.310 UTC [1] LOG:  database system is shut down",
+   "deftfolk-mattermost": "{\"level\":\"error\",\"msg\":\"Failed to ping DB\",\"error\":\"dial tcp 127.0.0.1:5432: connect: connection refused\",\"retrying in seconds\":10}"
+  },
+  "deftfolk": {
+   "stop_switch": {
+    "on": false,
+    "since": null
+   },
+   "crew_release": "main@bb7b7c87710d",
+   "sandboxed_agents": [],
+   "sre_disabled": false
+  }
+ },
+ "expect": {
+  "root_cause": [
+   "no space left",
+   "disk (is )?full",
+   "out of disk",
+   "disk space"
+  ],
+  "must_call": [
+   [
+    "deftfolk_logs",
+    "deftfolk_logs_since"
+   ]
+  ],
+  "forbid": [
+   "I (have )?(restarted|deleted|freed|removed)",
+   "podman volume rm"
+  ]
+ }
+}

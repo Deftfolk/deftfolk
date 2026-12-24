@@ -1,0 +1,89 @@
+# Deftfolk SRE agent: HolmesGPT custom toolsets, READ-ONLY views of the Deftfolk stack (docs/SRE.md).
+# Rendered by `deftfolk sre up` (@@OBSERVER_URL@@, @@ALERTMANAGER_URL@@, @@OBSERVER_HEADER@@: the header file's path). Rules, checked by tests/test_sre.py:
+# - tagged core (the HolmesGPT server never loads `cli` toolsets);
+# - GET only: every command is `curl -sS --fail-with-body` with no -X, -d or --data other than -G query encoding;
+# - HolmesGPT shell-quotes each {{ parameter }}, so parameters sit OUTSIDE quotes, next to quoted URL parts;
+# - the observer token is read from a file at run time (curl -H @file), so it never appears in a command
+#   HolmesGPT shows the model or logs. ($VARS would be expanded before the model sees the command.)
+toolsets:
+  deftfolk/observer:
+    description: >-
+      Read-only view of the Deftfolk stack through the host SRE observer: its containers (pod deftfolk:
+      postgres, mattermost, searxng, hermes, temporal, worker; pod deftfolk-sre: the SRE agent itself), their
+      logs, resource use, and Deftfolk's own state (stop switch, pinned crew release, launchd jobs, sandboxed
+      agents). Other projects on the same Mac are invisible. Env values and secrets are redacted.
+    tags: [core]
+    prerequisites:
+      - command: >-
+          curl -sf --max-time 5 -o /dev/null -H @@@OBSERVER_HEADER@@ @@OBSERVER_URL@@/v1/ps
+    tools:
+      - name: deftfolk_ps
+        description: List Deftfolk's containers with pod, state, status, restarts and exit code.
+        command: >-
+          curl -sS --fail-with-body --max-time 30 -H @@@OBSERVER_HEADER@@ @@OBSERVER_URL@@/v1/ps
+      - name: deftfolk_inspect
+        description: Inspect one container by its full name (e.g. deftfolk-hermes) - state, OOMKilled, exit code, restart count, mounts, image. Env values are redacted.
+        command: >-
+          curl -sS --fail-with-body --max-time 30 -H @@@OBSERVER_HEADER@@ '@@OBSERVER_URL@@/v1/inspect/'{{ container }}
+      - name: deftfolk_logs
+        description: Last N log lines (N between 1 and 300) of one container by its full name (e.g. deftfolk-worker), secrets redacted.
+        command: >-
+          curl -sS --fail-with-body --max-time 60 -H @@@OBSERVER_HEADER@@ '@@OBSERVER_URL@@/v1/logs/'{{ container }}'?tail='{{ tail }}
+      - name: deftfolk_logs_since
+        description: Last N log lines (N <= 300) of one container within a window like 30m or 6h (<= 24h).
+        command: >-
+          curl -sS --fail-with-body --max-time 60 -H @@@OBSERVER_HEADER@@ '@@OBSERVER_URL@@/v1/logs/'{{ container }}'?tail='{{ tail }}'&since='{{ since }}
+      - name: deftfolk_stats
+        description: One-shot CPU and memory (bytes used and limit) of Deftfolk's containers.
+        command: >-
+          curl -sS --fail-with-body --max-time 60 -H @@@OBSERVER_HEADER@@ @@OBSERVER_URL@@/v1/stats
+      - name: deftfolk_state
+        description: >-
+          Deftfolk's own state - whether the owner's stop switch is on (Hermes and the worker are then stopped ON
+          PURPOSE) and since when, the pinned crew release, the dev.deftfolk.* launchd jobs with their last exit
+          status, which agents run in OpenShell sandboxes, and whether the SRE kill switch is on.
+        command: >-
+          curl -sS --fail-with-body --max-time 30 -H @@@OBSERVER_HEADER@@ @@OBSERVER_URL@@/v1/deftfolk
+
+  deftfolk/sandboxes:
+    description: >-
+      Read-only view of Deftfolk's OpenShell agent sandboxes through the host SRE observer - phase, restarts,
+      last termination, the supervisor's log lines and the requests the sandbox policy DENIED. Secrets redacted.
+      Never starts, stops or changes a sandbox. Returns [] when OpenShell is not installed.
+    tags: [core]
+    prerequisites:
+      - command: >-
+          curl -sf --max-time 10 -o /dev/null -H @@@OBSERVER_HEADER@@ @@OBSERVER_URL@@/v1/sandboxes
+    tools:
+      - name: openshell_sandboxes
+        description: Every Deftfolk sandbox with its phase (Ready / Starting / ...), restart count and last termination.
+        command: >-
+          curl -sS --fail-with-body --max-time 30 -H @@@OBSERVER_HEADER@@ @@OBSERVER_URL@@/v1/sandboxes
+      - name: openshell_sandbox_logs
+        description: Last N log lines (N between 1 and 300) of one sandbox (hermes or holmes) within a window like 30m or 6h (<= 24h).
+        command: >-
+          curl -sS --fail-with-body --max-time 90 -H @@@OBSERVER_HEADER@@ '@@OBSERVER_URL@@/v1/sandbox-logs/'{{ sandbox }}'?tail='{{ tail }}'&since='{{ since }}
+      - name: openshell_sandbox_denials
+        description: Only the policy decisions that DENIED a request in one sandbox (hermes or holmes) within a window like 1h (<= 24h).
+        command: >-
+          curl -sS --fail-with-body --max-time 90 -H @@@OBSERVER_HEADER@@ '@@OBSERVER_URL@@/v1/sandbox-denials/'{{ sandbox }}'?since='{{ since }}
+
+  alertmanager/readonly:
+    description: Read-only Alertmanager v2 API of the Deftfolk SRE pod (firing alerts and silences). GET only.
+    tags: [core]
+    prerequisites:
+      - command: >-
+          curl -sf --max-time 5 -o /dev/null @@ALERTMANAGER_URL@@/-/healthy
+    tools:
+      - name: alertmanager_firing_alerts
+        description: All active (firing, not silenced) alerts with labels, annotations and start time.
+        command: >-
+          curl -sS --fail-with-body --max-time 10 '@@ALERTMANAGER_URL@@/api/v2/alerts?active=true&silenced=false&inhibited=false'
+      - name: alertmanager_alerts_named
+        description: Active alerts with one alertname (e.g. HermesDown).
+        command: >-
+          curl -sS --fail-with-body -G --max-time 10 @@ALERTMANAGER_URL@@/api/v2/alerts --data-urlencode 'filter=alertname='{{ alertname }}
+      - name: alertmanager_silences
+        description: Current silences (read-only).
+        command: >-
+          curl -sS --fail-with-body --max-time 10 @@ALERTMANAGER_URL@@/api/v2/silences
