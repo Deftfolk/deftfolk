@@ -230,7 +230,14 @@ class Readers(unittest.TestCase):
             z.writestr("detection/token_usage.jsonl", json.dumps({"model": "vendor/det", "input_tokens": 10}) + "\n\n")
         records = spend.usage_from_artifact(buf.getvalue(), "engineer", 123.0)
         self.assertEqual(records, [rec("engineer", 123.0, i=1000, c=50, o=200), rec("engineer", 123.0, "vendor/det", i=10)])
-        for bad in (b"not a zip", self._zip({"other.json": "{}"}), self._zip({"agent_usage.json": "{cut"}),
+        # Live 2026-12-24: runs the gate refused never started the agent, so they carry no agent total.
+        summed = self._zip({"agent/token_usage.jsonl": json.dumps({"model": M, "input_tokens": 7, "output_tokens": 3}) + "\n" +
+                            json.dumps({"model": M, "input_tokens": 5}) + "\n"})
+        self.assertEqual(spend.usage_from_artifact(summed, "engineer", 1.0),
+                         [rec("engineer", 1.0, i=7, o=3), rec("engineer", 1.0, i=5)], "no total: sum the agent's requests")
+        self.assertEqual(spend.usage_from_artifact(self._zip({"aw_info.json": "{}"}), "engineer", 1.0), [],
+                         "the agent never started: it spent nothing")
+        for bad in (b"not a zip", self._zip({"agent_usage.json": "{cut"}),
                     self._zip({"agent_usage.json": "[]"})):
             with self.subTest(bad=bad[:20]), self.assertRaises(RuntimeError):
                 spend.usage_from_artifact(bad, "engineer", 0)

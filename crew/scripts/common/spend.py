@@ -362,16 +362,21 @@ def usage_from_artifact(zip_bytes, persona, at):
         raise RuntimeError("usage artifact is not a zip") from None
     names = {n.split("/", 1)[-1] if n.startswith("usage/") else n: n for n in archive.namelist()}
     records = []
-    if "agent_usage.json" not in names:
-        raise RuntimeError("usage artifact has no agent_usage.json")
+
+    def lines(name):
+        for line in archive.read(names[name]).decode("utf-8").splitlines():
+            if line.strip():
+                row = json.loads(line)
+                records.append(_usage_record(row, persona, at, row.get("model") or row.get("primary_model")))
     try:
-        agent = json.loads(archive.read(names["agent_usage.json"]))
-        records.append(_usage_record(agent, persona, at, agent.get("primary_model") or agent.get("model")))
+        if "agent_usage.json" in names:  # the run's agent total
+            agent = json.loads(archive.read(names["agent_usage.json"]))
+            records.append(_usage_record(agent, persona, at, agent.get("primary_model") or agent.get("model")))
+        elif "agent/token_usage.jsonl" in names:  # no total written: sum the agent's requests
+            lines("agent/token_usage.jsonl")
+        # Neither: the agent never started (a refused or failed activation), so it spent nothing; detection still counts.
         if "detection/token_usage.jsonl" in names:
-            for line in archive.read(names["detection/token_usage.jsonl"]).decode("utf-8").splitlines():
-                if line.strip():
-                    row = json.loads(line)
-                    records.append(_usage_record(row, persona, at, row.get("model") or row.get("primary_model")))
+            lines("detection/token_usage.jsonl")
     except (ValueError, KeyError, TypeError, AttributeError, UnicodeDecodeError) as e:
         raise RuntimeError(f"usage artifact is malformed ({type(e).__name__})") from None
     return records
