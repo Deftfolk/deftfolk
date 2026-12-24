@@ -127,6 +127,8 @@ class InstallGuide(unittest.TestCase):
             "7. Keep it running and backed up",
             "8. Connect a repository",
             "9. Stop, resume and verify",
+            "10. First useful outcome",
+            "Troubleshooting",
         ])
 
     def test_prerequisites_name_exactly_the_closed_tool_list(self):
@@ -177,6 +179,59 @@ class InstallGuide(unittest.TestCase):
                 if word == "brew" and "install" in args:
                     available |= {a for a in args[args.index("install") + 1:] if not a.startswith("-")}
         self.assertEqual(errors, [], "the install guide references what does not exist:\n" + "\n".join(errors))
+
+    def test_scheduled_jobs_install_with_their_placeholders_filled(self):
+        # The guide copies each launchd job with one sed. HOME is both a placeholder and a plist key, so a naive
+        # replacement breaks the file: the sed must fill every placeholder, keep the keys and leave valid plists.
+        import plistlib
+        text = self.guide()
+        jobs = sorted(p.name for p in (ROOT / "deploy/launchd").glob("*.plist"))
+        installed = set(re.findall(r"deploy/launchd/(dev\.deftfolk\.[a-z]+\.plist) > ~/Library/LaunchAgents/\1", text))
+        self.assertEqual(sorted(installed), jobs, "every scheduled job is installed by the guide, with the sed")
+        self.assertNotRegex(text, r"\bcp deploy/launchd/", "a plain copy leaves the REPO and HOME placeholders in")
+        sed = 'sed -e "s|REPO/|$PWD/|g" -e "s|<string>HOME|<string>$HOME|g" -e "s|$HOME/.deftfolk|${DEFTFOLK_DIR:-$HOME/.deftfolk}|g"'
+        self.assertEqual(text.count(sed), len(jobs))
+        repo, home, inst = "/Users/o/deftfolk", "/Users/o", "/Users/o/df"
+        for job in jobs:
+            body = (ROOT / "deploy/launchd" / job).read_text()
+            body = body.replace("REPO/", repo + "/").replace("<string>HOME", "<string>" + home)
+            body = body.replace(home + "/.deftfolk", inst)
+            plist = plistlib.loads(body.encode())
+            env = plist["EnvironmentVariables"]
+            self.assertEqual((env["HOME"], env["DEFTFOLK_DIR"]), (home, inst), job)
+            args = " ".join(plist["ProgramArguments"])
+            self.assertIn(repo + "/deploy/bin/deftfolk", args, job)
+            self.assertNotRegex(args, r"(?<![\w/])REPO/", job)
+
+    def test_guide_and_errors_point_to_the_preflight(self):
+        text, cli = self.guide(), (ROOT / "deploy/bin/deftfolk").read_text()
+        self.assertIn("doctor", deftfolk_subcommands())
+        self.assertIn("deploy/bin/deftfolk doctor", sections(text)["2. Install the tools"])
+        self.assertIn("deploy/bin/deftfolk doctor", sections(text)["4. Add your credentials"])
+        self.assertIn("deftfolk doctor", cli.split("load() {", 1)[1].split("\n}", 1)[0], "a missing config names doctor")
+
+    def test_host_python_runs_on_macos_python_39(self):
+        # `deftfolk upgrade` runs `make check` with whatever python3 is on PATH, on a fresh Mac the Command Line
+        # Tools' 3.9. An `X | None` annotation evaluated at import fails there, so it needs the __future__ import.
+        import ast
+        files = [*ROOT.glob("tests/*.py"), *ROOT.glob("deploy/bin/*.py"), *ROOT.glob("office/*.py")]
+        bad = []
+        for path in files:
+            tree = ast.parse(path.read_text())
+            if any(isinstance(n, ast.ImportFrom) and n.module == "__future__" and
+                   any(a.name == "annotations" for a in n.names) for n in tree.body):
+                continue
+            notes = []
+            for n in ast.walk(tree):
+                if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    a = n.args
+                    notes += [x.annotation for x in a.args + a.kwonlyargs + a.posonlyargs if x.annotation] + [n.returns]
+                elif isinstance(n, ast.AnnAssign):
+                    notes.append(n.annotation)
+            if any(isinstance(x, ast.BinOp) and isinstance(x.op, ast.BitOr) for note in notes if note
+                   for x in ast.walk(note)):
+                bad.append(str(path.relative_to(ROOT)))
+        self.assertEqual(bad, [], "add `from __future__ import annotations` (Python 3.9 compatibility)")
 
 
 if __name__ == "__main__":

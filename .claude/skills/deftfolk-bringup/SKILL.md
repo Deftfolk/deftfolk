@@ -9,7 +9,8 @@ Follow these steps in order. **Stop at every "Owner:" step** and wait for the ow
 
 ## 1. Check the machine
 - Apple Silicon, at least 32 GB memory, 512 GB disk (D-46). Run `sysctl hw.memsize`, `df -h /`.
-- Podman installed and its machine running: `podman machine list`. If missing: **Owner:** `brew install podman && podman machine init && podman machine start`.
+- Podman installed and its machine running with at least 8 GB of memory: `podman machine list`. If missing: **Owner:** `brew install podman && podman machine init --cpus 4 --memory 8192 && podman machine start` (an existing small machine: `podman machine set --cpus 4 --memory 8192` while stopped).
+- After cloning, and whenever unsure: `deploy/bin/deftfolk doctor` checks tools, config and credentials, prints the fix for each failure and the next command. It changes nothing and never prints secret values.
 - `gh` signed in: `gh auth status`. If not: **Owner:** `gh auth login`.
 - If other stacks run in the same Podman machine, leave them alone (D-51).
 
@@ -29,14 +30,14 @@ Follow these steps in order. **Stop at every "Owner:" step** and wait for the ow
 - Pin the release (D-119): `deploy/bin/deftfolk upgrade --latest` pins the full 40-character SHA of `origin/main` (there is no release tag yet; later, `upgrade <tag>` or `upgrade <40-character SHA>` work too, never a branch name or short SHA). It refuses anything not reachable from `origin/main`, runs this working copy's tests on the candidate in a clean environment, pins it under `$DEFTFOLK_DIR/releases/`, and on an existing install also runs `up`, `mattermost-setup`, `configure` and `refresh`, rolling back on failure. The crew and the stack (`up`, `configure`, `connect`, `refresh`, `mattermost-setup`) always run from the pinned release, so a `git pull` here changes nothing live; `DEFTFOLK_CREW_REF=worktree` is for development only.
 - First install only: `deploy/bin/deftfolk up`, then wait until `deploy/bin/deftfolk status` shows `mattermost ping: HTTP 200`.
 - First install only: `deploy/bin/deftfolk mattermost-setup`, then `deploy/bin/deftfolk configure`.
-- Check: `deploy/bin/deftfolk heartbeat` prints `healthy` (it reports unhealthy while nothing is pinned).
+- Check: `deploy/bin/deftfolk doctor` reports `0 to fix` before `upgrade`; `deploy/bin/deftfolk heartbeat` prints `healthy` (it reports unhealthy while nothing is pinned).
 - **Owner:** install `deploy/launchd/dev.deftfolk.up.plist` (starts the Podman machine and the stack at login): replace `REPO` and `HOME`, and edit `DEFTFOLK_DIR` if the instance is not `$HOME/.deftfolk`.
 - **Owner:** install the other scheduled jobs the same way: `dev.deftfolk.heartbeat.plist` (health every 5 minutes; set `HEARTBEAT_URL` in config.env for an off-machine monitor, otherwise it alerts on this Mac), `dev.deftfolk.backup.plist` (nightly encrypted backup at 03:00), `dev.deftfolk.refresh.plist` (weekly workflow refresh) and `dev.deftfolk.spend.plist`.
 
 ## 5. Owner: access from phone and laptop
 - **Owner:** Tailscale on the free Personal plan with a personal identity (D-97). Mac mini: `brew install tailscale && sudo brew services start tailscale && sudo tailscale up`.
 - `deploy/bin/deftfolk expose` (tailscale serve, never funnel). **Owner:** restrict access to your devices in the Tailscale ACL, turn on device approval.
-- **Owner:** sign in to Mattermost (username from `config.env`, password from `secrets/mattermost.env`), then change the password.
+- **Owner:** sign in to Mattermost (username from `config.env`, password from `secrets/mattermost.env`), then change the password and write the new one to `MM_OWNER_PASSWORD` in `secrets/mattermost.env` (`upgrade` re-runs `mattermost-setup`, which signs in with it).
 
 ## 6. Owner: always-on and backups
 - **Owner:** `sudo pmset -a autorestart 1 sleep 0`; keep FileVault on (D-60).

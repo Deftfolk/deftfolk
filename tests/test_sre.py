@@ -1,5 +1,6 @@
 """The SRE agent (docs/SRE.md): alert -> skill routing, produced metrics, read-only toolsets, the observer's
 isolation and redaction, the bridge's gates, the eval gate, and the pod's least privilege. Standard library only."""
+from __future__ import annotations  # Python 3.9 (macOS's own python3) runs `deftfolk upgrade`'s tests
 import importlib
 import json
 import os

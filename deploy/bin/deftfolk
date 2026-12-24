@@ -3,6 +3,7 @@
 set -euo pipefail
 
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+DEFTFOLK_SET="${DEFTFOLK_DIR:-}"  # for messages: an unset DEFTFOLK_DIR is the most common first-install surprise
 DEFTFOLK_DIR="${DEFTFOLK_DIR:-$HOME/.deftfolk}"
 CONFIG="$DEFTFOLK_DIR/config.env"
 SECRETS="$DEFTFOLK_DIR/secrets"
@@ -27,7 +28,8 @@ wait_state() {  # repo workflow wanted: GitHub applies enable/disable with a sho
 
 die() { echo "deftfolk: $*" >&2; exit 1; }
 load() {
-  [ -f "$CONFIG" ] || die "missing $CONFIG (copy deploy/config.example.env)"
+  [ -f "$CONFIG" ] || die "no configuration at $CONFIG. The instance directory is DEFTFOLK_DIR ($([ -n "${DEFTFOLK_SET:-}" ] && echo "set to $DEFTFOLK_DIR" || echo "unset, so the default ~/.deftfolk"); export it again in every new Terminal). First install: cp $REPO/deploy/config.example.env $CONFIG (step 3 of docs/install.md); 'deftfolk doctor' lists everything else still missing"
+  [ -d "$SECRETS" ] || die "missing $SECRETS: mkdir -p $SECRETS/apps $SECRETS/hermes-apps && chmod 700 $SECRETS (step 3 of docs/install.md), then run 'deftfolk doctor'"
   [ -f "$SECRETS/searxng.env" ] || { (umask 077; printf 'SEARXNG_SECRET=%s\n' "$(openssl rand -hex 32)" > "$SECRETS/searxng.env"); }
   # The Hermes dashboard's browser sign-in (D-130): user "owner", a generated password and a session-signing secret.
   grep -q '^HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=' "$SECRETS/dashboard.env" 2>/dev/null || { (umask 077; printf 'HERMES_DASHBOARD_BASIC_AUTH_USERNAME=owner\nHERMES_DASHBOARD_BASIC_AUTH_PASSWORD=%s\nHERMES_DASHBOARD_BASIC_AUTH_SECRET=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 32)" > "$SECRETS/dashboard.env"); }
@@ -79,8 +81,8 @@ cmd_build() {
 
 cmd_up() {
   load
-  [ -n "${MM_DB_PASSWORD:-}" ] || die "missing MM_DB_PASSWORD in $SECRETS/mattermost.env"
-  [ -d "$APP_KEYS_DIR" ] || die "missing $APP_KEYS_DIR (chief-of-staff.pem, pm.pem)"
+  [ -n "${MM_DB_PASSWORD:-}" ] || die "missing MM_DB_PASSWORD in $SECRETS/mattermost.env: generate it as in step 3 of docs/install.md ('deftfolk doctor' prints the command)"
+  [ -f "$APP_KEYS_DIR/chief-of-staff.pem" ] || die "missing $APP_KEYS_DIR/chief-of-staff.pem: copy the Chief of staff and PM App keys there (step 4 of docs/install.md); 'deftfolk doctor' checks every credential"
   need_crew
   cmd_build
   podman image exists docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956 \
@@ -335,12 +337,15 @@ cmd_heartbeat() {  # off-machine health check: ping only when the stack is healt
   fi
 }
 
+cmd_doctor() { DEFTFOLK_DIR="$DEFTFOLK_DIR" python3 "$REPO/deploy/bin/deftfolk_doctor.py"; }  # before anything exists: no load, no pin
 cmd_sre() { load; shift; python3 "$REPO/deploy/bin/deftfolk_sre.py" "$@"; }
 cmd_openshell() { load; shift; python3 "$REPO/deploy/bin/deftfolk_openshell.py" "$@"; }
 
 cmd_help() {
   cat <<EOF
 usage: deftfolk <command>
+  doctor             preflight: checks tools, Podman, config and credentials, prints the fix for each problem and
+                     the next command to run (changes nothing; start here on a new install)
   build              build the derived Hermes image if missing
   up                 start the stack (podman kube play)
   down               stop the stack, keep data
@@ -378,7 +383,7 @@ EOF
 
 case "${1:-help}" in build|up|configure|mattermost-setup|connect|plan|check|refresh|sre|openshell) delegate "$@" ;; esac
 case "${1:-help}" in
-  build) cmd_build ;; up) cmd_up ;; down) cmd_down ;; status) cmd_status ;;
+  doctor) cmd_doctor ;; build) cmd_build ;; up) cmd_up ;; down) cmd_down ;; status) cmd_status ;;
   configure) cmd_configure ;; mattermost-setup) cmd_mattermost_setup ;;
   stop) cmd_stop ;; resume) cmd_resume ;; spend) cmd_spend "${2:-}" ;; backup) cmd_backup ;; restore) cmd_restore ;; expose) cmd_expose ;; heartbeat) cmd_heartbeat ;;
   connect|plan|check) cmd_connect "$@" ;; refresh) cmd_refresh ;; upgrade) cmd_upgrade "${2:-}" ;;
