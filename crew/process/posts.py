@@ -94,7 +94,19 @@ WHY = {
 }
 
 
-LONG = {"stated": 120, "cycle": 120, "missing": 120}  # D-137, D-147: a little more room, still one quoted line
+SHORT = 40  # titles, refs and states: one short quoted line each
+# Free text the crew or a review wrote gets more room, still one quoted line: a review's stated reason (D-137), dependency cycles and missing references (D-147), and a
+# draft's rejection reason (D-150; at 40 characters the owner read "use one of posit"). Cut text ends in "…".
+LONG = {"stated": 120, "reason": 120, "cycle": 120, "missing": 120}  # D-137, D-147, D-150
+
+
+def field(value, limit):
+    """One field as shown: whitespace folded, cut at `limit` characters with "…" when longer, then quoted and
+    escaped by `activity_feed.shown` (D-122), without its quotes."""
+    text = " ".join(str(value).split())
+    if len(text) > limit:
+        text = text[:limit - 1].rstrip() + "…"
+    return activity_feed.shown(text, limit)[1:-1]
 
 
 def render(m):
@@ -106,7 +118,7 @@ def render(m):
     except ValueError:
         pass
     what = activity_feed.shown(title) if title else f"{m.get('repo', 'delivery')}#{m.get('issue', '')}".rstrip("#")
-    fields = {k: activity_feed.shown(str(v), LONG.get(k, 40))[1:-1] for k, v in m.items() if isinstance(v, (str, int))}
+    fields = {k: field(v, LONG.get(k, SHORT)) for k, v in m.items() if isinstance(v, (str, int))}
     url = m.get(link) if link else None
     url = ", ".join(url) if isinstance(url, list) else url
     command = m.get("command") or ""

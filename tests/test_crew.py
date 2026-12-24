@@ -305,8 +305,21 @@ class Hermes(unittest.TestCase):
         self.assertIsNone(p["github_app"], "Marketing has no GitHub App")
         self.assertEqual(p["github_token"], "read-only")
         self.assertEqual(set(p["github_tools"]), {"get_file_contents", "get_latest_release", "get_release_by_tag", "list_releases"})
-        for key in ("jobs", "scripts_dir", "mattermost_home_channel", "completion_contract_token", "env"):
+        for key in ("jobs", "scripts_dir", "completion_contract_token", "env"):
             self.assertNotIn(key, p, f"marketing: no {key}; it only answers its cards")
+
+    def test_every_bot_has_a_home_channel(self):  # D-150: live, the Researcher and Marketing answered a DM with /sethome
+        for name, p in self.profiles.items():
+            self.assertIn(p.get("mattermost_home_channel"), ("decisions", "crew"), name)
+        for name in ("researcher", "marketing"):  # #decisions holds only decisions (D-114)
+            self.assertEqual(self.profiles[name]["mattermost_home_channel"], "crew", name)
+
+    def test_no_profile_can_rewrite_its_own_settings(self):  # D-150: config.yaml and .env stay owned by the runtime user
+        writers = {"terminal", "file", "code_execution", "browser", "computer_use", "cronjob", "skills_hub"}
+        self.assertLessEqual(writers, set(self.cfg["disabled_toolsets"]), "disabled for every profile")
+        for name, p in self.profiles.items():
+            self.assertFalse(writers & set(p["toolsets"]), f"{name}: a tool that writes files could change its own tools")
+            self.assertFalse(p["skills_writable"], name)
 
     def test_marketing_skills_match_the_contract(self):  # D-121, D-123: each skill drafts one hq/marketing/ file
         skills = {"positioning": ("hq/marketing/positioning.md", "Marketing: positioning"),

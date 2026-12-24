@@ -41,11 +41,12 @@ class Upgrade(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name).resolve()
         self.root, self.home, self.src, fakes = root, root / "home", root / "src", root / "bin"
-        for d in (self.home / "secrets/hermes-apps", fakes, self.src):
+        for d in (self.home / "secrets/hermes-apps", self.home / "secrets/apps", fakes, self.src):
             d.mkdir(parents=True)
         (self.home / "config.env").write_text("HERMES_IMAGE=localhost/hermes:test\n")
         (self.home / "secrets/mattermost.env").write_text("MM_DB_PASSWORD=x\n")
         (self.home / "secrets/hermes-apps/chief-of-staff.pem").write_text("key\n")  # the pod mounts it as a file
+        (self.home / "secrets/apps/chief-of-staff.json").write_text("{}\n")  # and the worker its ids (D-150)
         for name, body in FAKES.items():
             (fakes / name).write_text("#!/usr/bin/env bash\n" + body + "\n")
             (fakes / name).chmod(0o755)

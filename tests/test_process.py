@@ -1816,6 +1816,27 @@ class Rules(unittest.TestCase):
         self.assertNotIn("@all", post)
         self.assertNotIn("[x](", post)
 
+    def test_a_rejection_reason_is_shown_whole_up_to_120_characters(self):  # D-150: live, it ended "use one of posit."
+        reason = "the result names no draft path; use one of positioning, launch-plan or announce and complete the card again"
+        self.assertLess(len(reason), 120)
+        post = posts.render({"situation": "draft-rejected", "title": '"Marketing: positioning"', "reason": reason})
+        self.assertIn(reason + ".", post)
+        long = posts.render({"situation": "draft-rejected", "title": '"t"', "reason": "word " * 60})
+        shown = long.split("was not proposed: ")[1].split(". No draft")[0]
+        self.assertEqual(len(shown), 120)
+        self.assertTrue(shown.endswith("…"), "a cut field says it was cut")
+        self.assertEqual(len(posts.render({"situation": "contribution-closed", "title": '"t"', "pr_url": "u",
+                                           "outcome": "x" * 80}).split("was ")[1].split(".")[0]), 40, "short fields stay short")
+        self.assertNotIn("…", post)
+        self.assertEqual(len(long.splitlines()), 1 + len(posts.OPTIONS.get("draft-rejected", ())))
+
+    def test_posts_are_rendered_in_an_activity_not_the_workflow(self):  # D-150: a format change needs no patched gate
+        for name in ("delivery.py", "rules.py"):
+            code = (ROOT / "crew/process" / name).read_text()
+            self.assertNotRegex(code, r"(?m)^(from posts|import posts)", name)
+            self.assertNotIn("render(", code, name)
+        self.assertIn("self.post(render(message)", (ROOT / "crew/process/activities.py").read_text())
+
     def test_transient_versus_deliberate_blocks(self):  # the supervisor's rule, explicit
         gave_up = {"kind": "gave_up", "payload": {"trigger_outcome": "crashed"}}
 
@@ -1894,7 +1915,7 @@ class Platform(unittest.TestCase):
 
     def test_worker_runs_from_the_release_with_read_only_inputs(self):
         worker = self.pod.split("- name: worker")[1].split("  volumes:")[0]
-        for mount in ("chief-key", "app-ids", "stop-switch", "process", "crew-scripts"):
+        for mount in ("chief-key", "chief-ids", "stop-switch", "process", "crew-scripts"):
             self.assertRegex(worker, rf"name: {mount}, mountPath: \S+, readOnly: true")
         # D-135: the worker holds only the Chief of staff's key, never the folder with every App's key
         self.assertNotIn("name: app-keys", worker)
@@ -1904,6 +1925,97 @@ class Platform(unittest.TestCase):
         self.assertIn("temporalio==1.38.0", reqs)
         self.assertEqual(reqs.count("==") , reqs.count("--hash=sha256:"), "every pin carries its hash")
         self.assertIn("--require-hashes", (ROOT / "deploy/hermes/Containerfile").read_text())
+
+    def mounts(self, container):
+        """(volume, mountPath, subPath or None, readOnly) for each of a container's mounts, and the pod's volumes as
+        {name: (kind, path or claim, type)}. Regex over the flow-style YAML, so it runs without PyYAML."""
+        block = self.pod.split(f"    - name: {container}\n")[1].split("\n    - name: ")[0].split("\n  volumes:")[0]
+        mounts = [(m["name"], m["path"], m["sub"], bool(m["ro"])) for m in re.finditer(
+            r"\{name: (?P<name>[\w-]+), mountPath: (?P<path>[^,}]+)(?:, subPath: (?P<sub>[^,}]+))?(?P<ro>, readOnly: true)?\}",
+            block.split("volumeMounts:")[1])]
+        volumes = {}
+        for v in re.finditer(r"\n    - name: ([\w-]+)\n      (hostPath: \{path: ([^,]+), type: (\w+)\}|persistentVolumeClaim: "
+                             r"\{claimName: ([\w-]+)\})", self.pod.split("\n  volumes:")[1]):
+            volumes[v[1]] = ("hostPath", v[3], v[4]) if v[3] else ("claim", v[5], None)
+        return mounts, volumes
+
+    def test_worker_sees_only_the_chief_of_staff_key(self):  # D-150 P0: live, the worker read every App's .pem
+        mounts, volumes = self.mounts("worker")
+        secret_roots = ("${APP_KEYS_DIR}", "${APP_IDS_DIR}", "${SECRETS}")
+        secret = {}
+        for name, path, sub, ro in mounts:
+            kind, source, typ = volumes[name]
+            if kind == "hostPath" and source.startswith(secret_roots):
+                self.assertEqual(typ, "File", f"{name}: a secrets folder exposes every key in it")
+                self.assertTrue(ro, name)
+                secret[path] = source
+        self.assertEqual(secret, {"/run/deftfolk/chief-of-staff.pem": "${APP_KEYS_DIR}/chief-of-staff.pem",
+                                  "/run/deftfolk-apps/chief-of-staff.json": "${APP_IDS_DIR}/chief-of-staff.json"})
+        self.assertEqual([p for p in secret if p.endswith(".pem")], ["/run/deftfolk/chief-of-staff.pem"])
+        self.assertIn('"/run/deftfolk/chief-of-staff.pem"', (ROOT / "crew/process/worker.py").read_text())
+        self.assertIn('"chief-of-staff.json"', (ROOT / "crew/process/worker.py").read_text())
+        up = self.cli.split("cmd_up()")[1].split("\ncmd_down()")[0]
+        self.assertIn('[ -f "$APP_IDS_DIR/chief-of-staff.json" ] || die', up, "a missing File mount fails clearly, first")
+
+    def test_worker_mounts_two_folders_of_the_hermes_volume(self):  # D-150: not the root .env, nothing it can rewrite
+        mounts, volumes = self.mounts("worker")
+        data = [(path, sub, ro) for name, path, sub, ro in mounts if volumes[name] == ("claim", "deftfolk-hermes-data", None)]
+        self.assertEqual(sorted(data), [("/opt/data/board", "board", False), ("/opt/data/profiles", "profiles", True)])
+        for container in ("worker", "hermes"):
+            block = self.pod.split(f"    - name: {container}\n")[1].split("\n    - name: ")[0]
+            self.assertIn("{name: HERMES_KANBAN_HOME, value: /opt/data/board}", block, container)
+        self.assertIn('HERMES_KANBAN_HOME="$H/board"', (ROOT / "deploy/openshell/hermes-start.sh").read_text())
+        up = self.cli.split("cmd_up()")[1].split("\ncmd_down()")[0]
+        self.assertLess(up.index('podman pod stop "$POD"'), up.index("board_layout"), "laid out with Hermes stopped")
+        self.assertLess(up.index("board_layout"), up.index("podman kube play"), "a missing subPath fails the pod")
+        restore = self.cli.split("cmd_restore()")[1].split("\ncmd_expose()")[0]
+        self.assertLess(restore.index("hx import"), restore.index("board_layout"))
+        self.assertLess(restore.index('podman stop "$POD-hermes" "$POD-worker"'), restore.index("board_layout"))
+        self.assertLess(restore.index("board_layout"), restore.index('podman restart "$POD-hermes"'))
+
+    def test_board_layout_moves_an_old_board_once_and_keeps_what_it_replaces(self):  # D-150
+        script = re.search(r"\nBOARD_LAYOUT='(.*?)'\n", self.cli, re.S)[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            fakes, data = Path(tmp) / "bin", Path(tmp) / "data"
+            fakes.mkdir()
+            (fakes / "chown").write_text("#!/bin/sh\nexit 0\n")  # ownership is the container's; the moves are tested
+            (fakes / "chown").chmod(0o755)
+
+            def layout():
+                subprocess.run(["sh", "-c", script.replace("cd /data;", f"cd '{data}';")], check=True,
+                               env={**os.environ, "PATH": f"{fakes}:{os.environ['PATH']}"})
+
+            data.mkdir()
+            (data / "kanban.db").write_text("old")  # an install from before D-150
+            (data / "kanban.db-wal").write_text("journal")
+            (data / "kanban/logs").mkdir(parents=True)
+            (data / "kanban/logs/t_1.log").write_text("log")
+            for _ in range(2):  # idempotent
+                layout()
+                self.assertEqual((data / "board/kanban.db").read_text(), "old")
+                self.assertEqual((data / "board/kanban.db-wal").read_text(), "journal")
+                self.assertEqual((data / "board/kanban/logs/t_1.log").read_text(), "log")
+                self.assertEqual(os.readlink(data / "kanban.db"), "board/kanban.db", "a rollback reads the same board")
+                self.assertEqual(os.readlink(data / "kanban"), "board/kanban", "stored workspace paths stay valid")
+                self.assertTrue((data / "profiles").is_dir(), "the worker's read-only subPath exists before the pod")
+                self.assertEqual(sorted(p.name for p in (data / "board").iterdir()), ["kanban", "kanban.db", "kanban.db-wal"])
+            (data / "kanban.db").unlink()
+            (data / "kanban.db").write_text("restored")  # a snapshot from before D-150, just imported
+            layout()
+            self.assertEqual((data / "board/kanban.db").read_text(), "restored")
+            kept = [p for p in (data / "board").iterdir() if p.name.startswith("kanban.db.replaced-")]
+            self.assertEqual([p.read_text() for p in kept], ["old"], "the board it replaces is kept, not deleted")
+            self.assertNotIn("rm ", script, "the layout moves, never deletes")
+        with tempfile.TemporaryDirectory() as tmp:  # a new install: the folders and the links, no board yet
+            fakes, data = Path(tmp) / "bin", Path(tmp) / "data"
+            fakes.mkdir()
+            data.mkdir()
+            (fakes / "chown").write_text("#!/bin/sh\nexit 0\n")
+            (fakes / "chown").chmod(0o755)
+            subprocess.run(["sh", "-c", script.replace("cd /data;", f"cd '{data}';")], check=True,
+                           env={**os.environ, "PATH": f"{fakes}:{os.environ['PATH']}"})
+            self.assertTrue((data / "board/kanban").is_dir())
+            self.assertFalse((data / "board/kanban.db").exists())
 
     def test_stop_switch_reaches_the_worker(self):  # D-108 item 10
         stop = self.cli.split("cmd_stop()")[1].split("\ncmd_resume()")[0]

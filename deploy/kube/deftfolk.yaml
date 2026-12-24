@@ -82,6 +82,8 @@ spec:
       # The Hermes dashboard (board, sessions, profiles, settings). Its session can take every action, so it is
       # published on the Mac's loopback only and gated by a generated owner password (D-64, D-130).
       env:
+        # D-150: the board lives in its own folder of the data volume, so the worker can mount just that folder.
+        - {name: HERMES_KANBAN_HOME, value: /opt/data/board}
         - {name: HERMES_DASHBOARD, value: "1"}
         - {name: HERMES_DASHBOARD_HOST, value: 0.0.0.0}
         - {name: HERMES_DASHBOARD_PORT, value: "9119"}
@@ -161,16 +163,21 @@ spec:
       command: ["/opt/deftfolk-worker/bin/python", "/opt/deftfolk/process/worker.py"]
       env:
         - {name: HERMES_HOME, value: /opt/data}
+        - {name: HERMES_KANBAN_HOME, value: /opt/data/board}  # D-150: the board folder, as in the hermes container
         - {name: TEMPORAL_ADDRESS, value: "127.0.0.1:7233"}
         - {name: DEFTFOLK_TIMEZONE, value: "${DEFTFOLK_TIMEZONE}"}  # D-128: spend windows are the owner's day and month
       securityContext: {runAsUser: 10000, runAsGroup: 10000}
       resources: {limits: {memory: 512Mi}}
       volumeMounts:
-        - {name: hermes-data, mountPath: /opt/data}
-        # Only the Chief of staff's key: the worker dispatches as that App and needs no other (D-135; the Engineer and
-        # Release keys can write repository contents).
+        # D-150: two folders of the Hermes data volume, not all of it. The board read-write (its SQLite journal sits
+        # beside it); the profiles read-only, for the Chief of staff's settings and the spend meter's state.db reads.
+        # Not the volume root (its .env holds the API server key) and nothing it can write in a profile.
+        - {name: hermes-data, mountPath: /opt/data/board, subPath: board}
+        - {name: hermes-data, mountPath: /opt/data/profiles, subPath: profiles, readOnly: true}
+        # Only the Chief of staff's key and ids: the worker dispatches as that App and needs no other (D-135, D-150;
+        # the Engineer and Release keys can write repository contents). Single files, never the secrets folders.
         - {name: chief-key, mountPath: /run/deftfolk/chief-of-staff.pem, readOnly: true}
-        - {name: app-ids, mountPath: /run/deftfolk-apps, readOnly: true}
+        - {name: chief-ids, mountPath: /run/deftfolk-apps/chief-of-staff.json, readOnly: true}
         - {name: stop-switch, mountPath: /run/deftfolk-switch, readOnly: true}
         - {name: process, mountPath: /opt/deftfolk/process, readOnly: true}
         - {name: crew-scripts, mountPath: /opt/deftfolk/scripts, readOnly: true}
@@ -181,8 +188,6 @@ spec:
   volumes:
     - name: temporal-data
       persistentVolumeClaim: {claimName: deftfolk-temporal-data}
-    - name: app-ids
-      hostPath: {path: ${APP_IDS_DIR}, type: Directory}
     - name: stop-switch
       hostPath: {path: ${STOP_DIR}, type: Directory}
     - name: process
@@ -199,6 +204,8 @@ spec:
       hostPath: {path: ${APP_KEYS_DIR}, type: Directory}
     - name: chief-key
       hostPath: {path: ${APP_KEYS_DIR}/chief-of-staff.pem, type: File}
+    - name: chief-ids
+      hostPath: {path: ${APP_IDS_DIR}/chief-of-staff.json, type: File}
     - name: soul-chief-of-staff
       hostPath: {path: ${CREW_DIR}/personas/chief-of-staff/SOUL.md, type: File}
     - name: skills-chief-of-staff
