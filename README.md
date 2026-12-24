@@ -58,7 +58,7 @@ Deftfolk takes a third path:
 
 Deftfolk runs on **open-weight models served from an endpoint you control**: your own inference server or a private model service. It speaks the OpenAI-compatible API, so any server that does (vLLM and others) works. No model provider is built in, and your code and documents go only to the endpoint you choose.
 
-Each role gets a model chosen for it, and **the Reviewer is always a different model family from the Engineer**, so no model ever grades its own work. Each side falls back within its own family group when a model is unavailable, and never onto the other side's model. A typical setup, the one Deftfolk itself runs on:
+Each role gets a model chosen for it, and **the Reviewer is always a different model family from the Engineer**, so no model ever grades its own work. On GitHub, the Engineer and Reviewer each fall back within their own side when a model is unavailable, and never onto the other side's model. The chat personas' fallback is configured but not yet applied by the installer. A typical setup, the one Deftfolk itself runs on:
 
 | Role | Model | Fallback |
 |---|---|---|
@@ -71,7 +71,7 @@ Models are set per install in your local configuration, never in the repository.
 ## You stay in charge
 
 - **Authority outside the model.** Branch protection, CODEOWNERS and per-agent GitHub Apps with minimal permissions mean no agent identity can merge, push to your default branch or approve. Conformance tests check this, and two adversarial audits tried to break it ([threat model](docs/threat-model.md)).
-- **Hard spend caps.** Daily and monthly caps per persona, metered from real token counts and checked before every dispatch. When a cap is reached, the workflow is also disabled on GitHub ([D-128](docs/decisions.md)).
+- **Spend caps.** Daily and monthly caps per persona, metered from token counts at prices you set, checked before every dispatch and scheduled job; when a cap is reached the worker's workflow is disabled on GitHub. They are admission checks on estimates, not provider-enforced limits: chat and work already running are not capped, and all personas share one model key ([D-128](docs/decisions.md)).
 - **One stop switch.** `deftfolk stop` halts all agent work and keeps chat available. `resume` brings it back.
 - **Low-trust readers.** The persona that reads the web holds no write access of any kind. Drafts from untrusted sources reach you only as pull requests.
 - **Safe upgrades.** The crew runs from a pinned, reviewed release, never from the working tree it edits. `deftfolk upgrade` tests a release before switching to it, and rolls back if applying it fails.
@@ -88,8 +88,8 @@ Models are set per install in your local configuration, never in the repository.
 | Chief of staff orchestration; self-sufficient personas | ✅ | 🟡 routing and handoffs seen live |
 | Feedback triage, weekly review, daily brief, release drafts | ✅ | ✅ |
 | Research brief and marketing drafts as pull requests | ✅ | ✅ (merged into `hq/`) |
-| Hard spend caps | ✅ | ✅ |
-| Model fallback and retries | ✅ | ⏳ awaiting a live outage |
+| Spend caps (admission checks on estimates) | ✅ | 🟡 held workers live; the GitHub disable and re-enable cycle is partly exercised |
+| Model fallback and retries | 🟡 GitHub workers only | ⏳ awaiting a live outage |
 | Reminders for waiting decisions, persona-card supervisor | ✅ | ⏳ awaiting a real wait or outage |
 | Encrypted backups and a timed restore drill | ✅ | ✅ (restore and reconnect in about 4 minutes) |
 | Guided install in about an hour | 🔨 install guide in progress | ❌ |
