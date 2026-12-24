@@ -1,29 +1,13 @@
-PRODUCT ?= examples/altoguarda/product.json
-.PHONY: check plan site assign
+.PHONY: check
 # D-119: `make check` tests this tree's own crew pack and ignores an inherited CREW_DIR. Only an explicit
 # `make check CHECK_RELEASE=<checkout>` (as `deftfolk upgrade` runs it) tests a candidate's crew/ and deploy/ with
 # this tree's tests; the candidate's own Makefile and tests never run.
-check: skills-check
+check:
 ifeq ($(origin CHECK_RELEASE),command line)
 	python3 tests/release_check.py "$(CHECK_RELEASE)"
 else
 	CREW_DIR= python3 -m unittest discover -s tests -v
 endif
-plan:
-	@python3 -m office.product "$(PRODUCT)"
-site:
-	@python3 -m office.deploy "$(PRODUCT)"
-assign:
-	@python3 -m office.assign "$(PRODUCT)"
-
-.PHONY: skills-check skills-build challenges
-skills-check:
-	python3 -m office.skills check
-	@python3 -m office.evaluate > /dev/null
-skills-build:
-	python3 -m office.skills build
-challenges:
-	@python3 -m office.evaluate
 
 # Persona evaluations (T18). Needs Podman and .local/secrets/endpoint.env; runs promptfoo in a pinned Node 22 container.
 EVAL_SUITES ?= pm design-discovery reviewer chief-of-staff engineer

@@ -94,7 +94,7 @@ Bug fixes and routine changes skip discovery: the Chief of staff routes them as 
 1. Trial Temporal on the delivery flow, judged by the delivery acceptance tests (AT-05 to AT-09) and the code it removes. **Built offline (D-124); the live trial is next, see below.**
 2. Move a scheduled job to Temporal Schedules only where it removes code (D-124 found none yet).
 3. Add the research workflow with the Researcher, then the launch workflow (release, Marketing, Sales).
-4. Retire the launchd jobs and the unused `office/` compiler.
+4. Retire the launchd jobs and the unused `office/` compiler. **The compiler and its inputs are retired (D-146); the launchd jobs remain.**
 
 ### Still needed for the live trial
 

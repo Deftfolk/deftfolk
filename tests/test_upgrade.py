@@ -243,7 +243,7 @@ class ReleaseCheck(unittest.TestCase):  # audit 3: trusted tests on the candidat
         self.addCleanup(tmp.cleanup)
         self.cand, self.out = Path(tmp.name) / "cand", Path(tmp.name) / "out"
         for name, text in (("crew/hermes/profiles.json", "{}"), ("deploy/bin/deftfolk", "x"), ("tests/test_evil.py", "evil"),
-                           ("Makefile", "check:\n\tevil\n"), ("office/product.py", "evil")):
+                           ("Makefile", "check:\n\tevil\n"), ("README.md", "evil")):
             (self.cand / name).parent.mkdir(parents=True, exist_ok=True)
             (self.cand / name).write_text(text)
 
@@ -253,7 +253,7 @@ class ReleaseCheck(unittest.TestCase):  # audit 3: trusted tests on the candidat
         self.assertEqual((self.out / "deploy/bin/deftfolk").read_text(), "x")
         self.assertFalse((self.out / "tests/test_evil.py").exists())
         self.assertEqual((self.out / "Makefile").read_text(), (ROOT / "Makefile").read_text())
-        self.assertEqual((self.out / "office/product.py").read_text(), (ROOT / "office/product.py").read_text())
+        self.assertEqual((self.out / "README.md").read_text(), (ROOT / "README.md").read_text())
         self.assertTrue((self.out / "tests/test_upgrade.py").exists())
         self.assertFalse((self.out / ".local").exists(), "no local instance data in the overlay")
 

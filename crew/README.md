@@ -5,6 +5,7 @@ The configuration that defines the Deftfolk crew. Everything here was validated 
 | Path | Contents |
 |---|---|
 | `personas/<name>/SOUL.md` | Who each persona is and the rules it follows. Installed read-only (D-84) |
+| `skills/<persona>/<skill>/SKILL.md` | Each persona's skills, plain Markdown with `name` and `description` frontmatter. Mounted read-only (D-84, D-95) |
 | `hermes/profiles.json` | Hermes settings per persona: model, toolsets, GitHub tool allow lists |
 | `workflows/<name>.md` | gh-aw workflow sources for the GitHub-side personas. Values in `{{...}}` are filled when a repository is connected |
 | `apps.json` | Required GitHub App permissions per persona (D-80) |

@@ -214,7 +214,7 @@ class InstallGuide(unittest.TestCase):
         # `deftfolk upgrade` runs `make check` with whatever python3 is on PATH, on a fresh Mac the Command Line
         # Tools' 3.9. An `X | None` annotation evaluated at import fails there, so it needs the __future__ import.
         import ast
-        files = [*ROOT.glob("tests/*.py"), *ROOT.glob("deploy/bin/*.py"), *ROOT.glob("office/*.py")]
+        files = [*ROOT.glob("tests/*.py"), *ROOT.glob("deploy/bin/*.py")]
         bad = []
         for path in files:
             tree = ast.parse(path.read_text())
