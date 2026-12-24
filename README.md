@@ -99,9 +99,9 @@ sequenceDiagram
 - **You ask:** `@chief-of-staff is there an open-source project that already does incremental backups to S3 with encryption?`
 - **Deftfolk coordinates:** a research card goes to the Researcher, directly or after Product sharpens the question. The Researcher runs `web_search` through a private SearXNG, then reads pages with `web_extract`. Every claim is labelled `[read]` or `[snippet]`, and failed page reads are listed as open questions. The result is proposed as a draft PR under `hq/research/` in your knowledge repository.
 - **Tools that do the work:** Hermes (Researcher profile, deep-research skill), SearXNG, the `propose-draft` Action, which runs no model.
-- **You receive:** a sourced brief as a `[draft]` pull request. You accept it by merging.
+- **You receive:** Product's answer in `#decisions` with the brief's `[draft]` pull request, which you accept by merging. Asked which public project to contribute to, you get a shortlist with facts read from GitHub, and you choose; nothing is assessed until you do (D-145).
 - **Your approval:** merge or close the draft.
-- **Status:** **Live.** Research brief #84 and the positioning draft #80 arrived as draft PRs and were merged into `hq/`. The live Researcher may lack a page-extraction backend, because SearXNG only searches. Brief #84 said extraction was unavailable, so its claims relied on snippets. The check that a draft counts as proposed only once its PR exists (D-133) is **offline**. The Researcher holds no GitHub credentials and no browser, terminal or file tools, but it runs in the same process as the other personas (see scenario 6).
+- **Status:** **Live.** Research brief #84 and the positioning draft #80 arrived as draft PRs and were merged into `hq/`. The live Researcher may lack a page-extraction backend, because SearXNG only searches. Brief #84 said extraction was unavailable, so its claims relied on snippets. You choose a page-reading backend with `WEB_EXTRACT_BACKEND` in `config.env` (docs/install.md). The answer in `#decisions` is **offline** (D-145). The check that a draft counts as proposed only once its PR exists (D-133) is **offline**. The Researcher holds no GitHub credentials and no browser, terminal or file tools, but it runs in the same process as the other personas (see scenario 6).
 
 ### 3. Open-source contribution lifecycle
 

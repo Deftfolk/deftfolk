@@ -9,6 +9,7 @@
   "reviewer_model": "your-provider/qwen38-27b",
   "reviewer_fallback_model": "your-provider/gemma4",
   "detection_model": "your-provider/qwen38-27b",
+  "research_reasoning_effort": "medium",
   "prices_usd_per_mtok": {
     "_comment": "ESTIMATE, REPLACE WITH YOUR REAL PRICES. `*` is gh-aw's median estimate (2 USD input, 0.20 cached, 11 output per million tokens) so a fresh install meters something instead of halting; add one entry per model ID with your provider's prices.",
     "*": {

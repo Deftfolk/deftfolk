@@ -25,6 +25,12 @@ LOW_TRUST_TOOLSETS = {
 }
 LOW_TRUST_DEFAULT = {"skills", "todo"}
 READ_ONLY_REPO_TOOLS = {"get_file_contents", "get_latest_release", "get_release_by_tag", "list_releases"}
+# D-145: page extraction for the profile that reads the web. The owner picks the backend in config.env
+# (WEB_EXTRACT_BACKEND, and FIRECRAWL_API_URL for a self-hosted Firecrawl); a key, if the backend needs one, stays in
+# secrets/web.env and only the selected backend's key reaches that one profile. Empty means none: web_extract fails,
+# and the deep-research skill says the brief rests on search snippets.
+EXTRACT_KEYS = {"firecrawl": "FIRECRAWL_API_KEY", "tavily": "TAVILY_API_KEY", "exa": "EXA_API_KEY",
+                "parallel": "PARALLEL_API_KEY", "keenable": "KEENABLE_API_KEY"}
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 JOB_HEADER = re.compile(r"^\s*([0-9a-f]{8,})\s+\[[^\]]*\]\s*$", re.M)
 
@@ -50,6 +56,20 @@ def hermes(*args):
 def as_root(script, env):
     flags = [x for k in env for x in ("-e", k)]
     run(["podman", "exec", "-u", "0", *flags, f"{POD}-hermes", "sh", "-c", script], env=env)
+
+
+# D-145: deep research reasons harder than routing; config/models.json may set it, within these levels. Every token is
+# still metered against the Researcher's spend caps (D-128).
+RESEARCH_EFFORTS = ("low", "medium", "high")
+RESEARCH_EFFORT_DEFAULT = "medium"
+
+
+def model_settings(models):
+    """config/models.json with D-145's research_reasoning_effort defaulted and checked before anything is applied."""
+    effort = str(models.get("research_reasoning_effort", RESEARCH_EFFORT_DEFAULT)).strip().lower()
+    if effort not in RESEARCH_EFFORTS:
+        sys.exit(f"deftfolk: research_reasoning_effort in config/models.json must be one of {', '.join(RESEARCH_EFFORTS)}")
+    return {**models, "research_reasoning_effort": effort}
 
 
 def fill(value, models):
@@ -86,13 +106,40 @@ def check_low_trust(pack):
         sys.exit("deftfolk: refusing the crew pack: low-trust profiles (no GitHub App) may not act: " + "; ".join(problems))
 
 
+def web_extract(spec, environ, secrets):
+    """(web.extract_backend, env lines) for a profile holding the `web` toolset, else None. Refuses an unknown backend,
+    a malformed or misplaced FIRECRAWL_API_URL, and any other variable in secrets/web.env (never forwarded)."""
+    if "web" not in spec.get("toolsets", []):
+        return None
+    backend = environ.get("WEB_EXTRACT_BACKEND", "").strip().strip('"').lower()
+    if backend and backend not in EXTRACT_KEYS:
+        sys.exit(f"deftfolk: WEB_EXTRACT_BACKEND={backend!r} is not one of {', '.join(EXTRACT_KEYS)} (or empty for none)")
+    unknown = sorted(set(secrets) - set(EXTRACT_KEYS.values()))
+    if unknown:
+        sys.exit(f"deftfolk: secrets/web.env may hold only {', '.join(EXTRACT_KEYS.values())}; remove {', '.join(unknown)}")
+    env = {}
+    url = environ.get("FIRECRAWL_API_URL", "").strip().strip('"')
+    if url:
+        if backend != "firecrawl":
+            sys.exit("deftfolk: FIRECRAWL_API_URL is set, but WEB_EXTRACT_BACKEND is not firecrawl")
+        if not re.fullmatch(r"https?://[A-Za-z0-9.\-\[\]:]+(/[^\s]*)?", url):
+            sys.exit("deftfolk: FIRECRAWL_API_URL must be an http(s) URL such as http://host.containers.internal:3002")
+        env["FIRECRAWL_API_URL"] = url
+    key = EXTRACT_KEYS.get(backend)
+    if key and secrets.get(key):
+        env[key] = secrets[key]
+    return backend, env
+
+
 def configure_hermes():
     pack = json.loads((CREW / "hermes/profiles.json").read_text())
     check_low_trust(pack)  # before anything is applied
+    for spec in pack["profiles"].values():  # D-145: a bad extraction setting refuses before anything is applied
+        web_extract(spec, os.environ, env_file(SECRETS / "web.env"))
     if not (DIR / "config/models.json").is_file():
         sys.exit(f"deftfolk: missing {DIR}/config/models.json (copy crew/models.example.json, step 3 of docs/install.md); "
                  "'deftfolk doctor' lists everything still missing")
-    models = json.loads((DIR / "config/models.json").read_text())
+    models = model_settings(json.loads((DIR / "config/models.json").read_text()))
     endpoint = env_file(SECRETS / "endpoint.env")
     if not endpoint.get("DEFTFOLK_MODEL_API_KEY"):
         sys.exit(f"deftfolk: {SECRETS}/endpoint.env lacks DEFTFOLK_MODEL_API_KEY (step 4 of docs/install.md); "
@@ -126,6 +173,12 @@ def configure_hermes():
         # Audit A4: scheduled jobs never read memory, so a note planted in a chat cannot steer an unattended run.
         hermes(*h, "platform_toolsets.cron", json.dumps(cron_toolsets(spec["toolsets"])))
         hermes(*h, "skills.creation_nudge_interval", "0")
+        extract = web_extract(spec, os.environ, env_file(SECRETS / "web.env"))
+        if extract is not None:
+            hermes(*h, "web.extract_backend", extract[0])  # always set, so choosing none again takes effect
+            if not extract[0]:
+                print(f"deftfolk: note: {name} has no page extraction (WEB_EXTRACT_BACKEND is empty), so its briefs "
+                      "rest on search snippets and say so; see 'Page reading for the Researcher' in docs/install.md")
         for key, val in spec.get("config", {}).items():
             hermes(*h, key, val if isinstance(val, str) else json.dumps(val))  # strings as is, not JSON-quoted
         server = github_server(spec, readonly)
@@ -149,6 +202,8 @@ def configure_hermes():
                           "MATTERMOST_REPLY_MODE": "thread", "MATTERMOST_ALLOW_BOTS": "none",
                           "MATTERMOST_HOME_CHANNEL": channel})
         lines.update(spec.get("env", {}))  # non-secret settings such as SEARXNG_URL
+        if extract is not None:
+            lines.update(extract[1])  # D-145: the extraction URL and the selected backend's key, this profile only
         if (spec.get("completion_contract_token") or spec.get("github_token") == "read-only") and readonly:
             lines["GH_TOKEN"] = readonly
         if spec.get("jobs"):
@@ -157,7 +212,8 @@ def configure_hermes():
             lines["DEFTFOLK_CREW_CHANNEL"] = mm.get("MM_CHANNEL_CREW", "")  # the Temporal worker's #crew lines (D-124)
             lines["DEFTFOLK_TIMEZONE"] = owner_timezone()  # D-128: spend windows are the owner's day and month
         env = {f"L_{i}": f"{k}={v}" for i, (k, v) in enumerate(lines.items())}
-        keys = " ".join(lines)
+        stale = [*EXTRACT_KEYS.values(), "FIRECRAWL_API_URL"] if extract is not None else []  # a backend chosen before
+        keys = " ".join(dict.fromkeys([*lines, *stale]))
         script = (f"f=/opt/data/profiles/{name}/.env; touch $f; for k in {keys}; do sed -i \"/^$k=/d\" $f; done; "
                   + "; ".join(f'printf "%s\\n" "${k}" >> $f' for k in env)
                   + f"; chown 10000:10000 $f; chmod 600 $f")

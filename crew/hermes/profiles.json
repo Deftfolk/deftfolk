@@ -204,6 +204,16 @@
           "deliver": "mattermost:decisions",
           "catch_up": "on",
           "prompt": "Pick this week's upstream issues for the owner with the scout-issues skill. Upstream projects are read-only. The facts follow."
+        },
+        {
+          "name": "research-answers",
+          "schedule": "every 5m",
+          "skills": [],
+          "script": "research_answers.py",
+          "no_agent": true,
+          "deliver": "mattermost:decisions",
+          "catch_up": "off",
+          "prompt": "Research answers: post Product's answer to each research question the owner asked, with the brief's pull request and GitHub facts for the projects it names."
         }
       ],
       "scripts_dir": "crew/scripts/pm",
@@ -220,7 +230,7 @@
         "default": "{{coordinator_model}}",
         "context_length": 131072,
         "extra_body": {
-          "reasoning_effort": "low"
+          "reasoning_effort": "{{research_reasoning_effort}}"
         },
         "fallback": "{{coordinator_fallback_model}}"
       },
