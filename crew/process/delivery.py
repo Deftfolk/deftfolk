@@ -26,7 +26,10 @@ TASK_QUEUE = "deftfolk"
 # tests/test_process.py replays histories recorded from the previous release (tests/histories/) against this code.
 D129 = "d129-reminders-supervisor-daily-runs"
 D132 = "d132-upstream-contributions"  # explainer cards in forks, the office's contributions section
+D133 = "d133-draft-proposed-only-with-its-pull-request"  # the draft outbox waits for the run and checks the PR
 DAY = 288  # polls of 5 minutes: each long-lived run continues as new about once a day
+DRAFT_POLL = timedelta(seconds=30)  # D-133: how often the draft outbox looks at its propose-draft run
+DRAFT_WAIT = 40  # polls (20 minutes) for one propose-draft run to finish; the job itself times out after 5
 
 READ = dict(start_to_close_timeout=timedelta(minutes=3), schedule_to_close_timeout=timedelta(minutes=30),
             retry_policy=RetryPolicy(initial_interval=timedelta(seconds=10), maximum_interval=timedelta(minutes=5)))
@@ -214,8 +217,11 @@ class DeliveryWorkflow:
 class DraftWorkflow:
     """The draft outbox (D-123): one completed outbox card becomes one propose-draft dispatch, or one report.
 
-    Returns "proposed", "rejected" or "unavailable". The office marks the card handled only on the first two, so a
-    GitHub outage never loses a draft, and passes the time of the first attempt so a retry finds an earlier dispatch."""
+    Returns "proposed", "rejected", "failed", "over-budget" or "unavailable". The office marks the card handled on
+    all but the last two, so a GitHub outage never loses a draft, and passes the time of the first attempt so a retry
+    finds an earlier dispatch. D-133: dispatched is not done. It waits for the propose-draft run and says "proposed"
+    only once the `[draft]` pull request changing the path is open; a failed run, or a run that opened no pull
+    request, is retried once, then the owner is told ("failed"). Never more than two runs per draft."""
 
     @workflow.run
     async def run(self, card_id: str, first_at: str) -> str:
@@ -237,8 +243,53 @@ class DraftWorkflow:
             return "unavailable"
         if outcome == "over-budget":  # spend caps (D-128): not proposed, retried by the office, the owner told once
             return "over-budget"
+        if workflow.patched(D133):
+            return await self.confirm(card_id, card, routed, first_at)
         await workflow.execute_activity("tell_crew", args=[f"Draft proposed for {routed.path}", routed.title], **ACT)
         return "proposed"
+
+    async def confirm(self, card_id, card, routed, first_at) -> str:
+        """D-133: wait for the propose-draft run, then report "proposed" only when its pull request is open. One retry
+        for a run that failed, opened no pull request or never started; a run still going after DRAFT_WAIT is not
+        doubled. The runs since `first_at` are counted on GitHub, so a restarted workflow never dispatches a third."""
+        draft_act = dict(start_to_close_timeout=timedelta(minutes=3), schedule_to_close_timeout=timedelta(minutes=10),
+                         retry_policy=ACT["retry_policy"])
+        skip, polls, grace, retried = 0, 0, False, False  # skip: runs of the attempt before, counted, not timed
+        while True:
+            await workflow.sleep(DRAFT_POLL)
+            try:
+                seen = await workflow.execute_activity("draft_status", {"path": routed.path, "at": first_at}, **READ)
+            except ActivityError:
+                return "unavailable"
+            if seen["pr"]:
+                await workflow.execute_activity("tell_crew", args=[f"Draft proposed for {routed.path}", routed.title], **ACT)
+                return "proposed"
+            polls += 1
+            current = seen["runs"][skip:]
+            finished = bool(current) and current[-1]["status"] == "completed"
+            if finished and not grace:
+                grace = True  # the pull request can show a moment after its run ends: look once more
+                continue
+            if not finished and polls < DRAFT_WAIT:
+                continue
+            running = bool(current) and not finished
+            why = ("failed" if current[-1]["conclusion"] != "success" else "opened no pull request") if finished else \
+                "did not finish in 20 minutes" if running else "never started"
+            if running or retried or len(seen["runs"]) >= 2:  # never a run beside a live one, never a third run
+                why += "" if running else " twice"  # the one retry is spent
+                last = current[-1]["url"] if current else (seen["runs"][-1]["url"] if seen["runs"] else "")
+                await workflow.execute_activity("tell_owner", {
+                    "situation": "draft-failed", "title": json.dumps(card["title"]), "path": routed.path, "why": why,
+                    "last_run": last, "key": card_id}, **ACT)
+                await workflow.execute_activity("tell_crew", args=[f"Draft not proposed (the propose-draft run {why})",
+                                                                   card["title"]], **ACT)
+                return "failed"
+            skip, polls, grace, retried = len(seen["runs"]), 0, False, True
+            try:  # the one retry, idempotent by its own dispatch time
+                await workflow.execute_activity("dispatch_draft", {"card": card_id, **routed._asdict(), "at": iso(workflow.now())},
+                                                **draft_act)
+            except ActivityError:
+                return "unavailable"
 
 
 @workflow.defn

@@ -17,6 +17,7 @@ OPTIONS = {
     "needs-owner": ("edit-spec", "split", "close"),
     "stalled": ("check-actions", "check-app", "pause"),
     "card-stuck": ("retry-card", "check-endpoint", "drop-card"),
+    "draft-failed": ("check-propose", "propose-yourself"),
 }
 SAY = {
     "retry": "Try again with fresh attempts: remove `agent:ready` from the issue and add it again.",
@@ -30,6 +31,8 @@ SAY = {
     "retry-card": "Try again: unblock the card on the board, or ask me to.",
     "check-endpoint": "Check that the model endpoint answers and the persona's spend cap allows work, then unblock the card.",
     "drop-card": "Drop it: archive the card on the board.",
+    "check-propose": "Open the run's log, and check that the Propose draft workflow is enabled and the Release App is installed.",
+    "propose-yourself": "Propose it yourself: open a pull request adding the card's result as the file named above.",
     "pause": "Pause delivery: remove `agent:ready` from the waiting issues until this is fixed.",
 }
 WAITS = "Nothing retries until you choose."
@@ -63,6 +66,8 @@ WHY = {
     "contribution-closed": ("your upstream pull request was {outcome}.", "pr_url", "The crew's part is finished."),
     "draft-rejected": ("this card's draft was not proposed: {reason}.", None,
                        "No draft pull request is opened; ask the persona to redo the card."),
+    "draft-failed": ("the draft for {path} was not proposed: the propose-draft run {why}.",
+                     "last_run", "No draft pull request is open, and nothing retries until you choose."),
 }
 
 

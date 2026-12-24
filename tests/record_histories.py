@@ -1,10 +1,11 @@
 """Record workflow histories from a crew release, for the replay test (D-129).
 
-    python3 tests/record_histories.py <release checkout>/crew tests/histories
+    python3 tests/record_histories.py <release checkout>/crew tests/histories/<release>
 
 Runs one office scenario on the time-skipping server with that release's `crew/process` (a delivery waiting for the
 owner's merge, a spec announced, a request ledger and a proposed draft) and saves each workflow's history, mid-flight.
-Run it with the previous release before changing workflow code; `make check` then replays them against the new code.
+Run it with the previous release before changing workflow code; `make check` then replays every history under
+tests/histories/ against the new code (the D-129 set at the top, later releases in their own folders, e.g. d132/).
 """
 import re
 import sys

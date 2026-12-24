@@ -1,0 +1,13 @@
+# Temporal Python SDK for CI (D-133): the versions in deploy/hermes/worker-requirements.txt (the worker image, Linux
+# arm64), here with the Linux x86_64 wheel hashes for the GitHub-hosted runner. Installed with --require-hashes.
+# Update together with worker-requirements.txt; tests/test_process.py checks that the versions match.
+temporalio==1.38.0 \
+    --hash=sha256:699b5037cb0d75c87af0069f5a7ec562dd75ddde2554d8826145bdcef3d625e8
+nexus-rpc==1.6.0 \
+    --hash=sha256:a8220f62bd7cccdb9ab60a01bc2c095d1a9cc6a0ec65075efbad557554e339f6
+protobuf==7.37.1 \
+    --hash=sha256:bd78ca54d30a0569dafd4230d20891906145c06a98343e83bf71b186fca81417
+types-protobuf==7.37.0.20261223 \
+    --hash=sha256:07d61ccf1e2e2ffcb4ae9b1a1062209b84dc74b0596731470a8cd6595f4f3f4d
+typing-extensions==4.16.0 \
+    --hash=sha256:481caa481374e813c1b176ada14e97f1f67a4539ce9cfeb3f350d78d6370c2e8

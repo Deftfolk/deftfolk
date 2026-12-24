@@ -2,7 +2,8 @@
 
 Real workflows run on Temporal's time-skipping test server with the real activities and the real GitHub read code
 (`delivery_state`) behind a fake `subprocess.run`; GitHub writes, the board and Mattermost are fakes. Skipped, with
-the reason, when `temporalio` is not installed or its test server cannot be fetched; never faked as a pass.
+the reason, when `temporalio` is not installed or its test server cannot be fetched; never faked as a pass. In CI,
+`DEFTFOLK_REQUIRE_TEMPORAL=1` turns every such skip into a failure (D-133), so the suite cannot silently stop running.
 """
 import asyncio
 import concurrent.futures
@@ -37,6 +38,53 @@ try:
     SKIP = None
 except ImportError as e:  # make check on a machine without the SDK: say so, never pass silently
     SKIP = f"temporalio is not installed ({e}); pip install temporalio==1.38.0 to run the process tests"
+REQUIRE = os.environ.get("DEFTFOLK_REQUIRE_TEMPORAL") == "1"  # set in CI only: local runs without the SDK still skip
+
+
+def unavailable(test, reason):
+    """Skip for a missing Temporal server locally; fail where the suite is required (CI, D-133)."""
+    if REQUIRE:
+        test.fail(f"DEFTFOLK_REQUIRE_TEMPORAL=1, but {reason}")
+    test.skipTest(reason)
+
+
+class TemporalRequired(unittest.TestCase):
+    """D-133 (F4): CI installs the pinned SDK and sets DEFTFOLK_REQUIRE_TEMPORAL=1, so a skipped suite fails make check."""
+
+    def test_the_suite_runs_where_it_is_required(self):
+        if REQUIRE and SKIP:
+            self.fail(f"DEFTFOLK_REQUIRE_TEMPORAL=1, but {SKIP}")
+
+    def test_a_required_suite_cannot_skip(self):  # the guard can fail
+        global REQUIRE, SKIP
+        saved = REQUIRE, SKIP
+        try:
+            REQUIRE, SKIP = True, "temporalio is not installed"
+            result = unittest.TestResult()
+            TemporalRequired("test_the_suite_runs_where_it_is_required").run(result)
+            self.assertEqual(len(result.failures), 1)
+            unavailable_result = unittest.TestResult()
+            probe = unittest.FunctionTestCase(lambda: unavailable(probe, "no test server"))
+            probe.run(unavailable_result)
+            self.assertEqual((len(unavailable_result.failures), len(unavailable_result.skipped)), (1, 0))
+            REQUIRE = False
+            probe.run(local := unittest.TestResult())
+            self.assertEqual((len(local.failures), len(local.skipped)), (0, 1), "locally it still skips")
+        finally:
+            REQUIRE, SKIP = saved
+
+    def test_ci_installs_the_pinned_sdk_and_requires_the_suite(self):
+        ci = (ROOT / ".github/workflows/check.yml").read_text()
+        self.assertRegex(ci, r"(?m)^  test:", "the required check keeps its name (D-108 item 6)")
+        self.assertIn("pip install --only-binary=:all: --require-hashes -r .github/ci-requirements.txt", ci)
+        self.assertRegex(ci, r'DEFTFOLK_REQUIRE_TEMPORAL: "1"')
+        self.assertLess(ci.index("ci-requirements.txt"), ci.index("make check"))
+        pins = lambda path: dict(re.findall(r"(?m)^([A-Za-z0-9_.-]+)==(\S+)", (ROOT / path).read_text()))
+        ci_reqs = (ROOT / ".github/ci-requirements.txt").read_text()
+        self.assertEqual(pins(".github/ci-requirements.txt"), pins("deploy/hermes/worker-requirements.txt"),
+                         "CI tests the worker's exact SDK versions")
+        self.assertEqual(ci_reqs.count("=="), ci_reqs.count("--hash=sha256:"), "every pin carries its hash")
+        self.assertNotIn("DEFTFOLK_REQUIRE_TEMPORAL", (ROOT / "Makefile").read_text(), "local runs may still skip")
 
 REPO, OWNER, N = "Org/app", "owner", 7
 UP, UPN = "up/proj", 42  # D-132: the upstream project and the owner's pull request there
@@ -62,6 +110,7 @@ class World:
         self.prs, self.runs, self.reviews, self.review_runs, self.draft_runs = [], [], [], [], []
         self.dispatches, self.removed, self.outage, self.silent = [], [], False, False
         self.drafts = []  # outbox `[draft]` pull requests
+        self.draft_plan = []  # D-133: what each propose-draft run does, in order: pr, fail, no-pr, running; then pr
         # D-132: the upstream pull request a ContributionWorkflow watches (read-only)
         self.up = {"state": "open", "merged_at": None, "head": HEAD, "reviews": [], "line": [], "comments": [], "checks": []}
 
@@ -113,6 +162,8 @@ class World:
             (f"repos/{REPO}/issues?labels=triage:done", lambda: self.specs),
             (f"repos/{REPO}/pulls?state=open", lambda: [p for p in self.prs + self.drafts if p["state"] == "open"]),
             (f"repos/{REPO}/pulls?state=closed", lambda: [p for p in self.prs if p["state"] != "open"]),
+            ] + [(f"repos/{REPO}/pulls/{d['number']}/files", lambda d=d: [{"filename": f} for f in d.get("files", [])])
+                 for d in self.drafts] + [
             (f"repos/{REPO}/pulls/{pr['number'] if pr else 0}/reviews", lambda: self.reviews),
             (f"repos/{REPO}/pulls/", lambda: {**pr, "head": {"sha": pr["head"]},
                                              "mergeable_state": "dirty" if pr["conflict"] else "clean"}),
@@ -162,8 +213,19 @@ class FakeGitHub(acts.LiveGitHub if not SKIP else object):
                 self.world.review_runs.append({"display_title": f"Reviewer #{inputs['pull_request_number']}", "head_sha": "",
                                                "event": "workflow_dispatch", "status": "in_progress", "conclusion": None,
                                                "created_at": at, "html_url": f"https://github.com/{REPO}/actions/runs/r9"})
-            else:
-                self.world.draft_runs.append({"display_title": f"Draft {inputs['path']}", "created_at": at})
+            else:  # propose-draft: by default the run succeeds and opens its `[draft]` pull request (D-133)
+                plan = self.world.draft_plan.pop(0) if self.world.draft_plan else "pr"
+                n = len(self.world.draft_runs) + 1
+                self.world.draft_runs.append({
+                    "display_title": f"Draft {inputs['path']}", "created_at": at,
+                    "status": "in_progress" if plan == "running" else "completed",
+                    "conclusion": None if plan == "running" else "failure" if plan == "fail" else "success",
+                    "html_url": f"https://github.com/{REPO}/actions/runs/d{n}"})
+                if plan == "pr":
+                    number = 100 + n
+                    self.world.drafts.append({"number": number, "title": f"[draft] {inputs['title']}", "state": "open",
+                                              "user": {"login": acts.RELEASE}, "created_at": at, "files": [inputs["path"]],
+                                              "html_url": f"https://github.com/{REPO}/pull/{number}"})
         if self.crash_once:  # the side effect happened, then the worker died before reporting it
             self.crash_once = False
             raise RuntimeError("worker crashed after dispatching")
@@ -245,7 +307,7 @@ class Process(unittest.IsolatedAsyncioTestCase):
         try:
             self.env = await WorkflowEnvironment.start_time_skipping()
         except Exception as e:  # the test server binary is downloaded on first use
-            self.skipTest(f"Temporal time-skipping test server unavailable (offline?): {e}")
+            unavailable(self, f"Temporal time-skipping test server unavailable (offline?): {e}")
         self.world, self.board, self.chat, self.stopped = World(), FakeBoard(), FakeChat(), False
         self.patch = mock.patch.object(subprocess, "run", self.world)
         self.patch.start()
@@ -613,6 +675,110 @@ class Process(unittest.IsolatedAsyncioTestCase):
         self.assertIn("draft was not proposed: the persona blocked it", self.chat.posts[0])
         self.assertNotIn("no sources", self.chat.posts[0], "a Blocked result is never quoted")
 
+    # --- D-133 (F5): dispatched is not done ---
+
+    async def draft(self, *plan, first_at=None):
+        self.world.draft_plan = list(plan)
+        self.board.done_cards["c9"] = {"title": "Research: Pricing", "assignee": "researcher", "result": BRIEF}
+        await self.start_worker()
+        first_at = first_at or rules.iso(await self.env.get_current_time())
+        return await self.env.client.start_workflow(delivery.DraftWorkflow.run, args=["c9", first_at], id="draft-c9",
+                                                    task_queue=self.queue)
+
+    def draft_dispatches(self):
+        return [d for d in self.world.dispatches if d[0] == "propose-draft.yml"]
+
+    async def test_draft_is_proposed_only_once_its_pull_request_is_open(self):
+        handle = await self.draft("running")
+        await self.polls(until=lambda: self.world.draft_runs)
+        await self.polls(3)
+        self.assertEqual(self.chat.crew, [], "a dispatched run is not a proposal")
+        self.assertEqual((await handle.describe()).status.name, "RUNNING")
+        with self.world.lock:  # the run finishes and opens its pull request
+            self.world.draft_runs[0].update(status="completed", conclusion="success")
+            self.world.drafts.append({"number": 120, "title": "[draft] Research: Pricing", "state": "open",
+                                      "user": {"login": acts.RELEASE}, "created_at": self.world.draft_runs[0]["created_at"],
+                                      "files": ["hq/research/pricing.md"], "html_url": f"https://github.com/{REPO}/pull/120"})
+        self.assertEqual(await asyncio.wait_for(handle.result(), 60), "proposed")
+        self.assertEqual(len(self.draft_dispatches()), 1)
+        self.assertEqual(self.chat.crew, ['Draft proposed for hq/research/pricing.md: "Research: Pricing"'])
+        self.assertEqual(self.chat.posts, [])
+
+    async def test_draft_run_fails_then_one_retry_then_the_owner_is_told(self):
+        handle = await self.draft("fail", "fail")
+        self.assertEqual(await asyncio.wait_for(handle.result(), 60), "failed")
+        self.assertEqual(len(self.draft_dispatches()), 2, "one retry, never a third run")
+        self.assertEqual(len(self.chat.posts), 1)
+        post = self.chat.posts[0]
+        self.assertIn("the draft for hq/research/pricing.md was not proposed: the propose-draft run failed twice.", post)
+        self.assertIn(f"https://github.com/{REPO}/actions/runs/d2", post, "links the last run")
+        self.assertRegex(post, r"\n1\. \(recommended\) Open the run's log")
+        self.assertNotIn("Draft proposed", " ".join(self.chat.crew))
+
+    async def test_draft_run_without_a_pull_request_is_retried(self):
+        handle = await self.draft("no-pr", "pr")
+        self.assertEqual(await asyncio.wait_for(handle.result(), 60), "proposed")
+        self.assertEqual(len(self.draft_dispatches()), 2)
+        self.assertEqual(self.chat.posts, [])
+        self.assertEqual(self.chat.crew, ['Draft proposed for hq/research/pricing.md: "Research: Pricing"'])
+
+    async def test_draft_without_a_pull_request_twice_tells_the_owner(self):
+        handle = await self.draft("no-pr", "no-pr")
+        self.assertEqual(await asyncio.wait_for(handle.result(), 60), "failed")
+        self.assertEqual(len(self.draft_dispatches()), 2)
+        self.assertIn("the propose-draft run opened no pull request twice", self.chat.posts[0])
+
+    async def test_a_draft_run_already_started_is_not_dispatched_again(self):
+        """The workflow restarts after an outage: the first attempt's run (same `Draft <path>` name, since `first_at`)
+        is found on GitHub, waited for, and never doubled; two failed runs already mean no third."""
+        first_at = "2026-12-01T00:00:00Z"
+        with self.world.lock:
+            self.world.draft_runs.append({"display_title": "Draft hq/research/pricing.md", "created_at": "2026-12-01T00:00:05Z",
+                                          "status": "completed", "conclusion": "success",
+                                          "html_url": f"https://github.com/{REPO}/actions/runs/d1"})
+            self.world.drafts.append({"number": 101, "title": "[draft] Research: Pricing", "state": "open",
+                                      "user": {"login": acts.RELEASE}, "created_at": "2026-12-01T00:00:09Z",
+                                      "files": ["hq/research/pricing.md"], "html_url": f"https://github.com/{REPO}/pull/101"})
+        handle = await self.draft(first_at=first_at)
+        self.assertEqual(await asyncio.wait_for(handle.result(), 60), "proposed")
+        self.assertEqual(self.draft_dispatches(), [], "the earlier dispatch is found by its run name")
+        await self.stop_worker()
+        self.world.drafts, self.chat.crew = [], []
+        with self.world.lock:
+            self.world.draft_runs = [{**self.world.draft_runs[0], "conclusion": "failure"},
+                                     {**self.world.draft_runs[0], "conclusion": "failure", "created_at": "2026-12-01T00:30:00Z",
+                                      "html_url": f"https://github.com/{REPO}/actions/runs/d2"}]
+        handle = await self.draft(first_at=first_at)
+        self.assertEqual(await asyncio.wait_for(handle.result(), 60), "failed")
+        self.assertEqual(self.draft_dispatches(), [], "two runs already: no third")
+
+    async def test_a_draft_run_that_never_finishes_is_not_doubled(self):
+        handle = await self.draft("running")
+        self.assertEqual(await asyncio.wait_for(handle.result(), 60), "failed")
+        self.assertEqual(len(self.draft_dispatches()), 1, "no second run beside a live one")
+        self.assertIn("the propose-draft run did not finish in 20 minutes.", self.chat.posts[0])
+
+    async def test_an_older_draft_pull_request_for_the_same_path_does_not_count(self):
+        with self.world.lock:
+            self.world.drafts.append({"number": 90, "title": "[draft] Research: Pricing", "state": "open",
+                                      "user": {"login": acts.RELEASE}, "created_at": "2026-11-01T00:00:00Z",
+                                      "files": ["hq/research/pricing.md"], "html_url": f"https://github.com/{REPO}/pull/90"})
+            self.world.drafts.append({"number": 91, "title": "[draft] forged", "state": "open", "user": {"login": "mallory"},
+                                      "created_at": "2026-12-31T00:00:00Z", "files": ["hq/research/pricing.md"],
+                                      "html_url": f"https://github.com/{REPO}/pull/91"})
+        handle = await self.draft("no-pr", "no-pr")
+        self.assertEqual(await asyncio.wait_for(handle.result(), 60), "failed", "neither an old nor a forged pull request")
+
+    async def test_office_marks_a_failed_draft_handled_and_never_loops(self):
+        self.world.draft_plan = ["fail", "fail"]
+        await self.office()
+        await self.polls(2)
+        self.board.done_cards["c9"] = {"title": "Research: Pricing", "assignee": "researcher", "result": BRIEF}
+        await self.polls(until=lambda: self.chat.posts)
+        await self.polls(10)
+        self.assertEqual(len(self.draft_dispatches()), 2)
+        self.assertEqual(len(self.chat.posts), 1, "the owner is told once")
+
     async def test_outbox_outage_keeps_the_card_and_retries(self):
         await self.office()
         await self.polls(2)
@@ -976,7 +1142,7 @@ class StatusOverHTTP(unittest.IsolatedAsyncioTestCase):
         try:
             env = await WorkflowEnvironment.start_local(dev_server_extra_args=["--http-port", str(port), "--headless"])
         except Exception as e:
-            self.skipTest(f"Temporal dev server unavailable (offline?): {e}")
+            unavailable(self, f"Temporal dev server unavailable (offline?): {e}")
         world, board, chat = World(), FakeBoard(), FakeChat()
         world.issue["labels"] = []  # paused, so the delivery waits with a known situation
         board.tasks = {"r1": {"title": "Request: x", "assignee": "chief-of-staff", "status": "ready", "result": ""},
@@ -1017,8 +1183,9 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         from temporalio.worker import Replayer
         runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts"))
         replayer = Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner)
-        files = sorted((ROOT / "tests/histories").glob("*.json"))
-        self.assertEqual(len(files), 4, "office, delivery, request and draft histories")
+        files = sorted((ROOT / "tests/histories").rglob("*.json"))
+        # office, delivery, request and draft histories from two releases: D-129 (histories/) and D-132 (histories/d132/)
+        self.assertEqual(len(files), 8, "office, delivery, request and draft histories, two releases")
         for f in files:
             await replayer.replay_workflow(WorkflowHistory.from_json(f.stem, f.read_text()))
 
@@ -1042,7 +1209,7 @@ class Retention(unittest.IsolatedAsyncioTestCase):
         try:
             env = await WorkflowEnvironment.start_local(dev_server_extra_args=["--headless"])
         except Exception as e:
-            self.skipTest(f"Temporal dev server unavailable (offline?): {e}")
+            unavailable(self, f"Temporal dev server unavailable (offline?): {e}")
         try:
             async def retention():
                 described = await env.client.workflow_service.describe_namespace(DescribeNamespaceRequest(namespace="default"))
