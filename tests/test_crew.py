@@ -36,6 +36,13 @@ def block(front, key):
     return ""
 
 
+
+def blocked(section):
+    """Protected files are blocked; the only exception allowed is the root README (product docs the owner reviews)."""
+    if "protected-files: blocked" in section:
+        return True
+    return "policy: blocked" in section and 'exclude: ["/README.md"]' in section and section.count("exclude:") == 1
+
 class Workflows(unittest.TestCase):
     def setUp(self):
         self.files = sorted((CREW / "workflows").glob("*.md"))
@@ -69,15 +76,16 @@ class Workflows(unittest.TestCase):
         for path, front in self.each():
             section = block(front, "create-pull-request")
             if section:
-                self.assertIn("protected-files: blocked", section, f"{path.name}: protected files must be blocked")
+                self.assertTrue(blocked(section), f"{path.name}: protected files must be blocked")
                 self.assertIn("github-token-for-extra-empty-commit: app", section, f"{path.name}: CI must run on agent PRs")
 
     def test_pushes_only_reach_agent_pull_requests(self):  # D-91 fix mode must not touch the owner's branches
         for path, front in self.each():
             section = block(front, "push-to-pull-request-branch")
             if section:
+                self.assertTrue(blocked(section), f"{path.name}: protected files must be blocked")
                 for rule in ('required-title-prefix: "[agent] "', "required-author: app/deftfolk-", "required-labels: [agent:review]",
-                             "protected-files: blocked", "fallback-as-pull-request: false", "github-token-for-extra-empty-commit: app"):
+                             "fallback-as-pull-request: false", "github-token-for-extra-empty-commit: app"):
                     self.assertIn(rule, section, f"{path.name}: push-to-pull-request-branch needs {rule}")
 
     def test_identity_limits_and_detection(self):
