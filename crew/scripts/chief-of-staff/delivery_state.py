@@ -23,6 +23,118 @@ PASS_LINE = "Verdict: all criteria met"  # the reviewer's explicit pass; a COMME
 CLOSES = re.compile(r"(?i)\b(?:closes|fixes|resolves) #(\d+)\b")
 BLOCKED_BY = re.compile(r"(?im)^\W*(?:depends on|blocked by):? #(\d+)\b")  # a dependency can only make work wait
 
+# D-147: the spec's `## Touches` and `## Depends on` sections. The body is untrusted text (the approved spec for this
+# issue; any issue's text for a peer or a dependency), so it is read with fixed patterns, ASCII only, within bounds, and
+# only refs and validated paths leave this module. Ordering can only make work wait or say so; it is never authority.
+MAX_BODY = 65536  # GitHub's own body limit; nothing past it is read
+MAX_SECTION_LINES = 40
+MAX_TOUCHES = 30
+MAX_DEPENDS = 10
+MAX_PATH = 200
+MAX_GRAPH = 25  # issues read while following Depends on, to find a cycle through this issue
+MAX_PEERS = 20  # other in-flight issues of the repository compared for overlapping paths
+MAX_PR_FILES = 300
+HEADING = re.compile(r"(?:#{2,3}[ \t]+(?P<h>[A-Za-z][A-Za-z ]{0,30}?)|\*\*(?P<b>[A-Za-z][A-Za-z ]{0,30}?):?\*\*)[ \t]*:?[ \t]*", re.A)
+ANY_HEADING = re.compile(r"#{1,6}[ \t]", re.A)
+FENCE = re.compile(r"[ \t]{0,3}(?:```|~~~)", re.A)
+BULLET = re.compile(r"(?:[-*+]|\d{1,2}[.)])[ \t]+", re.A)
+SEGMENT = re.compile(r"[A-Za-z0-9_.@+=-]{1,100}", re.A)
+LOCAL_REF = re.compile(r"#([1-9][0-9]{0,6})", re.A)
+REPO_REF = re.compile(r"([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))/([A-Za-z0-9_.-]{1,100})#([1-9][0-9]{0,6})", re.A)
+NONE_WORDS = {"none", "n/a", "nothing", "unknown"}
+
+
+def spec_path(item):
+    """One `## Touches` entry as a repository path, or None. A trailing `/` (or a glob below a directory) is a
+    directory and covers everything under it; absolute paths, `..`, `.` segments, a glob at the top level and any
+    character outside a plain path are refused."""
+    item = item.strip().strip("`").strip()
+    if not item or len(item) > MAX_PATH or item.startswith("/") or "\\" in item:
+        return None
+    item = item[2:] if item.startswith("./") else item
+    parts = item.split("/")
+    directory = parts[-1] == ""
+    parts = parts[:-1] if directory else parts
+    glob = next((i for i, p in enumerate(parts) if any(c in p for c in "*?[")), None)
+    if glob is not None:  # `tests/test_*.py` covers `tests/`: wider, never narrower, than what it names
+        if glob == 0:
+            return None
+        parts, directory = parts[:glob], True
+    if not parts or any(p in ("", ".", "..") or not SEGMENT.fullmatch(p) for p in parts):
+        return None
+    return "/".join(parts) + ("/" if directory else "")
+
+
+def spec_ref(item, repo):
+    """One `## Depends on` entry as `owner/repo#N`, `none`, or None when it is neither."""
+    item = item.strip().strip("`").rstrip(".,;:").strip("`")
+    if item.lower() in NONE_WORDS:
+        return "none"
+    m = LOCAL_REF.fullmatch(item)
+    if m and repo:
+        return f"{repo}#{int(m[1])}"
+    m = REPO_REF.fullmatch(item)
+    if m and not m[2].startswith(".") and ".." not in m[2]:
+        return f"{m[1]}/{m[2]}#{int(m[3])}"
+    return None
+
+
+def spec_sections(body, repo=""):
+    """D-147: the `Touches` and `Depends on` sections of a spec, read strictly. A section starts at a `##` or `###`
+    heading, or a line that is only `**Touches**` or `**Depends on**`, outside code fences; it ends at the next
+    heading. Only the first section of each name counts, and only its first MAX_SECTION_LINES lines.
+    - Touches: list items, each one path: the first backticked span, else the first word when it holds a `/` or a
+      `.` or is the whole item; prose lines and sentences are ignored.
+    - Depends on: items `#N`, `owner/repo#N` or `none`, one per line or separated by commas, optionally bulleted, each
+      optionally followed by words; quoted (`>`) lines are skipped; any other item is counted in `invalid`, never guessed.
+    Returns {"touches", "depends", "invalid", "has_touches", "has_depends"}; a spec without the sections gets empty
+    lists and False, so it behaves as before."""
+    sections, current, fenced = {}, None, False
+    for line in (body or "")[:MAX_BODY].splitlines():
+        if FENCE.match(line):
+            fenced = not fenced
+            current = None
+            continue
+        if fenced:
+            continue
+        m = HEADING.fullmatch(line.rstrip())
+        if m or ANY_HEADING.match(line):
+            name = " ".join(((m and (m["h"] or m["b"])) or "").lower().split())
+            current = name if name in ("touches", "depends on") and name not in sections else None
+            if current:
+                sections[current] = []
+            continue
+        if current and len(sections[current]) < MAX_SECTION_LINES:
+            sections[current].append(line)
+    touches, depends, invalid = [], [], 0
+    for line in sections.get("touches", []):
+        b = BULLET.match(line.strip())
+        if not b:
+            continue
+        rest = line.strip()[b.end():]
+        tick = re.match(r"`([^`]{1,%d})`" % MAX_PATH, rest)
+        words = rest.split()
+        first = words[0].rstrip(":,;") if words else ""
+        if not tick and len(words) > 1 and not ("/" in first or "." in first):
+            continue  # a sentence, not a path: a bare word is a path only when it is the whole item (`Makefile`)
+        path = spec_path(tick[1] if tick else first)
+        if path and path not in touches and len(touches) < MAX_TOUCHES:
+            touches.append(path)
+    for line in sections.get("depends on", []):
+        line = line.strip()
+        if line.startswith(">"):  # quoted text is never an entry
+            continue
+        b = BULLET.match(line)
+        line = line[b.end():] if b else line
+        for item in filter(None, (x.strip() for x in line.split(","))):
+            ref = spec_ref(item.split()[0], repo)
+            if ref is None:
+                invalid += 1
+            elif ref != "none" and ref not in depends and len(depends) < MAX_DEPENDS:
+                depends.append(ref)
+    return {"touches": touches, "depends": depends, "invalid": min(invalid, 99),
+            "has_touches": "touches" in sections, "has_depends": "depends on" in sections}
+
 
 def quoted(text, n=70):
     """Untrusted titles: one line, JSON-quoted, truncated, so they cannot pose as facts or actions (audit A5)."""
@@ -391,13 +503,78 @@ def pr_facts(repo, pr, spec=""):
 TOKEN = ""
 
 
-def agent_prs(repo, number):
+def is_agent_pr(p):
+    return p["user"]["login"] == ENGINEER and p["title"].startswith("[agent] ")
+
+
+def agent_prs(repo, number, open_pulls=None):
     """The Engineer's `[agent]` pull requests whose body closes this issue (audit 3): every open one, plus the newest
     closed ones for merges. A pull request that does not say `Closes #N` is never a fix or supersede target."""
-    pulls = gh_pages(f"repos/{repo}/pulls?state=open&per_page=100") + \
+    pulls = (gh_pages(f"repos/{repo}/pulls?state=open&per_page=100") if open_pulls is None else open_pulls) + \
         gh_list(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100")
-    return [p for p in pulls if p["user"]["login"] == ENGINEER and p["title"].startswith("[agent] ")
-            and any(int(m) == int(number) for m in CLOSES.findall(p.get("body") or ""))]
+    return [p for p in pulls if is_agent_pr(p) and any(int(m) == int(number) for m in CLOSES.findall(p.get("body") or ""))]
+
+
+def issue_or_missing(repo, number):
+    """An issue, or None when GitHub says it does not exist or cannot be seen (404, 410). Any other failure (a 403 rate limit too) is an
+    outage and raises (D-122): never "missing", never "closed"."""
+    try:
+        return gh(f"repos/{repo}/issues/{int(number)}")
+    except RuntimeError as e:
+        if re.search(r"\(HTTP 4(?:04|10)\)", str(e)):
+            return None
+        raise
+
+
+def dependency_graph(repo, number, depends):
+    """D-147: the issues this one depends on, and while they are open the issues they depend on in turn, breadth first
+    and at most MAX_GRAPH of them, as {"owner/repo#N": {"state": "open"|"closed"|"missing", "depends": [...]}}. The
+    rules find a cycle through this issue in it; this only reads. Its own issue is never read again here."""
+    me, graph, queue = f"{repo}#{int(number)}", {}, list(depends)
+    while queue and len(graph) < MAX_GRAPH:
+        ref = queue.pop(0)
+        if ref in graph or ref == me:
+            continue
+        r, _, n = ref.rpartition("#")
+        issue = issue_or_missing(r, n)
+        if issue is None:
+            graph[ref] = {"state": "missing", "depends": []}
+            continue
+        is_open = issue.get("state") == "open"
+        deps = spec_sections(issue.get("body"), r)["depends"] if is_open else []
+        graph[ref] = {"state": "open" if is_open else "closed", "depends": deps}
+        queue += deps
+    return graph
+
+
+def peers(repo, number, open_pulls, runs):
+    """D-147: the other issues of this repository with work in flight, which a spec's Touches are compared with: an
+    Engineer run in progress, or an open Engineer `[agent]` pull request that closes it. Each with the paths its spec
+    names and, for an open pull request, the files it really changes. At most MAX_PEERS, lowest issue numbers first."""
+    flight = {}
+    for p in open_pulls:
+        if not is_agent_pr(p):
+            continue
+        closes = {int(m) for m in CLOSES.findall(p.get("body") or "")}
+        if int(number) in closes:
+            continue  # this issue's own pull request
+        for n in closes:
+            flight.setdefault(n, {"pr": None, "pr_number": None, "running": False})
+            if flight[n]["pr"] is None:
+                flight[n].update(pr=p["html_url"], pr_number=p["number"])
+    for n, rs in runs.items():
+        if int(n) != int(number) and any(r["status"] in ACTIVE for r in rs):
+            flight.setdefault(int(n), {"pr": None, "pr_number": None, "running": False})["running"] = True
+    out = []
+    for n in sorted(flight)[:MAX_PEERS]:
+        issue = issue_or_missing(repo, n)
+        touches = spec_sections(issue.get("body"), repo)["touches"] if issue else []
+        files = []
+        if flight[n]["pr_number"]:
+            files = [f["filename"] for f in gh_pages(f"repos/{repo}/pulls/{int(flight[n]['pr_number'])}/files?per_page=100")][:MAX_PR_FILES]
+        out.append({"issue": n, "pr": flight[n]["pr"], "running": flight[n]["running"],
+                    "touches": sorted(set(touches) | {f for f in files if f.isprintable() and len(f) <= MAX_PATH})})
+    return out
 
 
 def issue_facts(repo, number, owner):
@@ -406,7 +583,8 @@ def issue_facts(repo, number, owner):
     events = timeline(repo, number)
     who, changed_by, approved_at = approval(repo, number, owner, events)
     needs_owner_at, _ = labelled_at(events["timelineItems"]["nodes"], "needs:owner")
-    prs = agent_prs(repo, number)
+    open_pulls = gh_pages(f"repos/{repo}/pulls?state=open&per_page=100")
+    prs = agent_prs(repo, number, open_pulls)
     open_prs = [p for p in prs if p["state"] == "open"]
     # The spec is the issue body as it stands: approval() above voids the approval when anyone but the owner edited it
     # after agent:ready, so here it is the text the owner approved (D-118).
@@ -415,15 +593,25 @@ def issue_facts(repo, number, owner):
     if pr:  # reviewer runs for this pull request's head: dispatched ones by name, PR-event ones by commit
         reviews = [r for r in review_runs(repo) if (r["pr"] == pr["number"] and r["created"] >= pr["head_date"])
                    or (r["event"] == "pull_request" and r["sha"].startswith(pr["head"]))]
-    return {"repo": repo, "issue": int(number), "title": quoted(issue.get("title")), "url": issue["html_url"],
-            "open": issue["state"] == "open", "labels": sorted(l["name"] for l in issue.get("labels", [])),
-            "approver": who, "changed_by": changed_by, "approved_at": approved_at, "needs_owner_at": needs_owner_at,
-            "default_branch": gh(f"repos/{repo}")["default_branch"],
-            "merged": next((p["html_url"] for p in prs if p.get("merged_at")), None),
-            "pr": pr, "extra_open": [p["html_url"] for p in open_prs[1:]],
-            "runs": runs_by_issue(repo).get(int(number), []), "reviews": reviews,
-            "blockers": [int(b) for b in sorted(set(BLOCKED_BY.findall(issue.get("body") or "")), key=int)[:5]
-                         if int(b) != int(number) and gh(f"repos/{repo}/issues/{b}")["state"] == "open"]}
+    runs = runs_by_issue(repo)
+    facts = {"repo": repo, "issue": int(number), "title": quoted(issue.get("title")), "url": issue["html_url"],
+             "open": issue["state"] == "open", "labels": sorted(l["name"] for l in issue.get("labels", [])),
+             "approver": who, "changed_by": changed_by, "approved_at": approved_at, "needs_owner_at": needs_owner_at,
+             "default_branch": gh(f"repos/{repo}")["default_branch"],
+             "merged": next((p["html_url"] for p in prs if p.get("merged_at")), None),
+             "pr": pr, "extra_open": [p["html_url"] for p in open_prs[1:]],
+             "runs": runs.get(int(number), []), "reviews": reviews,
+             "blockers": [int(b) for b in sorted(set(BLOCKED_BY.findall(issue.get("body") or "")), key=int)[:5]
+                          if int(b) != int(number) and gh(f"repos/{repo}/issues/{b}")["state"] == "open"]}
+    # D-147: the approved spec's ordering sections (the approval check above voids the facts' authority if anyone but
+    # the owner edited the body since). Read only when the spec has them, so other specs read and behave as before.
+    spec = spec_sections(issue.get("body"), repo)
+    if spec["has_depends"]:
+        facts.update(depends=spec["depends"], depends_invalid=spec["invalid"],
+                     dep_graph=dependency_graph(repo, number, spec["depends"]))
+    if spec["touches"]:
+        facts.update(touches=spec["touches"], peers=peers(repo, number, open_pulls, runs))
+    return facts
 
 
 def labelled(repo, label):

@@ -254,6 +254,13 @@ class Activities:
         self.board.comment(card, "Ledger (written by the request workflow):\n" + "\n".join(
             f"- {r['step'][:80]} | {r['owner']} | {r['state']} | {' '.join(r['links']) or '-'}" for r in rows))
 
+    @activity.defn(name="note_delivery")
+    def note_delivery(self, card: str, text: str) -> None:
+        """D-147: one line on a delivery's tracking card, the ordering ledger: why the issue waits for another, or
+        that it no longer does. Fixed wording from the rules; refs and validated paths only."""
+        self.running()
+        self.board.comment(card, "Order (written by the delivery workflow): " + " ".join(text.split())[:300])
+
     @activity.defn(name="done_draft_cards")
     def done_draft_cards(self) -> list:
         return self.board.done(DRAFT_PREFIXES)
@@ -317,7 +324,7 @@ class Activities:
     def all(self):
         return [self.open_card, self.open_contributions, self.upstream_pr, self.draft_prs, self.stuck_cards, self.card_state, self.budget, self.unblock_card, self.issue_facts, self.labelled_issues, self.spec_ready, self.dispatch, self.tell_owner, self.tell_crew, self.remove_label,
                 self.ensure_card, self.finish_card, self.done_draft_cards, self.read_card, self.dispatch_draft, self.draft_status,
-                self.open_requests, self.read_request, self.note_card]
+                self.open_requests, self.read_request, self.note_card, self.note_delivery]
 
 
 # --- Live backends. Not exercised offline; the live trial checks them (docs/decisions.md D-124). ---

@@ -108,6 +108,8 @@ class World:
         self.issue = {"number": N, "title": "Add x", "state": "open", "body": "",
                       "html_url": f"https://github.com/{REPO}/issues/{N}", "labels": ["agent:ready"]}
         self.others = {}  # other issues by number: state
+        self.bodies = {}  # D-147: other issues' bodies by number
+        self.failing = {}  # D-147: path: the error GitHub answers it with (a 404, a 502)
         self.events = [("LabeledEvent", T0, OWNER, "agent:ready")]
         self.edits, self.comments, self.specs = [], [], []
         self.prs, self.runs, self.reviews, self.review_runs, self.draft_runs = [], [], [], [], []
@@ -159,7 +161,8 @@ class World:
                  (f"repos/{UP}/commits/", lambda: {"check_runs": up["checks"]}),
                  (f"repos/{UP}/pulls/{UPN}", lambda: {"state": up["state"], "merged_at": up["merged_at"], "title": "fix: parser",
                                                       "head": {"sha": up["head"]}, "html_url": f"https://github.com/{UP}/pull/{UPN}"}),
-                 ] + [(f"repos/{REPO}/issues/{n}", lambda n=n: {"number": n, "state": self.others[n]}) for n in self.others] + [
+                 ] + [(f"repos/{REPO}/issues/{n}", lambda n=n: {"number": n, "state": self.others[n], "body": self.bodies.get(n, "")})
+                      for n in sorted(self.others, reverse=True)] + [
             (f"repos/{REPO}/issues/{N}", lambda: issue),
             (f"repos/{REPO}/issues?labels=agent:ready",
              lambda: [issue] if "agent:ready" in self.issue["labels"] and self.issue["state"] == "open" else []),
@@ -167,7 +170,7 @@ class World:
             (f"repos/{REPO}/pulls?state=open", lambda: [p for p in self.prs + self.drafts if p["state"] == "open"]),
             (f"repos/{REPO}/pulls?state=closed", lambda: [p for p in self.prs if p["state"] != "open"]),
             ] + [(f"repos/{REPO}/pulls/{d['number']}/files", lambda d=d: [{"filename": f} for f in d.get("files", [])])
-                 for d in self.drafts] + [
+                 for d in self.drafts + self.prs] + [
             (f"repos/{REPO}/pulls/{pr['number'] if pr else 0}/reviews", lambda: self.reviews),
             (f"repos/{REPO}/pulls/", lambda: {**pr, "head": {"sha": pr["head"]},
                                              "mergeable_state": "dirty" if pr["conflict"] else "clean"}),
@@ -190,6 +193,8 @@ class World:
                 return done(args, rc=1, err="gh: Server Error (HTTP 502)")
             if "graphql" in args:
                 return done(args, json.dumps(self.timeline()))
+            if args[-1] in self.failing:
+                return done(args, rc=1, err=self.failing[args[-1]])
             value = self.route(args[-1])
             return done(args, json.dumps([value] if "--slurp" in args else value))
 
@@ -630,6 +635,73 @@ class Process(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await handle.query(delivery.DeliveryWorkflow.situation), "waiting for #5")
         self.world.others[5] = "closed"
         await self.polls(until=lambda: self.world.dispatches)
+
+    # --- D-147: dependency ordering ---
+
+    def peer_pr(self, issue=28, number=12, files=("src/greet.py",)):
+        with self.world.lock:
+            self.world.prs.append({"number": number, "title": "[agent] Add greet", "body": f"Closes #{issue}", "state": "open",
+                                   "merged_at": None, "user": {"login": ds.ENGINEER}, "files": list(files),
+                                   "html_url": f"https://github.com/{REPO}/pull/{number}", "head": HEAD,
+                                   "head_date": "2026-12-11T00:00:00Z", "conflict": False, "test": "success"})
+            self.world.others[issue] = "open"
+
+    async def test_overlapping_work_waits_for_the_other_to_merge_and_says_why(self):
+        self.world.issue["body"] = "## Problem\nx\n\n## Touches\n- `src/greet.py`\n- `tests/test_greet.py`\n\n## Depends on\nnone\n"
+        self.peer_pr()
+        handle = await self.deliver()
+        await self.polls(3)
+        self.assertEqual(self.world.dispatches, [])
+        why = "waiting for #28 to merge: both change src/greet.py"
+        self.assertEqual(await handle.query(delivery.DeliveryWorkflow.situation), why)
+        self.assertEqual([t for _, t in self.board.notes], [f"Order (written by the delivery workflow): held: {why}"],
+                         "the ledger on the tracking card, noted once")
+        self.assertEqual(self.chat.posts, [], "a hold is not a decision for the owner")
+        with self.world.lock:
+            self.world.prs[0].update(state="closed", merged_at="2026-12-12T00:00:00Z")
+            self.world.others[28] = "closed"
+        await self.polls(until=lambda: self.world.dispatches)
+        self.assertEqual(self.modes(), ["implement"])
+        self.assertEqual(self.board.notes[-1][1], f"Order (written by the delivery workflow): released: no longer {why}")
+
+    async def test_work_on_other_files_runs_alongside(self):
+        self.world.issue["body"] = "## Touches\n- docs/usage.md\n"
+        self.peer_pr()
+        await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        self.assertEqual(self.board.notes, [])
+
+    async def test_a_dependency_cycle_is_told_once_and_the_first_goes_ahead(self):
+        self.world.issue["body"] = "## Depends on\n- #5\n"
+        self.world.others, self.world.bodies = {5: "open"}, {5: "## Depends on\n- #7\n"}
+        handle = await self.deliver()
+        await self.polls(4)
+        self.assertEqual(self.world.dispatches, [], "#5 goes first; #7 waits for it")
+        self.assertEqual(await handle.query(delivery.DeliveryWorkflow.situation), "waiting for #5")
+        self.assertEqual(len(self.chat.posts), 1, self.chat.posts)
+        self.assertIn("form a cycle (\\#5, \\#7), so \\#5 goes first", self.chat.posts[0])
+        self.world.others[5] = "closed"
+        await self.polls(until=lambda: self.world.dispatches)
+        self.assertEqual(len(self.chat.posts), 1, "told once")
+
+    async def test_a_missing_dependency_is_told_once_and_not_waited_for(self):
+        self.world.issue["body"] = "## Depends on\n- #99\n- whatever the parser needs\n"
+        self.world.failing = {f"repos/{REPO}/issues/99": "gh: Not Found (HTTP 404)"}
+        await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        await self.polls(2)
+        self.assertEqual(len(self.chat.posts), 2, self.chat.posts)
+        self.assertIn("the dependency \\#99 was not found or cannot be read", self.chat.posts[0])
+        self.assertIn("1 entries under Depends on are not", self.chat.posts[1])
+
+    async def test_an_unreadable_dependency_is_an_outage_never_missing(self):
+        self.world.issue["body"] = "## Depends on\n- #5\n"
+        self.world.others = {5: "open"}
+        self.world.failing = {f"repos/{REPO}/issues/5": "gh: Server Error (HTTP 502)"}
+        await self.deliver()
+        await self.polls(until=lambda: self.chat.posts)
+        self.assertIn("GitHub cannot be read right now", self.chat.posts[0])
+        self.assertEqual(self.world.dispatches, [], "a dependency that cannot be read is never taken as missing or closed")
 
     async def test_one_engineer_per_repository(self):  # bounded concurrency
         self.world.runs.append({"display_title": "Engineer #9 implement ", "status": "in_progress", "conclusion": None,
@@ -1501,10 +1573,12 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts"))
         replayer = Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner)
         files = sorted((ROOT / "tests/histories").rglob("*.json"))
-        # office, delivery, request and draft histories from three releases: D-129 (histories/), D-132 (histories/d132/)
+        # office, delivery, request and draft histories from five releases: D-129 (histories/), D-132 (histories/d132/)
         # and D-133 (histories/d133/, the release before D-135's review outcomes)
         # and D-137 (histories/d137/, the release before D-140's office isolation)
-        self.assertEqual(len(files), 16, "office, delivery, request and draft histories, four releases")
+        # and D-145 (histories/d145/, the release before D-147's dependency ordering, plus a delivery whose spec
+        # declares Touches beside an overlapping open pull request)
+        self.assertEqual(len(files), 21, "office, delivery, request and draft histories, five releases")
         for f in files:
             await replayer.replay_workflow(WorkflowHistory.from_json(f.stem, f.read_text()))
 

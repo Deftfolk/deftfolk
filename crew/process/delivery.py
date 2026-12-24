@@ -29,6 +29,7 @@ D132 = "d132-upstream-contributions"  # explainer cards in forks, the office's c
 D133 = "d133-draft-proposed-only-with-its-pull-request"  # the draft outbox waits for the run and checks the PR
 D135 = "d135-review-outcomes"  # passed, changes requested, insufficient evidence, unavailable and no spec told apart
 D140 = "d140-office-isolation"  # drafts beside the office, sections guarded and reported once, short office posts
+D147 = "d147-dependency-ordering"  # the spec's Depends on and Touches hold work; holds noted on the tracking card
 DAY = 288  # polls of 5 minutes: each long-lived run continues as new about once a day
 DRAFT_POLL = timedelta(seconds=30)  # D-133: how often the draft outbox looks at its propose-draft run
 DRAFT_WAIT = 40  # polls (20 minutes) for one propose-draft run to finish; the job itself times out after 5
@@ -150,13 +151,15 @@ class DeliveryWorkflow:
             if facts and card:
                 facts["owner"] = owner
                 self.asked = set()
-                for kind, args in decide(state, facts, iso(workflow.now()), outcomes=workflow.patched(D135)):
+                ordering = workflow.patched(D147)
+                steps = decide(state, facts, iso(workflow.now()), outcomes=workflow.patched(D135), ordering=ordering)
+                for kind, args in steps:
                     if kind in ("complete", "close"):
                         if await self.attempt("finish_card", card, args.get("url", ""), args.get("reason", "")) is not None:
                             self.status = f"merged {args['url']}" if kind == "complete" else "closed"
                             await self.unremind()
                             return self.status
-                    elif kind == "wait":
+                    elif kind in ("wait", "hold"):
                         self.status = args["why"]
                     elif kind == "tell":
                         await self.tell(state, repo, issue, args, facts)
@@ -169,6 +172,8 @@ class DeliveryWorkflow:
                         if await self.attempt("open_card", args) == "over-budget":
                             await self.tell(state, repo, issue, {"situation": "budget", "persona": "pm",
                                                                  "key": f"budget pm {iso(workflow.now())[:10]}"}, facts)
+                if ordering:
+                    await self.note_hold(state, card, next((a["why"] for k, a in steps if k == "hold"), None))
                 if self.reminder and self.reminder["key"] not in self.asked:
                     await self.unremind()  # the owner acted: the decision is no longer asked
             try:  # the next poll, or sooner when poked
@@ -177,6 +182,15 @@ class DeliveryWorkflow:
                 pass
             self.poked = False
         workflow.continue_as_new(args=[repo, issue, owner, {**state, "reminder": self.reminder}])
+
+    async def note_hold(self, state, card, why):
+        """D-147: the ordering ledger on the tracking card. Each new hold, and its release, is noted once; a failed
+        note (the stop switch, the board down) gives up within ten minutes and is tried again next poll."""
+        if why == state.get("held"):
+            return
+        text = f"held: {why}" if why else f"released: no longer {state['held']}"
+        if await say("note_delivery", [card, text], NUDGE):
+            state["held"] = why
 
     async def unremind(self):
         if self.reminder:
