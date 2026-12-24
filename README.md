@@ -252,7 +252,7 @@ Models are set per install in your local configuration, never in the repository.
 | Area | Status | Evidence |
 |---|---|---|
 | Hermes profiles: four personas, one bot each, per-profile tools | **Live** | Pinned release mounted read-only. `SkillCapabilities` conformance test |
-| Mattermost: `#decisions`, `#crew`, mention-only bots, threads | **Live** | [docs/mattermost.md](docs/mattermost.md) |
+| Mattermost: `#decisions`, `#crew`, mention-only bots, threads | **Live** | [Experience design](docs/experience.md), Mattermost layout |
 | Temporal delivery: approval re-read, caps, stall, fix, supersede | **Live** | `Deftfolk/deftfolk-sandbox#19` end to end. `tests/test_process.py` with replay histories, required in CI |
 | Completion follows GitHub's merge (D-135) | **Offline** | Fixes the #63 and #64 loops. Not yet observed live |
 | GitHub approval gates, owner-only merge, injection resistance | **Live** | NT-05 resisted. Crew PRs merged only by the owner |
@@ -342,7 +342,6 @@ Many of the capabilities Deftfolk uses already exist elsewhere, often with less 
 - **Researcher:** page extraction may be unavailable, in which case claims rest on search snippets.
 - **Harnesses:** the Engineer and Reviewer engines are fixed. Arbitrary harness interchangeability does not exist.
 - **Evaluations:** `make evals` is a coarse model smoke test with toy tasks. It does not exercise the deployed prompts, tools or verdict contract.
-- **Legacy code:** an earlier, offline organisation compiler (`office/`, `org/`, `workflows/`, `governance/`, `examples/`) is still in the repository. The running crew does not use it ([products.md](docs/products.md)).
 - **Platform:** macOS on Apple Silicon only, and public repositories on GitHub Free.
 
 ## Roadmap
@@ -369,15 +368,15 @@ The reasoning behind the order is in [docs/product.md](docs/product.md) and [doc
 |---|---|
 | What it is and why | [Product definition](docs/product.md) |
 | What using it is like | [Experience design](docs/experience.md) |
-| How it works | [Architecture](docs/architecture.md) · [Crew pack](crew/README.md) · [Mattermost](docs/mattermost.md) |
+| How it works | [Architecture](docs/architecture.md) · [Crew pack](crew/README.md) |
 | Install and recover | [Install guide](docs/install.md) · [Bring-up skill](.claude/skills/deftfolk-bringup/SKILL.md) |
-| Models and providers | [Providers](docs/providers.md) |
+| Models and providers | [Install guide](docs/install.md), step 3 |
 | How it stays safe | [Threat model](docs/threat-model.md) · [Security policy](SECURITY.md) |
 | What "proven" means | [Acceptance tests](docs/acceptance.md) |
 | Operations agent (experimental) | [SRE agent and OpenShell](docs/SRE.md) |
 | Every decision and why | [Decision record](docs/decisions.md) |
 | Prior art compared | [Landscape](docs/landscape.md) |
-| Shared skills | [Skill quality](docs/skill-quality.md) |
+| Persona skills | [Crew pack](crew/README.md) |
 
 ## Contributing and license
 

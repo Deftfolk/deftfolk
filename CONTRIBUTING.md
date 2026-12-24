@@ -6,7 +6,7 @@ Thanks for helping. Deftfolk is built by its own crew (customer zero) and by peo
 
 - Read [AGENTS.md](AGENTS.md), the engineering guide: principles, priorities and how changes are checked.
 - Skim [docs/architecture.md](docs/architecture.md) and the latest entries in [docs/decisions.md](docs/decisions.md). A change that alters a decision should add or amend a `D-` entry: decision, evidence, rejected alternatives.
-- For shared skills, follow [docs/skill-quality.md](docs/skill-quality.md).
+- Persona skills are plain `SKILL.md` files under `crew/skills/`; the rules are in [AGENTS.md](AGENTS.md).
 
 ## Making a change
 
