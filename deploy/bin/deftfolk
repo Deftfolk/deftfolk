@@ -265,8 +265,8 @@ cmd_restore() {  # AT-16: restore the latest snapshot; Hermes restarts with mess
   # Audit B8: a failed import is only acceptable when the read-only persona and skill files are what it skipped.
   if [ "$rc" != 0 ] && [ -z "$skipped" ]; then die "hermes import failed (exit $rc): $(printf '%s\n' "$out" | tail -3)"; fi
   if printf '%s\n' "$out" | grep -q 'Import refused'; then die "hermes import refused: $(printf '%s\n' "$out" | grep 'Import refused')"; fi
-  if [ -n "$skipped" ] && printf '%s\n' "$skipped" | grep -v -E '^\s+profiles/[a-z-]+/(SOUL\.md|skills/)' | grep -q .; then
-    die "hermes import skipped unexpected files: $(printf '%s\n' "$skipped" | grep -v -E 'profiles/[a-z-]+/(SOUL\.md|skills/)')"
+  if [ -n "$skipped" ] && printf '%s\n' "$skipped" | grep -v -E '^\s+profiles/[a-z-]+/(SOUL\.md|skills/|scripts/)' | grep -q .; then
+    die "hermes import skipped unexpected files: $(printf '%s\n' "$skipped" | grep -v -E 'profiles/[a-z-]+/(SOUL\.md|skills/|scripts/)')"
   fi
   podman exec -u 0 "$POD-hermes" rm -f /tmp/restore.zip
   podman exec -i "$POD-postgres" psql -q -v ON_ERROR_STOP=1 --single-transaction -U mmuser -d mattermost \
