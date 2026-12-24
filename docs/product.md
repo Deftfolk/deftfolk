@@ -4,17 +4,17 @@ Status: draft for owner review (G0). Decisions are in [decisions.md](decisions.m
 
 ## Problem
 
-A builder working alone has two jobs: running the business around what they make, and making it. They research what is worth building, position it, find and talk to customers, write the launch, answer users, and also specify, build, review and ship. AI tools help with pieces, but nobody runs the whole loop, so the owner is the bottleneck and the only connection between the pieces. Most agent products automate only the engineering half.
+An experienced developer maintains several repositories and already uses capable coding agents such as Claude Code, Codex or OpenCode. Any one of those agents can implement a change. Delegating a steady stream of work still falls on the developer: deciding what to build and writing it down, starting runs, watching them, re-running them when a model fails, checking the result independently, and remembering what is waiting on them. With little uninterrupted time, the developer becomes the bottleneck and the only connection between the pieces.
 
 ## User
 
-One **owner**: a builder with something to sell and GitHub repositories to build it in, access to models (a subscription, API keys or a local model), working on a Mac. There is no second person (D-03).
+One **owner**: an experienced developer who uses Claude Code, Codex or OpenCode, maintains several GitHub repositories, has limited uninterrupted time, and has access to models (API keys, a subscription or a self-hosted endpoint), working on a Mac. They want to delegate outcomes, not supervise sessions. There is no second person (D-03). The audience is decided in D-141.
 
 ## Promise
 
-> A business crew works out what is worth doing and tells the world; an engineering crew builds and ships it. You talk to them in chat and approve what matters.
+> Delegate engineering work across your repositories. Come back to verified changes and only the decisions that need you.
 
-Deftfolk is **the crew you own and control**. It runs on your Mac with any model, and GitHub enforces your authority on both sides: business work and code are drafts until you merge them.
+Deftfolk is **the crew you own and control**. It runs on your Mac with the models you choose, and GitHub enforces your authority: agents work on their own identities, every agent change is independently reviewed, and nothing merges or is published until you do it.
 
 ## Rules that hold everywhere
 
@@ -24,36 +24,34 @@ Deftfolk is **the crew you own and control**. It runs on your Mac with any model
 4. **Built from existing tools**: configuration, not new services.
 5. **Better models before more agents**, and no process for its own sake.
 
-## The loop: two sides, two handoffs
+## The loop
 
 ```
- BUSINESS      Decide → Research ─┐                    ┌─→ Launch → Sell → Learn ─┐
-                  ▲            the spec           the release                    │
-                  │               ▼                    │                         │
- ENGINEERING      │             Build → Review → Merge → Release                 │
-                  └──────────────────── decide again ◄──────────────────────────┘
+ Decide → Research → Spec ─→ Build → Review → Merge → Release ─→ Write up and share
+    ▲                                                                   │
+    └──────────────────── responses and feedback ◄──────────────────────┘
 ```
 
-- **Business to engineering: the spec.** "This is worth building; here is how we will know it works." Product writes it from research and evidence; the owner approves it with `agent:ready`.
-- **Engineering to business: the release.** "It shipped; now tell people and learn from them." Release drafts the release; Marketing drafts the launch; Sales tells the prospects who asked for it.
+- **The spec** starts engineering work: "this is worth building; here is how we will know it works". Product writes it from the request, research and evidence; the owner approves it with `agent:ready`.
+- **The release** ends it: Release drafts the notes from what merged. When the owner wants, Marketing drafts a write-up of the work from that record, and Sales drafts posts to share it where the right readers are; the responses come back to Product as feedback. The owner publishes everything.
 
-The owner sets direction and approves at both handoffs. The Chief of staff runs the week across both sides.
+The owner sets direction and approves the spec, the merge and anything public. The Chief of staff runs the week.
 
 ## The crew
 
-| Side | Member | Responsible for | Works in | Kind | v1 |
-|---|---|---|---|---|---|
-| — | **Owner** (human) | Direction (mission, goals), approving specs and drafts, merging, publishing, anything that speaks or spends for the business | Mattermost, GitHub | Human | ✅ |
-| Both | **Chief of staff** | The owner's single point of contact. Routes each request as one card to the persona that owns it (the owner's words verbatim), follows work through, daily brief, escalation with options. Drafts nothing itself except the release run (D-123) | Mattermost, board | Bot (Hermes) | ✅ |
-| Business | **Product** | Direction (`hq/goals.md`), research questions and what to do with the briefs, strategy and priorities, specs, user feedback, the weekly review against the goals. Hands research to the Researcher on the board (D-123) | HQ repository, product repositories (issues), board | Bot (Hermes) + Researcher (low-trust Hermes profile) | ✅ (research: next) |
-| Business | **Marketing** | Positioning and messaging, website and README copy, content calendar, launch plans, announcements | HQ repository: reads its own sources read-only; drafts reach `hq/marketing/` as pull requests through the draft outbox (D-123) | Low-trust Hermes profile, no App, read-only GitHub (D-121, D-123) | built; live test pending |
-| Business | **Sales** | Ideal customer profile, prospect research from public sources, the pipeline, outreach and follow-up drafts. Never sends anything | HQ repository (private) | Bot | next |
-| Engineering | **Engineer** | One approved issue at a time as a pull request with tests | Product repositories | Worker (gh-aw) | ✅ |
-| Engineering | **Reviewer** | Independent review against the acceptance criteria, on another vendor's model; cannot approve | Product repositories | Worker (gh-aw) | ✅ |
-| Engineering | **Release** | Draft release with notes from the merged pull requests | Product repositories | Worker (gh-aw) | ✅ |
-| — | Automatic | CI, scanners, limits | GitHub | Automatic | ✅ |
+| Member | Responsible for | Works in | Kind | v1 |
+|---|---|---|---|---|
+| **Owner** (human) | Direction (mission, goals), approving specs and drafts, merging, publishing | Mattermost, GitHub | Human | ✅ |
+| **Chief of staff** | The owner's single point of contact. Routes each request as one card to the persona that owns it (the owner's words verbatim), follows work through, daily brief, escalation with options. Drafts nothing itself except the release run (D-123) | Mattermost, board | Bot (Hermes) | ✅ |
+| **Product** | Direction (`hq/goals.md`), research questions and what to do with the briefs, design discovery, priorities, specs, user feedback, the weekly review against the goals. Hands research to the Researcher on the board (D-123) | HQ repository, product repositories (issues), board | Bot (Hermes) + Researcher (low-trust Hermes profile) | ✅ (research: next) |
+| **Engineer** | One approved issue at a time as a pull request with tests | Product repositories | Worker (gh-aw) | ✅ |
+| **Reviewer** | Independent review against the acceptance criteria, on another vendor's model; cannot approve | Product repositories | Worker (gh-aw) | ✅ |
+| **Release** | Draft release with notes from the merged pull requests | Product repositories | Worker (gh-aw) | ✅ |
+| **Marketing** | Writes about the work: blog posts, write-ups, README copy and release announcements drafted from the real record of what shipped (merged pull requests, release notes, decisions) | HQ repository: reads its own sources read-only; drafts reach `hq/marketing/` as pull requests through the draft outbox (D-123) | Low-trust Hermes profile, no App, read-only GitHub (D-121, D-123) | built; live test pending |
+| **Sales** | Drafts posts that share what shipped, adapted to each venue (LinkedIn, Hacker News, Reddit or a project forum), and keeps track of the responses the owner brings back, as feedback for Product. Never posts anything | HQ repository | Bot | later |
+| Automatic | CI, scanners, limits | GitHub | Automatic | ✅ |
 
-**Where business work lives.** A private **HQ repository** holds the business side's record as plain Markdown: mission and goals, research briefs, positioning, the content calendar, the sales pipeline, the weekly reviews. Business agents propose changes as pull requests; the owner approves by merging, exactly like code. Anything that speaks to the outside world (a post, an email, a reply) is a draft the owner sends.
+**Where non-code work lives.** A private **HQ repository** holds the written record as plain Markdown: mission and goals, research briefs, designs, write-ups, the weekly reviews. Agents propose changes as pull requests; the owner approves by merging, exactly like code. Anything that speaks to the outside world (a post, a reply) is a draft the owner publishes.
 
 **Upstream contributions.** The owner can also contribute to public projects Deftfolk does not own. Product assesses a project on request ("should I contribute to owner/repo?") into a contribution profile the owner merges, and each week shortlists the most useful issues in the projects the owner approved in `hq/upstreams.md`. Upstream text is untrusted, nothing is written upstream, and a project that bans AI-assisted contributions is refused (D-131).
 
@@ -61,22 +59,26 @@ The owner sets direction and approves at both handoffs. The Chief of staff runs 
 
 **Design discovery.** A substantial or ambiguous proposal ("should we keep X?", "X or Y?", adopting or replacing a component) is tested before anyone writes a spec. Product reads what the project already has (docs, decisions, code, earlier designs and briefs), states the problem apart from the proposed solution, checks each premise against the evidence, weighs doing nothing, and compares real approaches (normally no change, a minimal change, reuse of something that exists and a stronger long-term architecture) on the same ten criteria, then recommends one on the evidence, even when it is not what the owner proposed. Outside facts go to the Researcher. It asks the owner only what nothing written answers, one question at a time, and skips bug fixes and routine changes. The design document arrives as a `[draft]` pull request under `hq/designs/`; merging it records the decision, and later designs read it instead of asking again. Merging builds nothing: the owner then asks for the spec, which waits for `agent:ready` like any other (D-139).
 
-## Roadmap by value
+## Priorities
 
-Deftfolk's value is in what it does for the owner, not in its components. Every feature traces to one of these, and work is ordered by which value it unlocks next.
+Deftfolk's value is in what it does for the owner, not in its components. Every feature traces to one of these, and work is ordered by priority (D-141). Status is what has been observed so far, not a target.
 
-| # | Value to the owner | Features | Status |
+| Priority | Value to the owner | Features | Status |
 |---|---|---|---|
-| V1 | **One conversation runs the whole loop**, business and engineering, from "should we build this?" to "the launch post is ready" | F5, F8, F15; the two sides and their handoffs | Engineering side works; business side next |
-| V2 | **Nothing to chase**: the inbox holds only decisions, each one click away | F2, F6; the #decisions and #crew split, spec-ready notices | Brief works; the inbox split is next |
-| V3 | **Research before building**: sourced recommendations, so the crew builds the right things | F17 | Next (Hermes Researcher) |
-| V4 | **Ship, then tell**: every release becomes a launch draft and a note to the prospects who asked | F13, F18, F19 | Release drafts work; launch and sales next |
-| V5 | **A weekly review against your goals**, with proposed priorities | F11, F12 | Works |
-| V6 | **Trust by design**: authority enforced by GitHub, independent review on another vendor's model, a stop switch, hard spend caps, self-hosted with any model | F1–F4, F7, F10, F16 | Works and audited (D-108); spend caps built offline (D-128); endpoint exposure open (D-109) |
-| V7 | **A view of the office**: everything in progress and what it waits on | F14, F15; Temporal's workflow view | Next, with the Temporal process layer (D-112) |
-| V8 | **Packaged**: a safe, opinionated setup installed in about an hour instead of wiring projects together | F9 | Works for an expert; owner-led install next |
+| P0.1 | **Installation and first useful outcome**: a safe, opinionated setup installed in about an hour, and a first reviewed pull request the same day | F9 | Works for an expert; owner-led install next |
+| P0.2 | **Reliable delegated engineering**: one conversation turns a request into a spec, a pull request and a merge-ready result, with retries and escalation instead of babysitting | F1, F2, F5, F7, F8, F15 | Engineering side works live; completion on merge (D-135) and reminders (D-129) built offline |
+| P0.3 | **Independent verification**: every change reviewed against the approved spec on another vendor's model, by an identity that cannot approve or merge | F3, F4 | Gates and owner-only merge work and are audited (D-108); 2 of 4 merged crew pull requests passed review; the review package (D-133) and distinct review outcomes (D-137) built offline |
+| P0.4 | **One decisions inbox**: only what needs the owner, each item one click away, across every repository | F2, F6; the #decisions and #crew split, spec-ready notices | Brief and the #decisions and #crew split work live (D-114); reminders built offline (D-129) |
+| P0.5 | **Workspace and credential isolation**: each agent on its own least-privilege identity and workspace, a stop switch, spend caps, self-hosted with any model | F7, F10, F14, F16 | Per-run isolation for the Engineer and Reviewer works; the worker holds one key (D-135); Hermes personas share one process; the Researcher's own container is planned (D-126); spend caps built offline (D-128); endpoint exposure open (D-109) |
+| P1 | **Upstream contribution lifecycle**: contribute to public projects as yourself, with the crew doing the work in a fork | F20 | Built and tested offline (D-131, D-132) |
+| P1 | **Multi-repo engineering**: work, review and decisions routed per repository | F11 | One board and one #decisions serve all repositories; per-project routing next |
+| P1 | **Design discovery and research before building**: sourced recommendations and tested designs, so the crew builds the right things | F17 | Research drafts arrive live; design discovery built offline (D-139) |
+| P1 | **Automatic recovery**: model fallback, retries, supervision and backups without the owner stepping in | F16 | Restore drill passed live; worker model fallback works; supervisor and nightly backup built offline; chat personas have no fallback |
+| Also | **A weekly review against your goals**, with proposed priorities | F11, F12 | Works |
+| Also | **Ship, then write about it**: each release gets notes, an optional write-up of the work, and drafts for sharing it, with responses fed back to Product | F13, F18, F19 | Release drafts work; Marketing built, live test pending; sharing drafts later |
+| Deferred | **A view of the office**: everything in progress and what it waits on | F14, F15; Temporal's workflow view | Temporal's read-only view exists (D-140); a richer office view is deferred |
 
-**Order of work (D-127):** reliability and trust first: the Temporal process layer, model fallback (D-125), the Researcher's own container (D-126), then hard spend caps (F14, F7; built offline in D-128, live run pending). Then customer zero and the three positioning tests, before more personas (Sales). Every step is measured against the success measures below.
+**Order of work (D-141):** the P0 items in the order above, then the P1 items. Within them, proving what is built offline comes before building more: completion on merge, the review package and the reminders observed live, and an unaided install by a new owner. The earlier reliability order (D-127: the Temporal process layer, model fallback, the Researcher's own container, spend caps) continues inside P0.2, P0.5 and P1. More personas (Sales) wait until the P0 items hold. Every step is measured against the success measures below.
 
 ## v1 features
 
@@ -101,8 +103,8 @@ Each feature exists because a flow step or a rule needs it. "Done when" is the a
 | F15 | Long-running work | Investigations and multi-step work run as linked cards, with ledgers and progress updates |
 | F16 | Recovery | The board and service data are backed up nightly off the machine, and a documented restore takes under an hour |
 | F17 | Research before building | A proposal from the owner, engineering or users becomes a sourced research brief with a recommendation, in the HQ repository, before any spec is written |
-| F18 | Marketing drafts | Positioning, website copy and a launch plan exist as drafts in the HQ or site repository; each release gets a launch post draft. The owner publishes |
-| F19 | Sales pipeline | An ideal customer profile and a pipeline of prospects from public sources live in the private HQ repository, with outreach and follow-up drafts. Nothing is sent by an agent |
+| F18 | Writing about the work | On request, a release or a body of merged work gets a blog post or write-up drafted from the record (merged pull requests, release notes, decisions), with every claim traceable to it. Drafts arrive in the HQ or site repository. The owner edits and publishes |
+| F19 | Sharing and response tracking | For something that shipped, drafts of a short post adapted to each venue the owner chooses (LinkedIn, Hacker News, Reddit, a project forum), and a record in the HQ repository of the responses the owner brings back, summarised as feedback for Product. No agent posts, replies or sends anything |
 | F20 | Upstream contributions | For any public GitHub project, the owner gets a contribution profile to approve by merging (rules quoted, AI-usage policy, sign-off, responsiveness, and contribute, not now or no), and a weekly shortlist of the most useful issues with evidence. Read-only upstream: the owner publishes every upstream action from their own fork. Then a spec in the crew's fork, the normal build and independent review there, an explainer for the owner, and `deftfolk contribute` to propose, push review rounds and reply as the owner, with maintainer feedback turned into review rounds. Status: Phases A to C built and tested offline (D-131, D-132) |
 
 ## After v1
@@ -111,8 +113,9 @@ Each feature exists because a flow step or a rule needs it. "Done when" is the a
 |---|---|
 | Architect, SRE, separate Support bot | Personas, not stack. They fit the architecture as more profiles or workflows. |
 | Front desk (AgentRB) | Faces the public, so it needs its own trust boundary. |
-| Sending outreach, bookkeeping, legal | Sending speaks for the owner and money moves need strong safeguards and a durable engine outside GitHub. Sales and Marketing draft; the owner sends. |
+| Posting or replying on the owner's behalf, bookkeeping, legal | Posting speaks for the owner and money moves need strong safeguards and a durable engine outside GitHub. Marketing and Sales draft; the owner publishes. |
 | Email and social integrations | New channels bring new risks. |
+| A richer office view | Deferred by D-141; Temporal's read-only workflow view covers it for now. |
 | Earned autonomy (work without explicit approval) and auto-merge | Need measured evidence first. |
 | Multiplayer | Single owner (D-03). |
 | Product packs (alt-infra as the first) | The interface is designed in, but built later. |
