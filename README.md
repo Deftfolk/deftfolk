@@ -1,14 +1,16 @@
 # Deftfolk
 
-**A self-hosted AI team for one developer: delegate responsibilities across projects, agents, models and tools, and keep control of what runs and what ships.**
+**Delegate engineering work across your repositories. Come back to verified changes and only the decisions that need you.**
+
+Deftfolk is a self-hosted AI team for one developer. It runs on your Mac with the models you choose, and GitHub keeps control of what ships.
 
 [![check](https://github.com/Deftfolk/deftfolk/actions/workflows/check.yml/badge.svg)](https://github.com/Deftfolk/deftfolk/actions/workflows/check.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)
 
-**Who it is for.** Developers who already use capable AI tools such as Claude Code, Codex or OpenCode. You want to manage objectives, responsibilities and decisions, not terminal sessions, individual agent runs, retries, infrastructure and handoffs between them.
+**Who it is for.** Experienced developers who already use Claude Code, Codex or OpenCode, maintain several repositories and have little uninterrupted time. You want to hand over outcomes and come back to verified work, not manage terminal sessions, individual agent runs, retries and handoffs between them.
 
-**What it does.** You talk to a Chief of staff in your own Mattermost. It hands work to persistent personas (Product, Researcher, Marketing) running on Hermes Agent. Engineering runs as GitHub Agentic Workflows: an Engineer builds and a Reviewer on a different model family checks the work. Temporal workflows dispatch work, retry it, escalate it and remind you. GitHub is the record and the authority: agents hold their own least-privilege GitHub Apps, work starts only from your approval label, and only you merge.
+**What it does.** You talk to a Chief of staff in your own Mattermost. It hands work to persistent personas running on Hermes Agent: Product turns requests into specs, the Researcher answers questions from the web, and Marketing drafts write-ups of what shipped. Engineering runs as GitHub Agentic Workflows: an Engineer builds and a Reviewer on a different model family checks the work. Temporal workflows dispatch work, retry it, escalate it and remind you. GitHub is the record and the authority: agents hold their own least-privilege GitHub Apps, work starts only from your approval label, and only you merge.
 
 **If you already use Claude Code, Codex, Cowork, Duet, OpenCode or Grok Team Bots.** Those tools already offer memory, background and scheduled work, collaboration, specialised agents, scoped permissions and sandboxes ([comparison below](#how-deftfolk-relates-to-tools-you-already-use)). Deftfolk does not replace them, and it is not the only way to get those capabilities. It combines a few specific choices:
 
@@ -147,12 +149,12 @@ sequenceDiagram
 | Chief of staff | Hermes | Your front door: routes each request to the owner persona as a card, answers status, sends the brief. Never writes the spec, research or copy itself | Chief of staff App (actions and issues write), board, memory |
 | Product | Hermes | Design discovery for substantial or ambiguous proposals (premise check, approaches compared, design draft before any spec), specs, feedback triage, weekly review, upstream assessment and scouting, explainers | Product App (issues write), board, memory |
 | Researcher | Hermes, low trust | Sourced briefs from the open web | Web search and page extraction only. No GitHub credentials |
-| Marketing | Hermes, low trust | Positioning, launch and announcement drafts | Read-only GitHub token |
+| Marketing | Hermes, low trust | Blog posts, write-ups and announcements drafted from what shipped | Read-only GitHub token |
 | Engineer | gh-aw, per run | Implements an approved spec. Fix and supersede modes for open PRs | Engineer App via safe outputs |
 | Reviewer | gh-aw, per run, different model family | Verifies a PR against the approved spec | Reviewer App: comment or request changes, never approve |
 | Release | gh-aw, per run | Draft releases and announcements | Release App. Nothing is published |
 
-Business output (specs aside) reaches you as `[draft]` pull requests under `hq/` in the first connected repository, which acts as your knowledge home. You accept a draft by merging it. Engineering output reaches you as pull requests in the target repository.
+Written output (specs aside) reaches you as `[draft]` pull requests under `hq/` in the first connected repository, which acts as your knowledge home. You accept a draft by merging it. Engineering output reaches you as pull requests in the target repository.
 
 ## Architecture
 
@@ -258,7 +260,7 @@ Models are set per install in your local configuration, never in the repository.
 | Reviewer evidence package (D-133) | **Offline** | Tests run the package step against a local repository |
 | Design discovery before specs: premise challenge, approaches compared, design drafts under `hq/designs/` (D-139) | **Offline** | Contract and authority tests; behavioural evals need a live model |
 | Distinct review outcomes: insufficient evidence, review unavailable, no approved spec (D-137) | **Offline** | Merged in #101; each has its own message and retry rule. Not yet observed live |
-| Draft outbox: business drafts as PRs | **Live** | #29, #80, #84 merged into `hq/` |
+| Draft outbox: research and writing drafts as PRs | **Live** | #29, #80, #84 merged into `hq/` |
 | Draft proposed only once its PR exists (D-133) | **Offline** | Time-skipping tests for failure, retry and owner notice |
 | Upstream contribution (D-131, D-132) | **Offline** | Practice fork connected. End-to-end live run not complete |
 | SRE agent (D-134, proposed) | **Experimental** | Not deployed. `tests/test_sre.py` |
@@ -330,7 +332,7 @@ Many of the capabilities Deftfolk uses already exist elsewhere, often with less 
 ## Known limitations
 
 - **Persona isolation:** the four Hermes personas share one process, one OS user and one data volume, and the pod has one flat network in which Temporal's gRPC has no authentication.
-- **One knowledge home:** all business drafts go to the first connected repository. One board, one `#decisions` and persona memory span every project.
+- **One knowledge home:** all drafts go to the first connected repository. One board, one `#decisions` and persona memory span every project.
 - **Review outcomes:** insufficient evidence, an unavailable review and a missing approved spec are now told apart (D-137), but only offline so far; the evidence package that should reduce "not verified" is not yet observed live.
 - **Scheduled jobs after a restore:** a restore leaves the crew's scheduled jobs paused, and nothing resumed them (found and resumed by hand on 2026-12-24; making `restore` resume them is the next fix).
 - **Completion and drafts:** completion on merge (D-135) and PR-confirmed drafts (D-133) are offline only. The live board may still hold duplicate or stale `Deliver` cards from before D-135.
@@ -344,21 +346,19 @@ Many of the capabilities Deftfolk uses already exist elsewhere, often with less 
 
 ## Roadmap
 
-1. **Prove what is built:**
-   - completion on merge, the review package and PR-confirmed drafts observed live;
-   - the spend disable cycle, reminders and the supervisor exercised by real events;
-   - one upstream contribution end to end;
-   - an unaided install by a new owner.
-2. **Observe the new review outcomes live** (D-137, merged): insufficient evidence, review unavailable and no approved spec, each with its own message and retry rule.
-3. **Isolation by trust:**
+In priority order (D-141). Most of the next work is proving live what is already built offline.
+
+1. **Installation and first useful outcome:** an unaided install by a new owner, ending in a first reviewed pull request the same day.
+2. **Reliable delegated engineering:** completion on merge and PR-confirmed drafts observed live; reminders, the supervisor and the spend disable cycle exercised by real events; the chat personas' model fallback applied.
+3. **Independent verification:** the review package and the new review outcomes (D-137: insufficient evidence, review unavailable, no approved spec) observed live.
+4. **One decisions inbox** that stays the only place you need to look, across every repository.
+5. **Workspace and credential isolation:**
    - the Researcher in its own container (D-126);
    - separate model keys per persona;
    - a network split so only the worker reaches Temporal;
    - OpenShell for Hermes once its open issues are solved.
-4. **Reliability:** apply the chat personas' model fallback, and add an explicit knowledge repository and per-project routing.
-5. **Operations:** qualify the SRE agent live before recommending it.
-6. **Bring your own engine:** a gh-aw engine per role, with the Reviewer always kept on a different model family.
-7. **Later:** sales drafts and a richer office view.
+6. **Next:** one upstream contribution end to end; an explicit knowledge repository and per-project routing for multi-repo work; design discovery observed live; automatic recovery; the SRE agent qualified live; a gh-aw engine per role, with the Reviewer always on a different model family.
+7. **Later:** drafts for sharing what shipped in the places your readers are, with their responses fed back to Product. A richer office view is deferred.
 
 The reasoning behind the order is in [docs/product.md](docs/product.md) and [docs/decisions.md](docs/decisions.md).
 
