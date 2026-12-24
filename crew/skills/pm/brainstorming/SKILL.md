@@ -34,7 +34,7 @@ Before you start implementing, you must, in order:
    human partner pick one (see Lay out the approaches).
 2. Write the design doc, short or full (see Size the Work).
 3. Get their approval of that doc.
-4. Turn it into Deftfolk work: a spec issue with the `write-spec` skill for something to build, or an `hq/` draft for direction or plans: a `Draft: hq/goals.md` card (set-direction skill) or a `Draft: <name>` card for `pm`, whose result the draft outbox proposes under `hq/product/`. Positioning belongs to Marketing.
+4. Turn it into Deftfolk work: a spec issue with the `write-spec` skill for something to build, or an `hq/` draft for direction or plans: a `Draft: hq/goals.md` card (set-direction skill) or a `Draft: <name>` card for `pm`, whose result the draft outbox proposes under `hq/product/`. A decision about the project itself (keep, adopt, replace or remove a component, or which of several ways to go) is a `Design: <short title>` card for `pm` with skill `design-discovery`, which challenges the premise and compares approaches into an `hq/designs/` draft. Positioning belongs to Marketing.
 
 If nothing is open when you write your first message and there's one
 sensible way, steps 1 to 3 happen in that message (see Your First

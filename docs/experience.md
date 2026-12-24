@@ -197,6 +197,19 @@ Then, once the owner has an issue (D-132):
 
 Support: `conversation` (routing), `assess-upstream`, `scout-issues`, `write-spec`, `explain-change`, `review-to-fix-spec`, `upstream_facts.py`, `ContributionWorkflow`, `deftfolk contribute`, the outbox contract. Offline-tested; not yet run live.
 
+### J13 Should we? (design discovery)
+
+Start: a decision about the project itself, before anything is specified. "Should we keep Temporal?", "should every persona have its own sandbox?", "OpenCode or what we have?", or a proposal big or vague enough that building the first idea could waste time. (A question answered outside the project, such as demand or how others do it, is J9.)
+
+1. The Chief of staff routes the owner's words as one `Design:` card to Product. A bug fix or routine change is a `Spec:` card instead (J2).
+2. Product (`design-discovery`) reads the README, AGENTS.md, architecture and decisions, `hq/goals.md`, earlier designs under `hq/designs/` and briefs under `hq/research/`, and the code the question touches. If a merged decision already answers it, Product blocks the card with one question ("what has changed?") and writes nothing more. If the card turns out obvious, it becomes a `Spec:` card.
+3. Where only the owner knows something that changes the answer, Product asks it, one question at a time, as a blocked card with options and its pick. Where outside facts decide it, Product opens a `Research:` card for the Researcher and a child `Design:` card that resumes when the brief is done (J9 steps 3 and 4).
+4. Product writes the design: the objective, the problem apart from the proposed solution, each premise with its evidence, what doing nothing costs, what already exists, real approaches (normally no change, minimal, reuse, stronger architecture) rated on the same ten criteria, its own recommendation, and the owner's decision points.
+5. The draft outbox proposes it as `hq/designs/<slug>.md`, a `[draft]` pull request. Merging it records the decision, and later designs read it instead of asking again. Merging builds nothing.
+6. When the owner asks for the spec ("spec hq/designs/<slug>.md"), the Chief of staff routes a `Spec:` card and Product writes it from the merged design (J2 from step 3); nothing is built until the owner adds `agent:ready`.
+
+Support: `conversation`, `design-discovery`, `research`, `deep-research`, `write-spec`, the outbox contract (D-139). Offline-tested; the behavioural evals (`evals/design-discovery.yaml`) and the live path wait on a model endpoint.
+
 ## Customer zero: Deftfolk builds Deftfolk
 
 Deftfolk's own repository becomes the first connected product. The owner uses J0 to J8 on Deftfolk's own backlog. That is the evidence for the success measures in product.md (owner minutes per merged pull request, merges without edits).
@@ -226,6 +239,7 @@ Two things must change first:
 | J10 marketing | Marketing (low-trust profile, read-only GitHub, D-121, D-123) | `positioning`, `launch-plan`, `announce`; outbox contract to `propose-draft` | Exists offline; outbox workflow and live test pending |
 | J11 sales | Sales | `ideal-customer`, `pipeline`, `outreach-draft` | **Missing** |
 | J12 upstream | Chief of staff (routes), Product, Engineer, Reviewer, the owner's `deftfolk contribute` | `conversation`, `assess-upstream`, `scout-issues`, `write-spec`, `explain-change`, `review-to-fix-spec`, `upstream_facts.py`, `ContributionWorkflow`, outbox contract | Phases A to C exist offline (D-131, D-132); live test pending |
+| J13 design discovery | Chief of staff (routes), Product, Researcher | `conversation`, `design-discovery`, `research`, `deep-research`, `write-spec`; outbox contract to `hq/designs/` | Exists offline (D-139); behavioural evals and live test pending |
 
 ## What to build next, in order
 

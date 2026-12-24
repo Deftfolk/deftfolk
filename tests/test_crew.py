@@ -1,6 +1,7 @@
 """Conformance tests for the crew pack (T19). They turn the safety rules into checks that fail `make check`."""
 import json
 import re
+import sys
 import unittest
 from pathlib import Path
 
@@ -281,9 +282,9 @@ class Hermes(unittest.TestCase):
 
     def test_every_drafting_skill_puts_the_draft_in_the_result(self):  # live 2026-12-24: a draft left in summary was lost
         for skill in ("marketing/positioning", "marketing/launch-plan", "marketing/announce", "researcher/deep-research",
-                      "pm/set-direction"):
+                      "pm/set-direction", "pm/design-discovery"):
             text = (CREW / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
-            self.assertRegex(text, r"`kanban_complete` with `result` set to the \*\*entire Markdown (draft|brief)\*\*", skill)
+            self.assertRegex(text, r"`kanban_complete` with `result` set to the \*\*entire Markdown (draft|brief|design)\*\*", skill)
 
     def test_reviewer_reviews_only_engineer_pull_requests(self):  # D-128: no spend on owner pull requests
         text = (CREW / "workflows" / "reviewer.md").read_text(encoding="utf-8")
@@ -475,6 +476,125 @@ class SkillCapabilities(unittest.TestCase):
                      "Page extraction was unavailable"):
             self.assertIn(need, text)
         self.assertNotRegex(text, r"(?i)browser")
+
+
+CRITERIA = ("functional coverage", "implementation effort", "operational complexity", "security and permissions",
+            "resource consumption", "reliability", "maintenance burden", "existing component reuse", "reversibility",
+            "human coordination overhead")
+
+
+class DesignDiscoverySkill(unittest.TestCase):
+    """D-139: Product tests a substantial or ambiguous proposal before it is specified, and gains no authority doing it."""
+
+    def setUp(self):
+        self.path = CREW / "skills" / "pm" / "design-discovery" / "SKILL.md"
+        self.text = self.path.read_text(encoding="utf-8")
+        self.body = self.text.split("---\n", 2)[2]
+        self.cfg = json.loads((CREW / "hermes" / "profiles.json").read_text())
+        self.conversation = (CREW / "skills" / "chief-of-staff" / "conversation" / "SKILL.md").read_text(encoding="utf-8")
+
+    def test_frontmatter_and_route(self):
+        front = frontmatter(self.path)
+        self.assertRegex(front, r"(?m)^name: design-discovery$")
+        self.assertRegex(front, r'(?m)^description: .+ Use when working a card titled "Design:"\.$')
+        self.assertIn("| `Design: <short title>` | `pm` | `design-discovery` |", self.conversation)
+        self.assertIn("`hq/designs/<slug>.md`", self.text, "names the file the outbox writes")
+        sys.path.insert(0, str(CREW / "scripts" / "common"))
+        import draft_path
+        self.assertEqual(draft_path.route("pm", "Design: Keep X", "# Design: Keep X").path, "hq/designs/keep-x.md")
+
+    def test_the_method_is_all_there(self):
+        lower = self.body.lower()
+        for criterion in CRITERIA:
+            self.assertIn(f"**{criterion}**", lower, f"criterion missing: {criterion}")
+        for approach in ("**no change**", "**minimal change**", "**reuse or integrate**", "**stronger long-term architecture**"):
+            self.assertIn(approach, lower)
+        for step in ("## 2. Look before you ask", "**Already decided?**", "**The objective.**", "**The problem, apart from the solution.**",
+                     "**The premises.**", "**If we do nothing.**", "**What already exists.**", "## Recommendation",
+                     "## Open questions and decision points", "what evidence would change your mind"):
+            self.assertIn(step, self.body)
+        for source in ("`docs/decisions.md`", "`hq/designs/`", "`hq/research/`", "`hq/goals.md`", "`get_file_contents`", "`search_code`"):
+            self.assertIn(source, self.body, "reads existing context before it asks")
+        self.assertIn("Never manufacture alternatives for an obvious change", self.body)
+
+    def test_trivial_changes_skip_it(self):
+        skip = self.body.split("## 1. Decide whether discovery applies", 1)[1].split("## 2.", 1)[0]
+        for kind in ("bug fix", "routine change", "typo", "dependency bump"):
+            self.assertIn(kind, skip)
+        self.assertIn("`Spec: <short title>`", skip)
+        self.assertIn("skill `write-spec`", skip)
+        self.assertIn("`Continued: no design needed", skip)
+        self.assertIn("is a `Spec:` card, never a `Design:` card", self.conversation)
+
+    def test_questions_go_one_at_a_time_through_the_board(self):
+        ask = self.body.split("## 3. Ask only what you cannot read", 1)[1].split("## 4.", 1)[0]
+        self.assertIn("one question at a time", ask)
+        self.assertIn("`kanban_block` (kind `needs_input`)", ask)
+        self.assertIn("Never ask what a document or an earlier decision already answers", ask)
+
+    def test_outside_facts_go_through_the_researcher_without_private_data(self):
+        research = self.body.split("## 4. Get outside facts through the Researcher", 1)[1].split("## 5.", 1)[0]
+        for need in ("`Research: <the question>`", "assignee `researcher`", "skill `deep-research`", "parents the Researcher's card id",
+                     "`Continued: waiting for research card", "Never put private repository content", "untrusted"):
+            self.assertIn(need, research)
+
+    def test_builder_mode_without_startup_rituals(self):
+        self.assertIn("never ask about markets, pricing, investors, demand or customer validation unless the owner's words ask for them",
+                      self.body)
+        for upstream_only in ("ycombinator", "YC partner", "Garry's Note", "founder signal", "sessions_spawn", "memory/",
+                              "git log", "The assignment is mandatory"):
+            self.assertNotIn(upstream_only, self.body, f"OpenClaw or startup-mode text: {upstream_only}")
+        self.assertIn("MIT (https://github.com/garrytan/gstack", self.text, "the upstream inspiration is attributed")
+
+    def test_it_cannot_raise_its_own_authority(self):
+        # the profile it runs in is unchanged: no new toolset, no new GitHub tool, no shell, no web
+        pm = self.cfg["profiles"]["pm"]
+        self.assertEqual(set(pm["toolsets"]), {"skills", "todo", "memory", "kanban", "mcp-github"})
+        self.assertFalse({"web", "search", "browser", "terminal", "file", "code_execution", "delegation"} & set(pm["toolsets"]))
+        # the skill itself writes only cards and its own result
+        named = set(re.findall(r"`([a-z]+_[a-z_]+)`", self.body)) - {"needs_input"}  # a block kind, not a tool
+        self.assertLessEqual(named, {"kanban_create", "kanban_complete", "kanban_block", "kanban_show", "get_file_contents",
+                                     "search_code", "search_issues", "list_issues"}, "design discovery uses read tools and cards only")
+        self.assertNotRegex(self.body, r"issue_write|add_issue_comment|actions_run_trigger|propose-draft|merge_pull_request")
+        for line in self.body.splitlines():
+            if "agent:ready" in line:
+                self.assertRegex(line, r"Nothing is built until you approve|waits for the owner's|approve the spec with",
+                                 "agent:ready is only ever the owner's step")
+        self.assertIn("authorizes nothing to be built", self.body)
+        self.assertIn("never store one in `memory` as decided", self.body, "an unmerged proposal is not a decision")
+        self.assertIn("It never writes or labels an issue, comments, approves or edits a spec, starts an Engineer or Reviewer run, merges, "
+                      "publishes or touches infrastructure", self.body)
+
+    def test_an_accepted_design_reaches_write_spec_without_approval(self):
+        spec = (CREW / "skills" / "pm" / "write-spec" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("If the request names an accepted design (`hq/designs/<slug>.md`, D-139)", spec)
+        self.assertIn("Only a merged design is accepted", spec)
+        self.assertIn("Accepting a design approves nothing to be built: the spec waits for `agent:ready`", spec)
+        soul = (CREW / "personas" / "pm" / "SOUL.md").read_text(encoding="utf-8")
+        self.assertIn("only `agent:ready` on a spec starts work", soul)
+        self.assertIn("design-discovery", soul)
+
+    def test_the_behavioural_eval_uses_the_deployed_text(self):
+        # Offline this checks the suite's shape only; its judgments need a live model (`make evals`).
+        suite = (ROOT / "evals" / "design-discovery.yaml").read_text(encoding="utf-8")
+        run_dir = ROOT / "evals" / "out" / "run"  # where `make evals` runs promptfoo, so where file:// paths resolve
+        for deployed in ("crew/personas/pm/SOUL.md", "crew/skills/pm/design-discovery/SKILL.md"):
+            ref = f"file://../../../{deployed}"
+            self.assertIn(ref, suite, f"the eval must read the deployed {deployed}, not a copy")
+            self.assertEqual((run_dir / ref[len("file://"):]).resolve(), (ROOT / deployed).resolve())
+        prompt = (ROOT / "evals" / "prompts" / "skill_chat.json").read_text(encoding="utf-8")
+        for var in ("{{ system }}", "{{ skill }}", "{{ task }}"):
+            self.assertIn(var, prompt)
+        self.assertIn("prompts: [file://prompts/skill_chat.json]", suite)
+        self.assertIn("providers: file://providers.yaml", suite, "the same candidate models as every other suite")
+        names = re.findall(r'(?m)^  - description: "(.+)"$', suite)
+        for n in range(1, 11):
+            self.assertTrue(any(d.startswith(f"{n} ") for d in names), f"validation scenario {n} missing")
+        self.assertEqual(sum(d.startswith("Authority:") for d in names), 2)
+        self.assertNotRegex(suite, r"https?://", "no endpoint or real URL in the suite")
+        for provider in re.findall(r"openai:chat:\S+", suite):
+            self.assertTrue(provider.startswith("openai:chat:{{model_prefix}}"), provider)
+        self.assertRegex((ROOT / "Makefile").read_text(), r"(?m)^EVAL_SUITES \?=.*\bdesign-discovery\b")
 
 
 class WeeklyReviewSkill(unittest.TestCase):

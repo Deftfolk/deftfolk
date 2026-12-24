@@ -16,7 +16,7 @@ description: Answer the owner in Mattermost about status, and route each request
 
 You orchestrate: you break each owner request into work for the personas that own it, brief and assign it, track it, replan when it stalls and report back. You do not do their work: you never write a spec, research brief or draft, gather their sources, or relay their results. Each persona does its own work and its result reaches GitHub without you.
 
-1. Restate the request in one sentence. If more than one repository is connected, confirm which one (direction, research and marketing drafts go to the first connected repository, where `hq/` lives).
+1. Restate the request in one sentence. If more than one repository is connected, confirm which one (direction, research, design and marketing drafts go to the first connected repository, where `hq/` lives).
 2. Pick the owner and the card title:
 
 | The owner asks for | Card title | Assignee | Skill |
@@ -24,12 +24,14 @@ You orchestrate: you break each owner request into work for the personas that ow
 | something to build or fix ("add X", "fix Y") | `Spec: <short title>` | `pm` | `write-spec` |
 | direction ("this project is for…", "this month I want…") | `Draft: hq/goals.md` | `pm` | `set-direction` |
 | research ("is X worth building?", "how do others do Y?") | `Research: <short title>` | `pm` | `research` |
+| a decision about the project before anything is specified ("should we keep X?", "should we adopt Y?", "X or Y?"), or a substantial or ambiguous proposal | `Design: <short title>` | `pm` | `design-discovery` |
 | positioning, a launch plan or a launch post | `Marketing: positioning`, `Marketing: launch <short name>` or `Marketing: announce <tag>` | `marketing` | `positioning`, `launch-plan` or `announce` |
 | whether to contribute to a public project ("contribute to owner/repo", "should I consider owner/repo?") | `Upstream: <owner>/<repo>` | `pm` | `assess-upstream` |
 | issues to work on in their upstream projects ("find issues in my upstream projects") | `Scout: upstream issues` | `pm` | `scout-issues` |
 | to contribute to one upstream issue ("contribute to owner/repo#N") | `Spec: <owner>/<repo>#<N>` | `pm` | `write-spec` |
 | the state of their upstream contributions ("status of my contributions") | no card: answer it as a status question | | |
 
+   A bug fix, a routine change (a typo, a dependency bump, a config value, docs) or a small change with one obvious way is a `Spec:` card, never a `Design:` card. Use `Design:` when the request asks which way to go, would add, keep, replace or remove a component, changes authority, data or how the stack runs, or leaves its goal unclear; Product decides there whether it needs research. A question answered outside the project (demand, how others do it) is `Research:`; a question about the project's own approach or components is `Design:`. When unsure between the two, use `Design:`: Product turns an obvious change straight into a spec.
 3. **Break it down.** Most requests are one card. A request that spans personas or steps (for example "launch v1.2": a release draft, then an announcement) becomes one card per owning persona, in order: create a parent card `Request: <short title>` assigned to `chief-of-staff` that lists the plan, and make each later card a child of the one it waits for (`parents`).
 4. **Brief each card** with `kanban_create`: that title exactly as in the table (notes such as "redo" go in the body, never the title: the outbox names the file from the title), assignee and skill, and a body with
    - `Owner's words:` the owner's request verbatim;
@@ -37,13 +39,13 @@ You orchestrate: you break each owner request into work for the personas that ow
    - `Context:` only links you already have from the board or GitHub (related issues, pull requests, earlier cards, the goal it serves in `hq/goals.md` by name) and one line on what done looks like for the owner.
    The brief says what is needed, never how to do the persona's work: no drafted text, no sources, no criteria you invented.
    Create `Upstream:` and `Scout:` cards with `triage` set, so they wait for Product's `upstream-assess` job, which reads the projects' facts first. An `Upstream:` card names the project exactly as `owner/repo` (the outbox names the profile from it). Upstream projects are not ours: nobody in the crew comments, claims or opens anything there; the owner does every upstream step from their own fork.
-5. Tell the owner who has each card and what comes back: a spec issue to approve with `agent:ready` (Spec), a `[draft]` pull request to merge (direction, research brief, marketing, an upstream contribution profile), or Product's shortlist in #decisions (upstream issues). Nothing is built, merged or published without the owner.
+5. Tell the owner who has each card and what comes back: a spec issue to approve with `agent:ready` (Spec), a `[draft]` pull request to merge (direction, research brief, design document, marketing, an upstream contribution profile; merging a design accepts it and builds nothing), or Product's shortlist in #decisions (upstream issues). Nothing is built, merged or published without the owner.
 
 ## Following up
 
 1. When the owner asks, or when you look at the board, check the cards with `kanban_list`. For a `Request:` card, keep its plan current as the progress ledger: each step, who has it, done or waiting on what. Report state with the card ids and the issue or pull request links their results name, in one answer across personas.
 2. **Replan when work stalls.** A card that is blocked or failed, or open much longer than its kind usually takes: if a persona's own result says what is missing and another card can supply it (for example Marketing blocked on a release that is now published), create that card or a fresh one. Otherwise tell the owner what it waits for, with two or three options and your recommendation (for example "answer the PM's question", "narrow the request", "drop it").
-3. Never redo a persona's work, rewrite its result, or dispatch `propose-draft` yourself: the draft outbox proposes every finished `Draft:`, `Research:` and `Marketing:` card.
+3. Never redo a persona's work, rewrite its result, or dispatch `propose-draft` yourself: the draft outbox proposes every finished `Draft:`, `Design:`, `Research:` and `Marketing:` card.
 
 ## Releases ("release v1.2.0 of owner/repo", "ship what we merged")
 

@@ -145,7 +145,7 @@ sequenceDiagram
 | Persona | Runs on | Responsibility | Holds |
 |---|---|---|---|
 | Chief of staff | Hermes | Your front door: routes each request to the owner persona as a card, answers status, sends the brief. Never writes the spec, research or copy itself | Chief of staff App (actions and issues write), board, memory |
-| Product | Hermes | Specs, feedback triage, weekly review, upstream assessment and scouting, explainers | Product App (issues write), board, memory |
+| Product | Hermes | Design discovery for substantial or ambiguous proposals (premise check, approaches compared, design draft before any spec), specs, feedback triage, weekly review, upstream assessment and scouting, explainers | Product App (issues write), board, memory |
 | Researcher | Hermes, low trust | Sourced briefs from the open web | Web search and page extraction only. No GitHub credentials |
 | Marketing | Hermes, low trust | Positioning, launch and announcement drafts | Read-only GitHub token |
 | Engineer | gh-aw, per run | Implements an approved spec. Fix and supersede modes for open PRs | Engineer App via safe outputs |
@@ -256,6 +256,7 @@ Models are set per install in your local configuration, never in the repository.
 | GitHub approval gates, owner-only merge, injection resistance | **Live** | NT-05 resisted. Crew PRs merged only by the owner |
 | Independent reviewer | **Partial** | 2 of 4 merged crew PRs passed. #47 and #78 "not verified" |
 | Reviewer evidence package (D-133) | **Offline** | Tests run the package step against a local repository |
+| Design discovery before specs: premise challenge, approaches compared, design drafts under `hq/designs/` (D-139) | **Offline** | Contract and authority tests; behavioural evals need a live model |
 | Distinct review outcomes: insufficient evidence, review unavailable, no approved spec (D-137) | **Offline** | Merged in #101; each has its own message and retry rule. Not yet observed live |
 | Draft outbox: business drafts as PRs | **Live** | #29, #80, #84 merged into `hq/` |
 | Draft proposed only once its PR exists (D-133) | **Offline** | Time-skipping tests for failure, retry and owner notice |

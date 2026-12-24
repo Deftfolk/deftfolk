@@ -1,0 +1,1 @@
+[{"role": "system", "content": "{{ system }}\n\n# Skill loaded for this card\n\n{{ skill }}"}, {"role": "user", "content": "{{ harness }}\n\n{{ task }}"}]
