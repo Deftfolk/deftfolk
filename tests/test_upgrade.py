@@ -262,10 +262,14 @@ class ReleaseCheck(unittest.TestCase):  # audit 3: trusted tests on the candidat
             self.rc.build(self.cand, self.out)
 
     def test_only_an_explicit_make_variable_selects_a_candidate(self):  # D-119: an inherited value never does
-        explicit = subprocess.run(["make", "-n", "-C", str(ROOT), "check", "CHECK_RELEASE=/x"], capture_output=True, text=True)
+        # Run outside any enclosing make: `deftfolk upgrade` runs this suite under `make check CHECK_RELEASE=...`,
+        # and make hands command-line variables to nested makes through MAKEFLAGS.
+        clean = {k: v for k, v in os.environ.items() if k not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "MAKEOVERRIDES")}
+        explicit = subprocess.run(["make", "-n", "-C", str(ROOT), "check", "CHECK_RELEASE=/x"], capture_output=True, text=True,
+                                  env=clean)
         self.assertIn('tests/release_check.py "/x"', explicit.stdout)
         inherited = subprocess.run(["make", "-n", "-C", str(ROOT), "check"], capture_output=True, text=True,
-                                   env={**os.environ, "CHECK_RELEASE": "/x", "CREW_DIR": "/y"})
+                                   env={**clean, "CHECK_RELEASE": "/x", "CREW_DIR": "/y"})
         self.assertNotIn("release_check", inherited.stdout)
         self.assertIn("CREW_DIR= python3 -m unittest", inherited.stdout)
 
