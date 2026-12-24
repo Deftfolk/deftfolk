@@ -218,7 +218,7 @@ cmd_backup() {  # F16: Hermes full backup + Mattermost database, encrypted with 
   load
   : "${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY in config.env}"
   umask 077  # audit B10: staging holds every profile's credentials in plain text
-  local stage; stage="$(mktemp -d)"; trap 'rm -rf "$stage" "$DEFTFOLK_DIR/.backup-stage"' EXIT
+  local stage; stage="$(mktemp -d)"; trap "rm -rf '$stage' '$DEFTFOLK_DIR/.backup-stage'" EXIT  # expanded now: locals are gone when EXIT runs
   # Exit 1 means "incomplete": only Hermes's bundled default skill descriptions are unreadable, and the image
   # regenerates them on start. Accept it when the zip exists; anything else (for example 2, already running) fails.
   local rc=0 warnings; warnings="$(hx backup -o /opt/data/backups/latest.zip 2>&1 | grep -c 'Permission denied' || true)"; rc=${PIPESTATUS[0]:-0}
@@ -228,7 +228,7 @@ cmd_backup() {  # F16: Hermes full backup + Mattermost database, encrypted with 
   podman exec -u 0 "$POD-hermes" rm -f /opt/data/backups/latest.zip
   podman exec "$POD-postgres" pg_dump -U mmuser -d mattermost --clean > "$stage/mattermost.sql"
   # The Temporal database (D-124): paused for a consistent copy of the SQLite file and its journal.
-  podman pause "$POD-temporal" >/dev/null && trap 'podman unpause "$POD-temporal" >/dev/null 2>&1; rm -rf "$stage" "$DEFTFOLK_DIR/.backup-stage"' EXIT
+  podman pause "$POD-temporal" >/dev/null && trap "podman unpause '$POD-temporal' >/dev/null 2>&1 || true; rm -rf '$stage' '$DEFTFOLK_DIR/.backup-stage'" EXIT  # unpausing a running container fails (125)
   # Copy the folder contents into an existing folder: copying /data itself from a paused container lands the
   # file beside the target (live 2026-12-24), so the backup found no database.
   mkdir -p "$stage/temporal"; podman cp "$POD-temporal":/data/. "$stage/temporal/"; podman unpause "$POD-temporal" >/dev/null
@@ -250,7 +250,7 @@ cmd_restore() {  # AT-16: restore the latest snapshot; Hermes restarts with mess
   : "${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY in config.env}"
   umask 077
   local stage="$DEFTFOLK_DIR/.restore-stage" repo_mount=() repo="$RESTIC_REPOSITORY"
-  rm -rf "$stage"; mkdir -p "$stage"; trap 'rm -rf "$stage"; podman exec -u 0 "$POD-hermes" rm -f /tmp/restore.zip 2>/dev/null || true' EXIT
+  rm -rf "$stage"; mkdir -p "$stage"; trap "rm -rf '$stage'; podman exec -u 0 '$POD-hermes' rm -f /tmp/restore.zip >/dev/null 2>&1 || true" EXIT  # live AT-16: a single-quoted trap failed on the gone local
   podman start "$POD-hermes" >/dev/null  # the import runs inside Hermes; the stop switch is re-applied below
   if [[ "$repo" == /* ]]; then repo_mount=(-v "$repo:/repo"); repo=/repo; fi
   podman run --rm -e RESTIC_PASSWORD_FILE=/pass -v "$SECRETS/restic.pass:/pass:ro" -v "$stage:/out" "${repo_mount[@]}" \

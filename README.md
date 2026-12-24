@@ -70,14 +70,14 @@ Deftfolk takes a third path:
 | Capability | Built | Proven live |
 |---|---|---|
 | Owner-only approval and merge, stop switch, injection resistance | ✅ | ✅ |
-| Request → spec → build → independent review → merge | ✅ | ✅ (first runs on the Temporal process layer in progress) |
+| Request → spec → build → independent review → merge | ✅ | ✅ (including through the Temporal process layer) |
 | Chief of staff orchestration; self-sufficient personas | ✅ | 🟡 routing and handoffs seen live |
 | Feedback triage, weekly review, daily brief, release drafts | ✅ | ✅ |
-| Research brief and marketing drafts as pull requests | ✅ | 🟡 first live runs in progress |
+| Research brief and marketing drafts as pull requests | ✅ | ✅ (merged into `hq/`) |
 | Hard spend caps | ✅ | ✅ |
 | Model fallback and retries | ✅ | ⏳ awaiting a live outage |
-| Reminders for waiting decisions, persona-card supervisor | 🔨 | — |
-| Encrypted backups and a timed restore drill | ✅ | ⏳ drill pending |
+| Reminders for waiting decisions, persona-card supervisor | ✅ | ⏳ awaiting a real wait or outage |
+| Encrypted backups and a timed restore drill | ✅ | ✅ (restore and reconnect in about 4 minutes) |
 | Guided install in about an hour | 🔨 install guide in progress | ❌ |
 | Sales drafts, office view | Planned | — |
 
