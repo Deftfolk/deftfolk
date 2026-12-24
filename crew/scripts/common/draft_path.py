@@ -20,6 +20,10 @@ OUTBOX = {"pm": ("Draft: ", "hq/product", "product"),
           "researcher": ("Research: ", "hq/research", "researcher"),
           "marketing": ("Marketing: ", "hq/marketing", "marketing")}
 MARKETING_KINDS = ("positioning", "launch", "announce")
+# Upstream contribution mode (D-131): Product's `Upstream: owner/repo` card becomes that project's contribution profile.
+UPSTREAM_PREFIX = "Upstream: "
+UPSTREAM_DIR = "hq/upstreams"
+REPO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}/[A-Za-z0-9._-]{1,100}")
 SAFE_PATH = re.compile(r"hq/(?:[a-z]+/)?[a-z0-9]+(?:-[a-z0-9]+)*\.md")
 
 
@@ -44,19 +48,38 @@ def one_line(text, n):
     return " ".join("".join(c if c.isprintable() else " " for c in text or "").split())[:n]
 
 
+def upstream_repo(text):
+    """`owner/repo` when the text is exactly a GitHub repository name (GitHub's own character rules), else ""."""
+    name = text.strip() if isinstance(text, str) else ""
+    if not REPO.fullmatch(name) or name.split("/")[1] in (".", "..") or name.endswith(".git"):
+        return ""
+    return name
+
+
+def upstream_path(repo):
+    """hq/upstreams/<owner>-<repo>.md for a valid `owner/repo`, else ""."""
+    name = slug(repo.replace("/", "-")) if upstream_repo(repo) else ""
+    return f"{UPSTREAM_DIR}/{name}.md" if name else ""
+
+
 def route(assignee, title, result):
     """A `Draft` to propose, a `Rejected` to report, or None for a card that is not an outbox card."""
     if assignee not in OUTBOX or not isinstance(title, str):
         return None
     prefix, folder, persona = OUTBOX[assignee]
-    if not title.startswith(prefix):
+    upstream = assignee == "pm" and title.startswith(UPSTREAM_PREFIX)
+    if upstream:
+        prefix = UPSTREAM_PREFIX
+    elif not title.startswith(prefix):
         return None  # for example a pm `Spec:` card, whose result is issue links
     # Notes in parentheses or after a dash are commentary, not the name: "positioning (redo)" is still positioning.
     name = re.split(r"\s+[\u2013\u2014-]\s+", re.sub(r"\([^)]*\)", " ", title[len(prefix):]))[0].strip()
     words = name.split()
     if assignee == "marketing" and words and words[0].lower().strip(",.;:!") == "positioning":
         name = "positioning"  # one positioning document; launch and announce keep their name or tag
-    if assignee == "pm" and name == GOALS:
+    if upstream:
+        path = upstream_path(name)  # strict: an exact owner/repo or nothing, never a free-form slug
+    elif assignee == "pm" and name == GOALS:
         path = GOALS
     elif assignee == "marketing" and (name.split() or [""])[0].lower() not in MARKETING_KINDS:
         return Rejected(f"unknown marketing kind; use one of {', '.join(MARKETING_KINDS)}")

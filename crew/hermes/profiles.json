@@ -179,6 +179,31 @@
           "deliver": "mattermost:decisions",
           "catch_up": "off",
           "prompt": "Triage new user feedback with the feedback-triage skill, and turn the owner's own new issues (IDEAS) into specs with the write-spec skill. The lists follow."
+        },
+        {
+          "name": "upstream-assess",
+          "schedule": "every 15m",
+          "skills": [
+            "assess-upstream",
+            "scout-issues"
+          ],
+          "monitor_script": "upstream_assess.py",
+          "script": "spend_gate.py",
+          "deliver": "mattermost:decisions",
+          "catch_up": "off",
+          "prompt": "Write a contribution profile for each Upstream card listed, with the assess-upstream skill, and answer a listed Scout card with the scout-issues skill. Upstream projects are read-only. The facts follow."
+        },
+        {
+          "name": "upstream-scout",
+          "schedule": "0 9 * * 1",
+          "skills": [
+            "scout-issues"
+          ],
+          "monitor_script": "upstream_facts.py",
+          "script": "spend_gate.py",
+          "deliver": "mattermost:decisions",
+          "catch_up": "on",
+          "prompt": "Pick this week's upstream issues for the owner with the scout-issues skill. Upstream projects are read-only. The facts follow."
         }
       ],
       "scripts_dir": "crew/scripts/pm",

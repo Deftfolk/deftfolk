@@ -177,6 +177,18 @@ Start: Mattermost ("who should we sell this to?", "follow up with the people who
 
 Support: none yet. **Gap:** the Sales persona and its `ideal-customer`, `pipeline` and `outreach-draft` skills. Personal data stays in the private HQ repository and is minimised.
 
+### J12 Contribute to an upstream project
+
+Start: Mattermost ("should I contribute to ai-openshell/openshell?", "find issues in my upstream projects"). Deftfolk does not own these projects: it only reads them, and the owner takes every upstream step from their own fork (D-131).
+
+1. The Chief of staff routes the request as one `Upstream: <owner>/<repo>` card to Product, left in triage.
+2. Product's `upstream-assess` job reads the project's facts with a read-only script: license, contributing, AGENTS.md, DCO or CLA and PR template files, the outsider merge rate and median time to a first maintainer review over 90 days, open pull requests, and ranked candidate issues. Product (`assess-upstream`) then reads the project's own rules and writes a contribution profile: the AI-usage policy, key rules quoted verbatim, sign-off, acceptance and assignment rules, commit style, PR template, test command, responsiveness, fit and risks, and a recommendation: contribute, not now or no. A project that forbids AI-assisted contributions gets no.
+3. The draft outbox proposes it as `hq/upstreams/<owner>-<repo>.md`; the owner merges it. To watch the project, the owner adds its section to `hq/upstreams.md` with their fork and, in their own words, why they use it. Product never writes that story; projects such as OpenShell require the contributor to attest first-hand use.
+4. Every Monday, Product's `upstream-scout` job ranks each watched project's open issues by a documented score, and `scout-issues` posts to **#decisions** at most three per project, recommending one with why it is useful, that it can land, its risk and its fit with the owner's use. It refuses design-first and CI or workflow issues unless the profile allows them. Asking "find issues in my upstream projects" gets the same shortlist now.
+5. The owner takes the next step upstream themselves (for example asking a maintainer to accept and assign the issue). Nothing in Phase A writes upstream.
+
+Support: `conversation` (routing), `assess-upstream`, `scout-issues`, `upstream_facts.py`, the outbox contract. Offline-tested. **Gap:** later phases: the Engineer working in the owner's fork from the owner-approved issue text, and drafting the pull request and review replies for the owner to publish.
+
 ## Customer zero: Deftfolk builds Deftfolk
 
 Deftfolk's own repository becomes the first connected product. The owner uses J0 to J8 on Deftfolk's own backlog. That is the evidence for the success measures in product.md (owner minutes per merged pull request, merges without edits).
@@ -205,6 +217,7 @@ Two things must change first:
 | J9 research | Product, Researcher | `conversation`, `research`, `deep-research` (D-116), outbox contract | Exists offline (D-123); outbox workflow and live test pending |
 | J10 marketing | Marketing (low-trust profile, read-only GitHub, D-121, D-123) | `positioning`, `launch-plan`, `announce`; outbox contract to `propose-draft` | Exists offline; outbox workflow and live test pending |
 | J11 sales | Sales | `ideal-customer`, `pipeline`, `outreach-draft` | **Missing** |
+| J12 upstream | Chief of staff (routes), Product | `conversation`, `assess-upstream`, `scout-issues`, `upstream_facts.py`, outbox contract | Phase A exists offline (D-131); live test pending |
 
 ## What to build next, in order
 
