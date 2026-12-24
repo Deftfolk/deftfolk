@@ -10,7 +10,7 @@ else
 endif
 
 # Persona evaluations (T18). Needs Podman and .local/secrets/endpoint.env; runs promptfoo in a pinned Node 22 container.
-EVAL_SUITES ?= pm design-discovery reviewer chief-of-staff engineer
+EVAL_SUITES ?= pm design-discovery routing reviewer chief-of-staff engineer
 .PHONY: evals evals-summary
 # Model IDs and the endpoint stay out of git: suites use {{model_prefix}}, filled from the local models.json.
 evals:

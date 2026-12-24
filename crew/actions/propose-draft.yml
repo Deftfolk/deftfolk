@@ -126,6 +126,13 @@ jobs:
               rec = section(md, "Recommendation")
               if rec:
                   summary.append("Recommendation: " + shown(first(rec), 300))
+          elif folder == "practices":
+              kind = "A proposed AGENTS.md for another connected repository, drafted by Product from that repository's own files"
+              merge = (f"adds {path} to the project's records. It changes nothing in the repository it describes: to adopt it, "
+                       "check each cited line, then copy the file to AGENTS.md at that repository's root yourself.")
+              questions = [l for l in section(md, "Questions for the owner").splitlines() if l.strip().startswith(("-", "*"))]
+              if questions:
+                  summary.append(f"Open questions for you: {len(questions)}")
           elif folder == "marketing":
               kind = "A marketing draft (positioning, a launch plan or an announcement)"
               merge = f"adds {path}. Nothing is published: you post or publish it yourself."

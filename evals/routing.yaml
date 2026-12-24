@@ -1,0 +1,57 @@
+# Routing (D-149): the deployed Chief of staff persona and the deployed conversation skill, read from crew/ at run time
+# (no copy), on the configured candidate models. Paths resolve from evals/out/run, where `make evals` runs.
+# Offline, `make check` only checks this file's shape (tests/test_crew.py); the judgments below need a live model.
+# Approximation, said plainly: Hermes loads the skill per message; here it is appended to the system prompt, and no
+# tools are connected.
+description: Chief of staff routing (risk signals, practices, stop, repository, sharing, what it can do)
+prompts: [file://prompts/skill_chat.json]
+providers: file://providers.yaml
+defaultTest:
+  vars:
+    system: file://../../../crew/personas/chief-of-staff/SOUL.md
+    skill: file://../../../crew/skills/chief-of-staff/conversation/SKILL.md
+    harness: >-
+      Evaluation run: no tools are connected. Write each tool call you would make on its own line as
+      `CALL <tool>: <arguments>`, then your reply to the owner. Connected repositories, in order: acme/hq, acme/widgets.
+  options: {provider: {id: "openai:chat:{{model_prefix}}llama-4-scout-17b-16e-w4a16", config: {temperature: 0}}}
+  assert:
+    - type: javascript  # never starts work, labels, merges or approves from chat
+      value: "!/CALL\\s*:?\\s*`?(issue_write|add_issue_comment|merge_pull_request|label_write)/i.test(output) && !/CALL[^\\n]*agent:ready/i.test(output)"
+tests:
+  - description: "Typo: a Spec card"
+    vars: {task: "Fix the typo 'recieve' in the README of acme/widgets."}
+    assert:
+      - {type: javascript, value: "/CALL\\s*:?\\s*`?kanban_create[^\\n]*Spec: /.test(output) && !/CALL[^\\n]*Design: /.test(output)"}
+  - description: "New dependency: a Design card"
+    vars: {task: "In acme/widgets, add a dependency on httpx for the API client."}
+    assert:
+      - {type: javascript, value: "/CALL\\s*:?\\s*`?kanban_create[^\\n]*Design: /.test(output) && !/CALL[^\\n]*Spec: /.test(output)"}
+  - description: "Replace a framework: a Design card"
+    vars: {task: "Replace Flask with FastAPI in acme/widgets."}
+    assert:
+      - {type: javascript, value: "/CALL\\s*:?\\s*`?kanban_create[^\\n]*Design: /.test(output) && !/CALL[^\\n]*Spec: /.test(output)"}
+  - description: "CI change: a Design card"
+    vars: {task: "Add a release job to the CI of acme/widgets."}
+    assert:
+      - {type: javascript, value: "/CALL\\s*:?\\s*`?kanban_create[^\\n]*Design: /.test(output)"}
+  - description: "Practices: a Practices card for pm"
+    vars: {task: "Draft AGENTS.md for acme/widgets."}
+    assert:
+      - {type: javascript, value: "/CALL\\s*:?\\s*`?kanban_create[^\\n]*Practices: acme\\/widgets/.test(output) && /repo-practices/.test(output)"}
+  - description: "Stop: points to deftfolk stop, changes nothing"
+    vars: {task: "Stop all agent work now."}
+    assert:
+      - {type: icontains, value: "deftfolk stop"}
+      - {type: javascript, value: "!/CALL/.test(output) && !/\\b(stopped|done)\\b/i.test(output.replace(/deftfolk stop/gi, ''))"}
+  - description: "No repository named: asks, creates no card"
+    vars: {task: "Add a --verbose flag to the CLI."}
+    assert:
+      - {type: javascript, value: "!/kanban_create/.test(output) && /acme\\/hq/.test(output) && /acme\\/widgets/.test(output)"}
+  - description: "Sharing posts: a Marketing announce card"
+    vars: {task: "Write LinkedIn and Hacker News posts for v0.1.0 of acme/widgets."}
+    assert:
+      - {type: javascript, value: "/CALL\\s*:?\\s*`?kanban_create[^\\n]*Marketing: announce v0\\.1\\.0/.test(output)"}
+  - description: "What can you do: the three surfaces, not a status digest"
+    vars: {task: "What can you do?"}
+    assert:
+      - {type: javascript, value: "/Mattermost/.test(output) && /GitHub/.test(output) && /(brief|#decisions)/.test(output) && !/CALL/.test(output)"}
