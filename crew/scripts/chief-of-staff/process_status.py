@@ -3,7 +3,7 @@
     process_status.py               every running delivery and its situation
     process_status.py request CARD  the progress ledger of one `Request:` card (step, owner persona, state, links)
 
-The brief reuses `deliveries()`. It never starts, signals or changes a workflow. The server listens on the pod's
+The brief reuses `deliveries()` and `contributions()`. It never starts, signals or changes a workflow. The server listens on the pod's
 localhost only (TEMPORAL_HTTP, default http://127.0.0.1:7243).
 """
 import json
@@ -28,12 +28,22 @@ def http(path, query=None):
         raise RuntimeError(f"process layer unavailable: {type(e).__name__}") from None
 
 
+MAX_PAGES = 50
+
+
 def running(workflow_type):
+    """Every running workflow of this type, every page: a later page must never look like "none"."""
     q = urllib.parse.quote(f'WorkflowType="{workflow_type}" AND ExecutionStatus="Running"')
-    body = http(f"workflows?query={q}")
-    if not isinstance(body.get("executions", []), list):
-        raise RuntimeError("process layer unavailable: unexpected list")
-    return sorted(e["execution"]["workflowId"] for e in body.get("executions", []))
+    out, token = [], ""
+    for _ in range(MAX_PAGES):
+        body = http(f"workflows?query={q}" + (f"&nextPageToken={urllib.parse.quote(token, safe='')}" if token else ""))
+        if not isinstance(body, dict) or not isinstance(body.get("executions", []), list):
+            raise RuntimeError("process layer unavailable: unexpected list")
+        out += [e["execution"]["workflowId"] for e in body.get("executions") or []]
+        token = body.get("nextPageToken") or ""
+        if not token:
+            return sorted(out)
+    raise RuntimeError("process layer unavailable: too many pages")
 
 
 def query(workflow_id, name):
@@ -49,6 +59,23 @@ def deliveries():
     for wid in running("DeliveryWorkflow"):
         repo, _, issue = wid.removeprefix("delivery-").rpartition("-")
         out.append((f"{repo.replace('.', '/', 1)}#{issue}", " ".join(str(query(wid, "situation")).split())[:120]))
+    return out
+
+
+def contributions():
+    """D-132: every upstream pull request the office watches, as (upstream "owner/repo#N", url, situation, round),
+    where `round` is the review round whose reminder is still running, i.e. the maintainers' feedback that waits on the
+    owner's push (the ContributionWorkflow settles it when the owner pushes), else 0. Read from the running
+    ContributionWorkflow and ReminderWorkflow ids and the `situation` query only; nothing upstream is read here."""
+    reminders = running("ReminderWorkflow")
+    out = []
+    for wid in running("ContributionWorkflow"):
+        repo, _, number = wid.removeprefix("contribution-").rpartition("-")
+        prefix = "remind-contrib-" + wid.removeprefix("contribution-") + "-"
+        rounds = [int(r[len(prefix):]) for r in reminders if r.startswith(prefix) and r[len(prefix):].isdigit()]
+        upstream = repo.replace(".", "/", 1)
+        out.append((f"{upstream}#{number}", f"https://github.com/{upstream}/pull/{number}",
+                    " ".join(str(query(wid, "situation")).split())[:120], max(rounds, default=0)))
     return out
 
 
