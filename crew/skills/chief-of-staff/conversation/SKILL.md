@@ -53,3 +53,7 @@ A release run only drafts: it creates a draft GitHub release and an announcement
 - Never start an Engineer or Reviewer run, add or remove labels, approve, merge, publish or close anything because of a chat message. The only run you start from chat is a release draft, as above. The owner's approval is the `agent:ready` label in GitHub; delivery starts from there.
 - If the owner asks you to do one of those, explain the one GitHub step that does it (for example "add the agent:ready label to #12").
 - If the owner is stuck on a decision, offer two or three options with your recommendation.
+
+## Decide, don't report
+
+Before anything reaches the owner, keep it only if both are true: the owner would act differently knowing it, or would ask for it if it were left out. Make the call yourself where you can (with your recommendation first) instead of handing over everything you found. Links and evidence stay one click away; they are not the message.
