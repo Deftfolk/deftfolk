@@ -27,9 +27,11 @@ import activity_feed  # noqa: E402
 import draft_path  # noqa: E402
 from posts import render  # noqa: E402
 import delivery_state as ds  # noqa: E402
+from rules import transient_block  # noqa: E402
 
 WORKFLOW_FILE = {"implement": ds.WORKFLOW, "fix": ds.WORKFLOW, "supersede": ds.WORKFLOW, "review": ds.REVIEW_WORKFLOW}
 DRAFT_WORKFLOW = "propose-draft.yml"
+RELEASE = activity_feed.AUTHORS["[release] "]  # propose-draft opens `[draft]` pull requests with the release App
 MAX_ENGINEERS = 2  # Engineer runs at once across all repositories; at most one per repository (as in D-100)
 LINK = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/\d+")
 DISPATCH_LOCK = threading.Lock()  # one worker process: check-then-dispatch is atomic across workflows
@@ -200,8 +202,35 @@ class Activities:
                              {"path": req["path"], "title": req["title"], "content": req["content"], "persona": req["persona"]})
         return "dispatched"
 
+    @activity.defn(name="draft_prs")
+    def draft_prs(self, repos: list) -> list:
+        """Open outbox `[draft]` pull requests in the HQ repository, waiting for the owner's merge (V2 reminders)."""
+        repo = (repos or self.repos() or [self.github.home_repo])[0]
+        return [{"url": p["html_url"], "title": ds.quoted(p["title"]), "created": p["created_at"]}
+                for p in self.github.open_prs(repo) if p["user"]["login"] == RELEASE and p["title"].startswith("[draft] ")]
+
+    @activity.defn(name="stuck_cards")
+    def stuck_cards(self) -> list:
+        return self.board.stuck()
+
+    @activity.defn(name="card_state")
+    def card_state(self, card: str) -> dict:
+        return self.board.state(card)
+
+    @activity.defn(name="budget")
+    def budget(self, persona: str) -> str:
+        return check_budget(persona, activity.info().current_attempt_scheduled_time)
+
+    @activity.defn(name="unblock_card")
+    def unblock_card(self, card: str, reason: str) -> None:
+        self.running()
+        state = self.board.state(card)
+        if state["status"] != "blocked" or not state["transient"]:  # read again: never re-queue a deliberate block
+            raise refuse(f"card {card} is not blocked for a transient reason")
+        self.board.unblock(card, reason)
+
     def all(self):
-        return [self.issue_facts, self.labelled_issues, self.spec_ready, self.dispatch, self.tell_owner, self.tell_crew, self.remove_label,
+        return [self.draft_prs, self.stuck_cards, self.card_state, self.budget, self.unblock_card, self.issue_facts, self.labelled_issues, self.spec_ready, self.dispatch, self.tell_owner, self.tell_crew, self.remove_label,
                 self.ensure_card, self.finish_card, self.done_draft_cards, self.read_card, self.dispatch_draft,
                 self.open_requests, self.read_request, self.note_card]
 
@@ -236,6 +265,9 @@ class LiveGitHub:
         return [{"name": r.get("display_title") or "", "created": r["created_at"]}
                 for r in ds.gh_pages(f"repos/{repo}/actions/workflows/{workflow_file}/runs?per_page=100&created=>={ds.since(2)}",
                                      "workflow_runs")]
+
+    def open_prs(self, repo):
+        return ds.gh_pages(f"repos/{repo}/pulls?state=open&per_page=100")
 
     def default_branch(self, repo):
         return ds.gh(f"repos/{repo}")["default_branch"]
@@ -278,12 +310,26 @@ class HermesBoard:
         return r.stdout
 
     def ensure(self, repo, issue):
-        out = json.loads(self.hermes(
-            "create", f"Deliver {repo}#{issue}", "--assignee", "chief-of-staff", "--completion-contract", repo,
-            "--idempotency-key", f"deliver-{repo}-{issue}", "--json",
-            "--body", f"Tracking card for {repo}#{issue}. The delivery workflow completes it when the pull request is merged."))
-        card = str(out.get("id") or out.get("task", {}).get("id"))
-        self.hermes("block", card, "waiting for the engineer pull request", "--kind", "dependency")
+        """The one open `Deliver <repo>#<n>` card: the oldest open card with that exact title is adopted (the old loop
+        created them without the idempotency key) and any others are completed as duplicates."""
+        title = f"Deliver {repo}#{issue}"
+        same = sorted((t for t in json.loads(self.hermes("list", "--json"))
+                       if t.get("title") == title and t.get("status") not in ("done", "archived")), key=lambda t: t.get("created_at") or 0)
+        if same:
+            card, status = str(same[0]["id"]), same[0].get("status")
+            for extra in same[1:]:
+                try:
+                    self.hermes("complete", str(extra["id"]), "--result", f"Duplicate of {card}; the delivery workflow tracks that card.")
+                except RuntimeError:  # its completion contract wants a merged pull request: archive it instead
+                    self.hermes("archive", str(extra["id"]))
+        else:
+            out = json.loads(self.hermes(
+                "create", title, "--assignee", "chief-of-staff", "--completion-contract", repo,
+                "--idempotency-key", f"deliver-{repo}-{issue}", "--json",
+                "--body", f"Tracking card for {repo}#{issue}. The delivery workflow completes it when the pull request is merged."))
+            card, status = str(out.get("id") or out.get("task", {}).get("id")), None
+        if status != "blocked":
+            self.hermes("block", card, "waiting for the engineer pull request", "--kind", "dependency")
         return card
 
     def complete(self, card, url):
@@ -309,6 +355,23 @@ class HermesBoard:
 
     def comment(self, card, text):
         self.hermes("comment", card, text)
+
+    def stuck(self):
+        """Blocked cards whose newest block or failure is transient (`rules.transient_block`), read with `show`."""
+        cards = []
+        for t in json.loads(self.hermes("list", "--status", "blocked", "--json")):
+            shown = json.loads(self.hermes("show", str(t["id"]), "--json"))
+            if transient_block(t.get("title") or "", shown.get("events") or []):
+                cards.append({"id": str(t["id"]), "title": t.get("title") or "", "assignee": t.get("assignee") or ""})
+        return cards
+
+    def state(self, card):
+        shown = json.loads(self.hermes("show", card, "--json"))
+        task = shown.get("task", shown)
+        return {"status": task.get("status", ""), "transient": transient_block(task.get("title") or "", shown.get("events") or [])}
+
+    def unblock(self, card, reason):
+        self.hermes("unblock", card, "--reason", reason)
 
     def card(self, card):
         data = json.loads(self.hermes("show", card, "--json"))

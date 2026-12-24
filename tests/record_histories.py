@@ -1,0 +1,43 @@
+"""Record workflow histories from a crew release, for the replay test (D-129).
+
+    python3 tests/record_histories.py <release checkout>/crew tests/histories
+
+Runs one office scenario on the time-skipping server with that release's `crew/process` (a delivery waiting for the
+owner's merge, a spec announced, a request ledger and a proposed draft) and saves each workflow's history, mid-flight.
+Run it with the previous release before changing workflow code; `make check` then replays them against the new code.
+"""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+CREW, OUT = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
+RELEASE = [str(CREW / sub) for sub in ("process", "scripts/chief-of-staff", "scripts/common")]
+sys.path[:0] = RELEASE
+import activities, delivery, draft_path, posts, rules  # noqa: E402,F401  the release's code, cached before the tests' own
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_process as tp  # noqa: E402
+sys.path[:0] = RELEASE  # the workflow sandbox re-imports `delivery` from the path: the release's again
+
+
+class Record(tp.Process):
+    async def test_record(self):
+        self.world.open_pr()
+        self.world.specs = [{"number": 3, "title": "A spec", "html_url": f"https://github.com/{tp.REPO}/issues/3",
+                             "labels": [{"name": "triage:done"}]}]
+        self.board.tasks = {"r1": {"title": "Request: x", "assignee": "chief-of-staff", "status": "ready", "result": ""},
+                            "c1": {"title": "Research: y", "assignee": "researcher", "status": "running", "parents": ["r1"], "result": ""}}
+        await self.office()
+        await self.polls(2)
+        self.board.done_cards["c9"] = {"title": "Research: Pricing", "assignee": "researcher", "result": tp.BRIEF}
+        await self.polls(until=lambda: self.world.draft_runs and len(self.chat.posts) >= 2 and self.board.notes)
+        await self.polls(3)
+        OUT.mkdir(parents=True, exist_ok=True)
+        for wid in ("office", delivery.delivery_id(tp.REPO, tp.N), "request-r1", "draft-c9"):
+            history = await self.env.client.get_workflow_handle(wid).fetch_history()
+            # the worker identity names the recording machine; replay does not need it
+            (OUT / f"{wid}.json").write_text(re.sub(r'"identity": "[^"]*"', '"identity": "recorder"', history.to_json()))
+
+
+if __name__ == "__main__":
+    unittest.main(argv=[sys.argv[0], "Record.test_record"])

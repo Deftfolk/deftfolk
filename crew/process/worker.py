@@ -13,6 +13,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/common"))
+from datetime import timedelta  # noqa: E402
+
+from temporalio.api.namespace.v1 import NamespaceConfig  # noqa: E402
+from temporalio.api.workflowservice.v1 import DescribeNamespaceRequest, UpdateNamespaceRequest  # noqa: E402
 from temporalio.client import Client  # noqa: E402
 from temporalio.common import WorkflowIDReusePolicy  # noqa: E402
 from temporalio.exceptions import WorkflowAlreadyStartedError  # noqa: E402
@@ -22,6 +26,19 @@ import activities as acts  # noqa: E402
 from delivery import TASK_QUEUE, WORKFLOWS, OfficeWorkflow  # noqa: E402
 
 HOME = os.environ.get("HERMES_HOME", "/opt/data") + "/profiles/chief-of-staff"
+RETENTION = timedelta(days=30)  # D-129: history is for debugging; GitHub and the board are the record
+
+
+async def ensure_retention(client, namespace="default"):
+    """The dev server keeps closed workflows 24 hours; keep them 30 days. Idempotent: updates only when different."""
+    service = client.workflow_service
+    config = (await service.describe_namespace(DescribeNamespaceRequest(namespace=namespace))).config
+    if config.workflow_execution_retention_ttl.ToTimedelta() != RETENTION:
+        update = NamespaceConfig()
+        update.workflow_execution_retention_ttl.FromTimedelta(RETENTION)
+        await service.update_namespace(UpdateNamespaceRequest(namespace=namespace, config=update))
+        return True
+    return False
 
 
 async def main():
@@ -36,6 +53,7 @@ async def main():
                                  acts.stop_file(os.environ.get("DEFTFOLK_STOP_FILE", "/run/deftfolk-switch/stopped")), owner,
                                  lambda: acts.profile_env(HOME).get("DEFTFOLK_REPOS", "").split())
     client = await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "127.0.0.1:7233"))
+    await ensure_retention(client)
     if repos and owner:
         try:  # the one starter; it outlives worker restarts, so starting it again is a no-op
             await client.start_workflow(OfficeWorkflow.run, args=[[], owner], id="office", task_queue=TASK_QUEUE,

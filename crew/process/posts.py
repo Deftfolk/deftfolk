@@ -15,6 +15,7 @@ OPTIONS = {
     "review-failed": ("review-yourself", "retry", "close"),
     "needs-owner": ("edit-spec", "split", "close"),
     "stalled": ("check-actions", "check-app", "pause"),
+    "card-stuck": ("retry-card", "check-endpoint", "drop-card"),
 }
 SAY = {
     "retry": "Try again with fresh attempts: remove `agent:ready` from the issue and add it again.",
@@ -25,6 +26,9 @@ SAY = {
     "close": "Drop it: close the issue (and the pull request, if there is one).",
     "check-actions": "Open the repository's Actions tab and check that the Engineer and Reviewer workflows are enabled and runs start.",
     "check-app": "Check that the crew's GitHub Apps are still installed on the repository with their permissions.",
+    "retry-card": "Try again: unblock the card on the board, or ask me to.",
+    "check-endpoint": "Check that the model endpoint answers and the persona's spend cap allows work, then unblock the card.",
+    "drop-card": "Drop it: archive the card on the board.",
     "pause": "Pause delivery: remove `agent:ready` from the waiting issues until this is fixed.",
 }
 WAITS = "Nothing retries until you choose."
@@ -47,6 +51,9 @@ WHY = {
     "state-unavailable": ("GitHub cannot be read right now, so delivery is paused.", None, "It resumes on its own when GitHub answers."),
     "budget": ("the {persona} spend cap is reached, or its spend is unavailable, so nothing was dispatched.", "url",
                "It waits until the budget allows it; raise the cap to continue sooner."),
+    "draft-pr": ("a draft is waiting for your review.", "pr_url", "Nothing is published until you merge it."),
+    "card-stuck": ("the {persona} card {card} failed {attempts} more times after being re-queued.", None,
+                   "It stays blocked until you choose."),
     "draft-rejected": ("this card's draft was not proposed: {reason}.", None,
                        "No draft pull request is opened; ask the persona to redo the card."),
 }
@@ -64,7 +71,8 @@ def render(m):
     fields = {k: activity_feed.shown(str(v), 40)[1:-1] for k, v in m.items() if isinstance(v, (str, int))}
     url = m.get(link) if link else None
     url = ", ".join(url) if isinstance(url, list) else url
-    lines = [" ".join(x for x in (f"{what}:", why.format_map(Default(fields)), url, then) if x)]
+    reminder = f"{m['reminder']}, waiting {m['waited']}: " if m.get("reminder") else ""  # V2; same post, no new options
+    lines = [reminder + " ".join(x for x in (f"{what}:", why.format_map(Default(fields)), url, then) if x)]
     for i, option in enumerate(OPTIONS.get(m["situation"], ()), 1):
         lines.append(f"{i}. {'(recommended) ' if i == 1 else ''}{SAY[option]}")
     return "\n".join(lines)
