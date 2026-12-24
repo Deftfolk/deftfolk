@@ -148,6 +148,48 @@ class Doctor(unittest.TestCase):
         r = subprocess.run([str(CLI), "spend", "report"], capture_output=True, text=True, env=env)
         self.assertIn("unset, so the default ~/.deftfolk", r.stderr)
 
+    def test_doctor_knows_when_the_instance_directory_is_the_default(self):  # D-150: live, it always said "set"
+        self.complete()
+        unset = {k: v for k, v in self.env.items() if k != "DEFTFOLK_DIR"}  # self.dir is $HOME/.deftfolk, the default
+        r = subprocess.run([str(CLI), "doctor"], capture_output=True, text=True, env=unset)
+        self.assertIn(f"instance directory {self.dir} (the default; set DEFTFOLK_DIR to use another)", r.stdout)
+        self.assertIn(f"instance directory {self.dir} (set in DEFTFOLK_DIR)", self.doctor().stdout)
+
+    def test_status_says_why_the_configuration_does_not_load(self):  # D-150: live, it said nothing and exited 0
+        fakes = self.home / "bin"
+        (fakes / "podman").write_text("#!/usr/bin/env bash\nexit 0\n")  # no pod yet
+        unset = {k: v for k, v in self.env.items() if k != "DEFTFOLK_DIR"}
+        r = subprocess.run([str(CLI), "status"], capture_output=True, text=True, env=unset)
+        self.assertEqual(r.returncode, 1)
+        self.assertIn("crew release:", r.stdout)
+        for words in (f"no configuration at {self.dir}/config.env", "unset, so the default ~/.deftfolk",
+                      f"{ROOT}/deploy/config.example.env", "deftfolk doctor"):
+            self.assertIn(words, r.stderr)
+        r = subprocess.run([str(CLI), "status"], capture_output=True, text=True, env=self.env)
+        self.assertIn(f"set to {self.dir}", r.stderr)
+
+    def test_configure_refuses_a_bot_without_a_home_channel_before_touching_hermes(self):  # D-150
+        import importlib.util
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location("deftfolk_configure", ROOT / "deploy/bin/deftfolk_configure.py")
+        configure = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(configure)
+        self.complete()
+        tokens = "".join(f"MM_TOKEN_{n.upper().replace('-', '_')}=t\n" for n in
+                         json.loads((ROOT / "crew/hermes/profiles.json").read_text())["profiles"])
+        (self.dir / "secrets/mattermost.env").write_text("MM_DB_PASSWORD=a\nMM_CHANNEL_DECISIONS=d1\n" + tokens)
+        calls = []
+        with mock.patch.object(configure, "DIR", self.dir), mock.patch.object(configure, "SECRETS", self.dir / "secrets"), \
+                mock.patch.object(configure, "run", lambda *a, **k: calls.append(a)):
+            with self.assertRaises(SystemExit) as e:
+                configure.configure_hermes()
+        self.assertIn("#crew is not in", str(e.exception))
+        self.assertIn("deftfolk mattermost-setup", str(e.exception))
+        self.assertEqual(calls, [], "nothing reaches Hermes before every bot has its home channel")
+        self.assertEqual(configure.home_channel("x", {"mattermost_home_channel": "crew"}, {"MM_CHANNEL_CREW": "c1"}), "c1")
+        with self.assertRaises(SystemExit):
+            configure.home_channel("x", {}, {"MM_CHANNEL_CREW": "c1"})
+
     def test_configure_names_a_missing_credential_before_touching_hermes(self):
         import importlib.util
         from unittest import mock

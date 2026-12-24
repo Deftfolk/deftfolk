@@ -131,6 +131,18 @@ def web_extract(spec, environ, secrets):
     return backend, env
 
 
+def home_channel(name, spec, mm):
+    """The channel id of a bot's home channel. Every bot needs one, or Hermes answers its first direct message with a
+    /sethome prompt (D-150)."""
+    home = spec.get("mattermost_home_channel", "")
+    channel = mm.get(f"MM_CHANNEL_{home.upper()}", "") if home else ""
+    if not channel:
+        sys.exit(f"deftfolk: {name} has no Mattermost home channel"
+                 + (f": #{home} is not in {SECRETS}/mattermost.env; run 'deftfolk mattermost-setup' first" if home
+                    else "; set mattermost_home_channel in crew/hermes/profiles.json"))
+    return channel
+
+
 def configure_hermes():
     pack = json.loads((CREW / "hermes/profiles.json").read_text())
     check_low_trust(pack)  # before anything is applied
@@ -144,8 +156,11 @@ def configure_hermes():
     if not endpoint.get("DEFTFOLK_MODEL_API_KEY"):
         sys.exit(f"deftfolk: {SECRETS}/endpoint.env lacks DEFTFOLK_MODEL_API_KEY (step 4 of docs/install.md); "
                  "'deftfolk doctor' lists everything still missing")
-    spend_config(models)
     mm = env_file(SECRETS / "mattermost.env")
+    for name, spec in pack["profiles"].items():  # D-150: before anything is applied
+        if mm.get(f"MM_TOKEN_{name.upper().replace('-', '_')}"):
+            home_channel(name, spec, mm)
+    spend_config(models)
     readonly = (SECRETS / "gh-readonly.token").read_text().strip() if (SECRETS / "gh-readonly.token").exists() else ""
     existing = hermes("profile", "list")
     for key, val in pack["kanban"].items():
@@ -196,7 +211,7 @@ def configure_hermes():
             # Answers only: tool-by-tool progress and mid-turn narration stay out of the channels (D-114).
             hermes(*h, "display.platforms.mattermost.tool_progress", "off")
             hermes(*h, "display.platforms.mattermost.interim_assistant_messages", "false")
-            channel = mm.get(f"MM_CHANNEL_{spec.get('mattermost_home_channel', '').upper()}", "")
+            channel = home_channel(name, spec, mm)
             lines.update({"MATTERMOST_URL": "http://127.0.0.1:8065", "MATTERMOST_TOKEN": mm[f"MM_TOKEN_{var}"],
                           "MATTERMOST_ALLOWED_USERS": mm["MM_OWNER_ID"], "MATTERMOST_REQUIRE_MENTION": "true",
                           "MATTERMOST_REPLY_MODE": "thread", "MATTERMOST_ALLOW_BOTS": "none",

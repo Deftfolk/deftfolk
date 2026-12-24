@@ -5,6 +5,7 @@
 # removes the symlinks and `deftfolk configure` writes the real values back for the container.
 set -eu
 H=/var/lib/hermes C=/opt/deftfolk-crew
+export HERMES_KANBAN_HOME="$H/board"  # D-150: the board folder, as in the pod (deftfolk up lays it out)
 for p in "$H"/profiles/*/; do
   r=$(basename "$p")
   [ -f "$C/personas/$r/SOUL.md" ] && ln -sfn "$C/personas/$r/SOUL.md" "$p/SOUL.md"

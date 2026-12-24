@@ -83,6 +83,7 @@ cmd_up() {
   load
   [ -n "${MM_DB_PASSWORD:-}" ] || die "missing MM_DB_PASSWORD in $SECRETS/mattermost.env: generate it as in step 3 of docs/install.md ('deftfolk doctor' prints the command)"
   [ -f "$APP_KEYS_DIR/chief-of-staff.pem" ] || die "missing $APP_KEYS_DIR/chief-of-staff.pem: copy the Chief of staff and PM App keys there (step 4 of docs/install.md); 'deftfolk doctor' checks every credential"
+  [ -f "$APP_IDS_DIR/chief-of-staff.json" ] || die "missing $APP_IDS_DIR/chief-of-staff.json: write the Chief of staff App's ids there (step 4 of docs/install.md); 'deftfolk doctor' checks every credential"
   need_crew
   cmd_build
   podman image exists docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956 \
@@ -95,6 +96,7 @@ cmd_up() {
     podman run --rm --security-opt label=level:s0:c117,c441 -v "$v:/data:Z" "$ALPINE_IMAGE" true
   done
   podman run --rm --security-opt label=level:s0:c117,c441 -v deftfolk-temporal-data:/data:Z "$ALPINE_IMAGE" chown 1000:1000 /data
+  board_layout
   export MM_DB_PASSWORD
   render | podman kube play --replace -
   if hermes_sandboxed; then podman stop "$POD-hermes" >/dev/null; echo "deftfolk: Hermes runs in its OpenShell sandbox; its container is kept stopped"; fi
@@ -102,13 +104,33 @@ cmd_up() {
   echo "deftfolk: up. Mattermost on 127.0.0.1:$MM_HOST_PORT, office view (Temporal UI) on 127.0.0.1:$TEMPORAL_UI_PORT, crew dashboard on 127.0.0.1:$HERMES_DASHBOARD_HOST_PORT (user owner, password in $SECRETS/dashboard.env)"
 }
 
+# D-150: the board in its own folder of the Hermes data volume, so the worker mounts that folder and the profiles
+# (read-only), never the volume root. Run with Hermes and the worker stopped. Idempotent. A board still at the root (an
+# install from before D-150, or a snapshot from then just restored) is moved into board/; a board it replaces is kept
+# beside it as kanban.db.replaced-<time>. Root links keep a release from before D-150 (a rollback) and an OpenShell
+# sandbox on the same board, and keep stored workspace paths valid. SQLite follows the link, so its journal is shared.
+BOARD_LAYOUT='set -e; cd /data; mkdir -p board profiles; chown 10000:10000 board profiles; t=$(date +%Y%m%d%H%M%S)
+if [ -f kanban.db ] && [ ! -L kanban.db ]; then
+  for f in kanban.db kanban.db-wal kanban.db-shm; do [ ! -e board/$f ] || mv board/$f board/$f.replaced-$t; done
+  for f in kanban.db kanban.db-wal kanban.db-shm kanban.db.dispatch.lock kanban.db.init.lock; do
+    [ ! -e $f ] || [ -L $f ] || mv -f $f board/$f; done
+fi
+if [ -d kanban ] && [ ! -L kanban ]; then [ ! -e board/kanban ] || mv board/kanban board/kanban.replaced-$t; mv kanban board/kanban; fi
+[ -d board/kanban ] || { mkdir board/kanban; chown 10000:10000 board/kanban; }
+for f in kanban.db kanban; do [ -e $f ] || [ -L $f ] || ln -s board/$f $f; done'
+board_layout() {
+  podman run --rm --security-opt label=level:s0:c117,c441 -v deftfolk-hermes-data:/data:Z "$ALPINE_IMAGE" sh -c "$BOARD_LAYOUT"
+}
+
 cmd_down() { podman pod stop "$POD" >/dev/null && echo "deftfolk: stopped (volumes kept)"; }
 
-cmd_status() {
+cmd_status() {  # exits 1 when the configuration does not load, after saying why (load's own message)
+  local problem; problem="$( (load) 2>&1 >/dev/null )" && problem=""
   echo "crew release: $(pinned)"
   podman pod ps --filter "name=^$POD\$" --format '{{.Name}} {{.Status}}'
   podman ps --filter "pod=$POD" --format '  {{.Names}} {{.Status}}'
-  load >/dev/null 2>&1 && curl -s -o /dev/null -w "  mattermost ping: HTTP %{http_code}\n" "http://127.0.0.1:$MM_HOST_PORT/api/v4/system/ping" || true
+  if [ -n "$problem" ]; then echo "$problem" >&2; return 1; fi
+  load; curl -s -o /dev/null -w "  mattermost ping: HTTP %{http_code}\n" "http://127.0.0.1:$MM_HOST_PORT/api/v4/system/ping" || true
   podman exec "$POD-hermes" true 2>/dev/null && hx kanban list 2>/dev/null | tail -5 | sed 's/^/  /' || true
 }
 
@@ -305,6 +327,9 @@ cmd_restore() {  # AT-16: restore the latest snapshot; Hermes restarts with mess
     podman stop "$POD-worker" "$POD-temporal" >/dev/null
     podman cp "$stage/stage/temporal/." "$POD-temporal":/data/ && podman start "$POD-temporal" >/dev/null || die "Temporal database restore failed"
   fi
+  # D-150: a snapshot from before D-150 brings the board back at the volume root; move it into board/, Hermes stopped
+  podman stop "$POD-hermes" "$POD-worker" >/dev/null 2>&1 || true
+  board_layout
   podman restart "$POD-hermes" "$POD-mattermost" "$POD-worker" >/dev/null
   if stopped; then podman stop "$POD-hermes" "$POD-worker" >/dev/null; echo "deftfolk: stop switch is on; Hermes and the worker kept stopped"; fi
   # D-140: 'configure' reconnects the bots and resumes every recurring job of the pinned crew pack (the import paused
@@ -345,7 +370,9 @@ cmd_heartbeat() {  # off-machine health check: ping only when the stack is healt
   fi
 }
 
-cmd_doctor() { DEFTFOLK_DIR="$DEFTFOLK_DIR" python3 "$REPO/deploy/bin/deftfolk_doctor.py"; }  # before anything exists: no load, no pin
+# Before anything exists: no load, no pin. DEFTFOLK_DIR as the owner set it (empty when unset), so doctor can say
+# whether the instance directory is the default; it applies the same default.
+cmd_doctor() { DEFTFOLK_DIR="$DEFTFOLK_SET" python3 "$REPO/deploy/bin/deftfolk_doctor.py"; }
 cmd_sre() { load; shift; python3 "$REPO/deploy/bin/deftfolk_sre.py" "$@"; }
 cmd_openshell() { load; shift; python3 "$REPO/deploy/bin/deftfolk_openshell.py" "$@"; }
 
