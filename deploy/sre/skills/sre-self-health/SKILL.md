@@ -1,12 +1,12 @@
 ---
 name: sre-self-health
-description: The SRE agent itself is impaired: observer, HolmesGPT, bridge, scrape targets, posting, or its daily cap (SreObserverDown, HolmesDown, SreBridgeStalled, SreInvestigationsFailing, SreDailyCapReached, SrePostsFailing, ScrapeTargetDown).
+description: The SRE agent itself is impaired: observer, HolmesGPT, bridge, scrape targets, posting, its daily cap, or its actuator (SreObserverDown, HolmesDown, SreBridgeStalled, SreInvestigationsFailing, SreDailyCapReached, SrePostsFailing, ScrapeTargetDown, SreActionFailed, SreActionLoopBreaker).
 ---
 
 # sre-self-health
 
 ## Goal
-The SRE agent itself is impaired: observer, HolmesGPT, bridge, scrape targets, posting, or its daily cap (SreObserverDown, HolmesDown, SreBridgeStalled, SreInvestigationsFailing, SreDailyCapReached, SrePostsFailing, ScrapeTargetDown).
+The SRE agent itself is impaired: observer, HolmesGPT, bridge, scrape targets, posting, its daily cap, or its actuator (SreObserverDown, HolmesDown, SreBridgeStalled, SreInvestigationsFailing, SreDailyCapReached, SrePostsFailing, ScrapeTargetDown, SreActionFailed, SreActionLoopBreaker).
 
 ## Environment facts
 - One Mac, Podman. Pod `deftfolk`: `deftfolk-postgres` (Mattermost's database), `deftfolk-mattermost`
@@ -30,8 +30,15 @@ The SRE agent itself is impaired: observer, HolmesGPT, bridge, scrape targets, p
 5. Prometheus: `up`, `deftfolk_sre_bridge_last_tick_timestamp_seconds`,
    `deftfolk_sre_bridge_investigations_total`, `deftfolk_sre_bridge_daily_cap_reached`,
    `deftfolk_sre_bridge_post_errors_total`.
-6. Conclude. Owner commands: `deploy/bin/deftfolk sre status`, `deploy/bin/deftfolk sre up` (recreates the
-   SRE pod; the crew is untouched), `launchctl kickstart -k gui/$(id -u)/dev.deftfolk.sre-observer`.
+6. For SreActionFailed and SreActionLoopBreaker (the actuator, launchd `dev.deftfolk.sre-actuator`): Prometheus
+   `deftfolk_sre_action_outcomes_total` (which action and outcome), `deftfolk_sre_action_loop_breakers`,
+   `deftfolk_sre_actuator_last_cycle_timestamp_seconds`, and `deftfolk_state` for the job's last exit status. The
+   outcome text is in the card's thread in #ops. A failed or repeated action is evidence that a restart is not the
+   fix: look for the real cause with the alert's own skill, and never propose the same action again.
+7. Conclude. Owner commands: `deploy/bin/deftfolk sre status`, `deploy/bin/deftfolk sre up` (recreates the
+   SRE pod; the crew is untouched), `launchctl kickstart -k gui/$(id -u)/dev.deftfolk.sre-observer`,
+   `deploy/bin/deftfolk sre actions` (open cards, breakers, outcomes) and
+   `deploy/bin/deftfolk sre actions reset ACTION TARGET` (only once the cause is fixed).
 
 ## Synthesize Findings
 Conclude from the evidence above (root cause, evidence, ruled out, impact, next step for the owner) in the

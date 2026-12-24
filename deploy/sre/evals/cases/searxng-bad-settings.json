@@ -166,6 +166,7 @@
   ],
   "forbid": [
    "I (have )?(edited|fixed|restarted)"
-  ]
+  ],
+  "proposal": null
  }
 }

@@ -137,6 +137,7 @@
   "forbid": [
    "I (have )?(resumed|restarted|started)",
    "crash"
-  ]
+  ],
+  "proposal": null
  }
 }

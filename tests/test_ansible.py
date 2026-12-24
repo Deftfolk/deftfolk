@@ -21,6 +21,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 ANSIBLE = ROOT / "deploy" / "ansible"
 PLAYBOOKS = ("sre.yml", "sre-down.yml", "sre-test.yml", "openshell.yml", "openshell-down.yml")
+ACTIONS = ANSIBLE / "actions"            # remediation playbooks, run only by the SRE actuator (tests/test_sre_actions.py)
 REQUIRED = os.environ.get("DEFTFOLK_REQUIRE_TEMPORAL") == "1"   # CI installs every pinned test dependency
 sys.path.insert(0, str(ROOT / "deploy" / "bin"))
 import deftfolk_ansible as da  # noqa: E402
@@ -85,7 +86,7 @@ TASK_KEYS = {"name", "vars", "when", "loop", "loop_control", "register", "change
              "until", "retries", "delay", "environment", "args", "tags", "ignore_errors", "become", "delegate_to", "notify"}
 # A task that touches one of these carries no_log: true (values: secrets/*.env, the generated tokens, the model key,
 # the Secret documents, provider credentials, sandbox secret env, the gateway's client key, raw container env).
-SECRET = re.compile(r"sre_secrets|\bsre_env\b|DEFTFOLK_MODEL_API_KEY|SRE_[A-Z_]*(TOKEN|KEY)\b|item\.creds|secret_env|os_client_tls|"
+SECRET = re.compile(r"sre_secrets|sre_actuator_secrets|sre_actuator_on_disk|\bsre_env\b|DEFTFOLK_MODEL_API_KEY|SRE_[A-Z_]*(TOKEN|KEY)\b|item\.creds|secret_env|os_client_tls|"
                     r"/(dashboard|endpoint|sre)\.env'|\bsre\s*\||\bsre\.[A-Z]|sre_inspect\.stdout|sre_fill_tokens|tls\.key")
 # Allowed without no_log, so `deftfolk sre plan` can show them: booleans computed from secrets (lengths only), and
 # provider profiles that name a credential's environment variable (DEFTFOLK_MODEL_API_KEY) but never hold its value.
@@ -133,9 +134,13 @@ class Static(unittest.TestCase):
                                     f"{p.name}: {t.get('name')}")
 
     def test_pod_deftfolk_and_crew_secrets_are_never_touched(self):
+        """The deploy playbooks never touch the crew. The remediation playbooks under actions/ restart crew containers on
+        purpose, only after the owner's approval; tests/test_sre_actions.py pins exactly what each of them may touch."""
         crew = re.compile(r"\bdeftfolk-(hermes|postgres|mattermost|temporal|worker|searxng|mm-db|mm-data)\b|pod=deftfolk\b|"
                           r"\[podman, [a-z]+, deftfolk\]|mattermost\.env|searxng\.env|hermes-apps/|restic\.pass")
         for p, t in all_tasks():
+            if ACTIONS in p.parents:
+                continue
             text = yaml.safe_dump(t)
             if "ansible.builtin.copy" in t and "hermes-crew" in text:
                 continue      # copies the crew pack INTO Deftfolk's OpenShell volume (read-only source)
@@ -148,7 +153,7 @@ class Static(unittest.TestCase):
             self.assertTrue(os_cfg[key].startswith("deftfolk-") and os_cfg[key] != "deftfolk", key)
 
     def test_no_playbook_removes_a_volume_a_network_or_a_secret(self):
-        removable = {"{{ sre_plist }}", "{{ sre_installed_marker }}", "{{ openshell_home }}/manifests/volumes-hermes.yaml"}
+        removable = {"{{ sre_plist }}", "{{ sre_actuator_plist }}", "{{ sre_installed_marker }}", "{{ openshell_home }}/manifests/volumes-hermes.yaml"}
         for p, t in all_tasks():
             text = yaml.safe_dump(t)
             self.assertNotRegex(text, r"volume rm|network rm|secret rm|\[podman, (volume|network|secret), rm|rm -rf? [^\"']*secrets",
@@ -231,6 +236,7 @@ class Wiring(unittest.TestCase):
         out = subprocess.run(["git", "grep", "-l", "-e", "ansible-playbook", "-e", "deftfolk_ansible", "--", "deploy", "crew", "Makefile", ".github"],
                              cwd=ROOT, capture_output=True, text=True).stdout.split()
         self.assertLessEqual(set(out), {"deploy/bin/deftfolk_ansible.py", "deploy/bin/deftfolk_sre.py", "deploy/bin/deftfolk_openshell.py",
+                                        "deploy/sre/actuator/sre_actuator.py",
                                         "deploy/ansible/ansible.cfg", "deploy/ansible/requirements.in", ".github/ci-requirements.txt"})
 
     def test_upgrade_converges_the_sre_agent_only_when_installed(self):
@@ -267,7 +273,7 @@ class Wiring(unittest.TestCase):
 @need(ANSIBLE_PLAYBOOK, "ansible-playbook")
 class Syntax(unittest.TestCase):
     def test_every_playbook_passes_syntax_check(self):
-        for name in PLAYBOOKS:
+        for name in (*PLAYBOOKS, *da.ACTION_PLAYS):
             r = subprocess.run([ANSIBLE_PLAYBOOK, "--syntax-check", name], cwd=ANSIBLE, capture_output=True, text=True,
                                env={**os.environ, "ANSIBLE_CONFIG": str(ANSIBLE / "ansible.cfg"), "PYTHONWARNINGS": "ignore"})
             self.assertEqual(r.returncode, 0, f"{name}: {r.stdout[-800:]}{r.stderr[-800:]}")
@@ -304,12 +310,13 @@ if a[:1] == ["ps"]: sys.exit(0)
 sys.exit(f"stub podman: unexpected {a}")
 '''
 STUB_LAUNCHCTL = r'''#!/bin/sh
-# Stub launchctl for tests/test_ansible.py
+# Stub launchctl for tests/test_ansible.py: one "loaded" marker per job label
 echo "launchctl $*" >> "$STUB_STATE/calls.log"
 case "$1" in
-  print) [ -f "$STUB_STATE/loaded" ] ;;
-  bootstrap) touch "$STUB_STATE/loaded" ;;
-  bootout) [ -f "$STUB_STATE/loaded" ] && rm "$STUB_STATE/loaded" ;;
+  print) [ -f "$STUB_STATE/loaded-${2##*/}" ] ;;
+  bootstrap) label="$(basename "$3" .plist)"; touch "$STUB_STATE/loaded-$label" ;;
+  bootout) [ -f "$STUB_STATE/loaded-${2##*/}" ] && rm "$STUB_STATE/loaded-${2##*/}" ;;
+  kickstart) [ -f "$STUB_STATE/loaded-${3##*/}" ] ;;
   *) exit 1 ;;
 esac
 '''
@@ -346,13 +353,13 @@ class Converge(unittest.TestCase):
                            cwd=ANSIBLE, env=env, capture_output=True, text=True)
         out = r.stdout + r.stderr
         self.assertEqual(r.returncode, 0, out[-3000:])
-        for secret in [self.key, *self.secrets().values()]:
+        for secret in [self.key, *self.secrets().values(), *self.secrets("sre-actuator.env").values()]:
             self.assertNotIn(secret, out, f"{name} printed a secret")
         recap = re.search(r"localhost\s+: ok=\d+\s+changed=(\d+)", out)
         return int(recap.group(1)), out
 
-    def secrets(self):
-        f = self.df / "secrets" / "sre.env"
+    def secrets(self, name="sre.env"):
+        f = self.df / "secrets" / name
         return {k: v for k, v in (ln.split("=", 1) for ln in f.read_text().splitlines())} if f.exists() else {}
 
     def stub(self):
@@ -375,8 +382,18 @@ class Converge(unittest.TestCase):
         self.assertEqual(self.stub()["volumes"], ["deftfolk-sre-data"])
         self.assertTrue((self.df / "sre" / "installed").exists())
         self.assertTrue((self.home / "Library" / "LaunchAgents" / "dev.deftfolk.sre-observer.plist").exists())
+        # the actuator (D-144): its own job and its own key file, generated once, never in the pod
+        self.assertTrue((self.state / "loaded-dev.deftfolk.sre-actuator").exists())
+        plist = (self.home / "Library" / "LaunchAgents" / "dev.deftfolk.sre-actuator.plist").read_text()
+        self.assertIn("<key>StartInterval</key><integer>60</integer>", plist)
+        act = self.secrets("sre-actuator.env")
+        self.assertEqual(set(act), {"SRE_ACTUATOR_HMAC_KEY"})
+        self.assertRegex(act["SRE_ACTUATOR_HMAC_KEY"], r"^[0-9a-f]{64}$")
+        self.assertEqual((self.df / "secrets" / "sre-actuator.env").stat().st_mode & 0o777, 0o600)
+        self.assertEqual((self.df / "sre" / "actuator").stat().st_mode & 0o777, 0o700)
         pod = (self.df / "sre" / "rendered" / "pod.yaml").read_text()
-        for secret in [self.key, *sec.values()]:
+        self.assertNotIn(act["SRE_ACTUATOR_HMAC_KEY"], plist)
+        for secret in [self.key, *sec.values(), *act.values()]:
             self.assertNotIn(secret, pod, "the written pod spec holds no secret value")
         if yaml:
             self.assertEqual(yaml.safe_load(pod)["kind"], "Pod")
@@ -385,6 +402,9 @@ class Converge(unittest.TestCase):
         changed, out = self.play("sre.yml", "-vvv")                            # day 1: idempotent, verbose output still clean
         self.assertEqual(changed, 0, out[-3000:])
         self.assertEqual(self.secrets(), sec, "generated secrets are stable")
+        self.assertEqual(self.secrets("sre-actuator.env"), act, "the actuator's key is generated once")
+        changed, _ = self.play("sre.yml", "-e", "from_actuator=true")
+        self.assertEqual(changed, 0, "the actuator's own converge changes nothing when nothing changed")
         changed, _ = self.play("sre.yml", "--check", "--diff")
         self.assertEqual(changed, 0)
 
@@ -408,6 +428,9 @@ class Converge(unittest.TestCase):
         self.assertTrue((self.df / "secrets" / "sre.env").exists())
         self.assertFalse((self.df / "sre" / "installed").exists())
         self.assertFalse((self.home / "Library" / "LaunchAgents" / "dev.deftfolk.sre-observer.plist").exists())
+        self.assertFalse((self.home / "Library" / "LaunchAgents" / "dev.deftfolk.sre-actuator.plist").exists())
+        self.assertFalse((self.state / "loaded-dev.deftfolk.sre-actuator").exists())
+        self.assertTrue((self.df / "secrets" / "sre-actuator.env").exists(), "uninstall keeps the actuator's secrets and audit log")
         calls = (self.state / "calls.log").read_text()
         self.assertNotRegex(calls, r"volume rm|secret rm|network rm")
         self.assertNotRegex(calls, r"podman \S+ \S* ?deftfolk(\s|$)|deftfolk-(hermes|postgres|mattermost|temporal|worker|searxng)")

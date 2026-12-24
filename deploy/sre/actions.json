@@ -1,0 +1,101 @@
+{
+ "about": "Deftfolk's SRE action catalog (docs/SRE-AUTONOMY.md, docs/SRE-CONTRACT.md). Read by the bridge (the propose_* tools HolmesGPT sees) and by the host actuator (deploy/sre/actuator), which re-validates every field against the code ceilings in deploy/sre/bridge/sre_actions.py. This file can only narrow those ceilings. Every level is APPROVE: moving a target to AUTO-NOTIFY is a critical change the owner makes by hand in a reviewed release, after the graduation evidence; no code path changes a level. `alerts` lists the Alertmanager alerts that may trigger a proposal for that target from HolmesGPT (with the labels the firing alert must carry); an empty list means only the owner can propose it (`deftfolk sre propose`).",
+ "actions": {
+  "restart_container": {
+   "summary": "Restart one container of pod deftfolk. Its volumes and data are untouched.",
+   "playbook": "actions/restart_container.yml",
+   "undo": "none: a restart cannot be undone. If the container is not running again within 2 minutes, the playbook starts it and the outcome is failed.",
+   "targets": {
+    "searxng": {"level": "APPROVE", "candidate": "AUTO-NOTIFY", "crew_work": true,
+                "alerts": {"SearxngDown": {}, "ContainerRestarting": {"container": "deftfolk-searxng"}}},
+    "temporal-ui": {"level": "APPROVE", "candidate": "AUTO-NOTIFY", "crew_work": false,
+                    "alerts": {"ContainerRestarting": {"container": "deftfolk-temporal-ui"}}},
+    "hermes": {"level": "APPROVE", "crew_work": true,
+               "alerts": {"HermesDown": {}, "ContainerRestarting": {"container": "deftfolk-hermes"},
+                          "SandboxNotReady": {"sandbox": "hermes"}, "SandboxRestarting": {"sandbox": "hermes"}}},
+    "worker": {"level": "APPROVE", "crew_work": true,
+               "alerts": {"WorkerDown": {}, "ContainerRestarting": {"container": "deftfolk-worker"}}},
+    "temporal": {"level": "APPROVE", "crew_work": true,
+                 "alerts": {"TemporalDown": {}, "ContainerRestarting": {"container": "deftfolk-temporal"}}},
+    "mattermost": {"level": "APPROVE", "crew_work": true,
+                   "alerts": {"MattermostDown": {}, "ContainerRestarting": {"container": "deftfolk-mattermost"}}}
+   }
+  },
+  "restart_pod": {
+   "summary": "Restart a whole pod: deftfolk (the crew) or deftfolk-sre (the SRE agent). Volumes and data are untouched.",
+   "playbook": "actions/restart_pod.yml",
+   "undo": "none: a restart cannot be undone. If the pod is not running again within 3 minutes, the playbook starts it and the outcome is failed.",
+   "targets": {
+    "deftfolk-sre": {"level": "APPROVE", "candidate": "AUTO-NOTIFY", "crew_work": false,
+                     "alerts": {"SreBridgeStalled": {}}},
+    "deftfolk": {"level": "APPROVE", "crew_work": true, "alerts": {"DeftfolkPodDown": {}}}
+   }
+  },
+  "restart_observer": {
+   "summary": "Restart the SRE observer's launchd job (dev.deftfolk.sre-observer). It holds no state.",
+   "playbook": "actions/restart_observer.yml",
+   "undo": "none: a restart cannot be undone. If the job is not loaded afterwards, the playbook bootstraps it and the outcome is failed.",
+   "targets": {
+    "sre-observer": {"level": "APPROVE", "candidate": "AUTO-NOTIFY", "crew_work": false, "alerts": {}}
+   }
+  },
+  "configure": {
+   "summary": "Run `deftfolk configure`: re-apply the pinned crew pack to Hermes (profiles, jobs, bots). Restarts the Hermes gateway.",
+   "playbook": "actions/configure.yml",
+   "undo": "none needed: it re-applies the pinned release's own files; running it again gives the same result.",
+   "targets": {
+    "crew": {"level": "APPROVE", "crew_work": true, "alerts": {}}
+   }
+  },
+  "pause_cron": {
+   "summary": "Pause one recurring Hermes job of the pinned crew pack.",
+   "playbook": "actions/pause_cron.yml",
+   "undo": "resume_cron on the same job (and the playbook resumes it itself if the pause cannot be verified).",
+   "target_kind": "crew-job",
+   "targets": {"*": {"level": "APPROVE", "crew_work": false, "alerts": {}}}
+  },
+  "resume_cron": {
+   "summary": "Resume one paused recurring Hermes job of the pinned crew pack.",
+   "playbook": "actions/resume_cron.yml",
+   "undo": "pause_cron on the same job (and the playbook pauses it again if the resume cannot be verified).",
+   "target_kind": "crew-job",
+   "targets": {"*": {"level": "APPROVE", "crew_work": false, "alerts": {}}}
+  },
+  "cancel_workflow": {
+   "summary": "Request cancellation of one running Temporal workflow (delivery-, request-, draft- or supervise-). Never terminate or reset.",
+   "playbook": "actions/cancel_workflow.yml",
+   "undo": "none: a cancelled workflow cannot be resumed. The office loop starts a new one for the same work when GitHub still asks for it.",
+   "target_kind": "workflow-id",
+   "targets": {"*": {"level": "APPROVE", "crew_work": true, "alerts": {}}}
+  },
+  "rerun_ghaw": {
+   "summary": "Re-run a failed gh-aw workflow run. NOT executable by the actuator: it holds no GitHub credential (D-144). The owner runs `gh run rerun RUN --failed --repo OWNER/REPO`.",
+   "playbook": null,
+   "undo": "not applicable",
+   "target_kind": "ghaw-run",
+   "targets": {"*": {"level": "APPROVE", "crew_work": false, "alerts": {}}}
+  },
+  "converge_sre": {
+   "summary": "Re-converge the SRE agent from the pinned release (deploy/ansible/sre.yml, --check first): no version change, the eval gate still applies.",
+   "playbook": "sre.yml",
+   "undo": "none needed: the pinned release is the desired state; a second run reports changed=0.",
+   "targets": {
+    "sre": {"level": "APPROVE", "crew_work": false, "alerts": {}}
+   }
+  }
+ },
+ "never_auto": [
+  "anything that touches Postgres data, Mattermost data, the Temporal data volume or Hermes state (kanban.db, state.db)",
+  "deleting any volume",
+  "restoring a backup",
+  "terminating or resetting a Temporal workflow (cancel is APPROVE; terminate and reset are not actions)",
+  "the stop switch, in either direction (deftfolk stop / deftfolk resume)",
+  "crew secrets, GitHub App keys and tokens",
+  "GitHub merges, approvals, approval labels, branch protection and App permissions",
+  "deftfolk upgrade, or any pin or version change",
+  "spend caps",
+  "egress and OpenShell policy",
+  "persona permissions",
+  "changing any action's level"
+ ]
+}

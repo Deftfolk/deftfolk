@@ -15,4 +15,5 @@
   gather_facts: false
   vars:
     skip_eval: false
+    from_actuator: false          # set only by the actuator's converge_sre action: never reloads the actuator itself
   roles: [inputs, sre]

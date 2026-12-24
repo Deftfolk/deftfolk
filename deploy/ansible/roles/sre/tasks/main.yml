@@ -8,6 +8,9 @@
 #   eval gate   refuses unless the last full eval matches this release (override: -e skip_eval=true, logged)
 #   files       ~/.deftfolk/sre/rendered (config, no secrets) and the rendered pod spec (no secret values)
 #   observer    launchd dev.deftfolk.sre-observer, (re)loaded only when its plist changed or it is not loaded
+#   actuator    launchd dev.deftfolk.sre-actuator (docs/SRE-AUTONOMY.md): its signing key in secrets/sre-actuator.env,
+#               generated once (0600, never printed); (re)loaded like the observer, except when the actuator itself runs
+#               this converge (-e from_actuator=true), which never reloads its own job
 #   pod         deftfolk-sre, (re)created only when its spec hash changed; started when stopped
 # The data volume deftfolk-sre-data is created once and never removed here or anywhere in deploy/ansible.
 - name: The model endpoint and an SRE model are configured
@@ -38,6 +41,19 @@
     dest: "{{ secrets_dir }}/sre-observer.token"
     content: "{{ sre_secrets.SRE_OBSERVER_TOKEN }}\n"
     mode: "0600"
+  no_log: true
+
+- name: Fill the actuator's signing key when it is missing (kept in memory until written below)
+  ansible.builtin.set_fact:
+    sre_actuator_secrets: "{{ sre_actuator_on_disk | sre_fill_actuator }}"
+  no_log: true
+
+- name: secrets/sre-actuator.env (0600, only when the signing key was missing; never mounted into a container)
+  ansible.builtin.copy:
+    dest: "{{ secrets_dir }}/sre-actuator.env"
+    content: "{{ sre_actuator_secrets | env_text }}"
+    mode: "0600"
+  when: sre_actuator_secrets != sre_actuator_on_disk
   no_log: true
 
 # ── values and config (one renderer: deploy/sre/render.py, also used by make sre-lint and the evals) ──
@@ -78,6 +94,12 @@
     - "{{ sre_rendered }}/alertmanager"
     - "{{ sre_plist | dirname }}"
 
+- name: Actuator state directory (ledger, audit log, metrics; owner only)
+  ansible.builtin.file:
+    path: "{{ sre_actuator_state }}"
+    state: directory
+    mode: "0700"
+
 - name: Rendered config (~/.deftfolk/sre/rendered)
   ansible.builtin.copy:
     dest: "{{ sre_rendered }}/{{ item.key }}"
@@ -109,6 +131,29 @@
   register: sre_observer_load
   changed_when: sre_observer_load.stdout | length > 0
   when: not ansible_check_mode
+
+# ── the actuator (launchd) ──
+- name: Actuator launchd job (no secrets in the plist)
+  ansible.builtin.template:
+    src: sre-actuator.plist.j2
+    dest: "{{ sre_actuator_plist }}"
+    mode: "0644"
+  register: sre_actuator_plist_file
+
+- name: (Re)load the actuator when its plist changed or it is not loaded (never from within the actuator)
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      job="gui/$(id -u)/{{ sre_actuator_label }}"
+      if [ "{{ sre_actuator_plist_file.changed }}" = True ]; then
+        launchctl bootout "$job" >/dev/null 2>&1 || true
+        launchctl bootstrap "gui/$(id -u)" "{{ sre_actuator_plist }}"; echo RELOADED
+      elif ! launchctl print "$job" >/dev/null 2>&1; then
+        launchctl bootstrap "gui/$(id -u)" "{{ sre_actuator_plist }}"; echo LOADED
+      fi
+  register: sre_actuator_load
+  changed_when: sre_actuator_load.stdout | length > 0
+  when: not ansible_check_mode and not (from_actuator | bool)
 
 # ── the pod ──
 - name: Data volume (created once, never removed)
@@ -182,3 +227,4 @@
       - "HolmesGPT runs in {{ 'an OpenShell sandbox' if holmes_sandboxed else 'pod ' ~ sre_pod }}"
       - "pod {{ sre_pod }}: {{ ('would be ' if ansible_check_mode else '') ~ ('(re)created' if sre_pod_recreate | bool else ('started' if sre_pod_state != 'Running' else 'unchanged')) }}"
       - "{{ 'Mattermost: set up' if sre_mm_ready | bool else 'Mattermost: not set up (run `deftfolk sre mattermost-setup`, then `deftfolk sre up`): alerts are only counted' }}"
+      - "{{ 'Actuator: its bot is set up' if sre_actuator_ready | bool else 'Actuator: off until `deftfolk sre mattermost-setup` creates its sre-actuator bot' }}"

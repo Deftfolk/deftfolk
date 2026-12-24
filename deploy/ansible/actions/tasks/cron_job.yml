@@ -1,0 +1,72 @@
+# Shared by pause_cron.yml and resume_cron.yml (SRE actuator only). Vars: cron_profile, cron_job, cron_verb, cron_undo,
+# cron_want. The job list is parsed like deploy/bin/deftfolk_configure.py does: "<id> [<state>]" then "Name: <name>".
+- name: The job is named like a crew-pack job
+  ansible.builtin.assert:
+    that:
+      - cron_profile is match('^[a-z][a-z0-9-]{0,31}$')
+      - cron_job is match('^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$')
+      - cron_verb in ['pause', 'resume'] and cron_undo in ['pause', 'resume'] and cron_verb != cron_undo
+    fail_msg: "refusing: not a crew-pack job"
+    quiet: true
+
+- name: Read the owner's stop switch
+  ansible.builtin.stat:
+    path: "{{ stop_dir }}/stopped"
+  register: stop_switch
+
+- name: The stop switch is off and Hermes runs in its container
+  ansible.builtin.assert:
+    that:
+      - not stop_switch.stat.exists
+      - (lookup('ansible.builtin.file', openshell_agents_file, errors='ignore') | default('{}', true) | from_json).get('hermes', 'pod') != 'sandbox'
+    fail_msg: "refusing: the owner's stop switch is on, or Hermes runs in its sandbox"
+    quiet: true
+
+- name: List the profile's jobs (read-only, in --check too)
+  ansible.builtin.command:
+    argv: [podman, exec, -u, "10000", -e, HERMES_HOME=/opt/data, deftfolk-hermes, hermes, -p, "{{ cron_profile }}", cron, list, --all]
+  register: jobs_before
+  changed_when: false
+  check_mode: false
+
+- name: Find the job
+  vars:
+    rows: "{{ jobs_before.stdout | regex_replace('\\x1b\\[[0-9;]*m', '') | regex_findall('(?m)^\\s*([0-9a-f]{8,})\\s+\\[([^\\]]*)\\]\\s*\\n\\s*Name:\\s*(\\S+)') }}"
+  ansible.builtin.set_fact:
+    cron_row: "{{ rows | selectattr('2', 'equalto', cron_job) | list | first | default([]) }}"
+
+- name: The job exists
+  ansible.builtin.assert:
+    that: [cron_row | length == 3]
+    fail_msg: "refusing: {{ cron_profile }} has no job {{ cron_job }}"
+    quiet: true
+
+- name: Already {{ cron_want }}
+  ansible.builtin.debug:
+    msg: "{{ cron_profile }}/{{ cron_job }} is already {{ cron_want }}; nothing to do"
+  when: cron_row[1] == cron_want
+
+- name: Change the job, verify, or roll back
+  when: not ansible_check_mode and cron_row[1] != cron_want
+  block:
+    - name: hermes cron {{ cron_verb }}
+      ansible.builtin.command:
+        argv: [podman, exec, -u, "10000", -e, HERMES_HOME=/opt/data, deftfolk-hermes, hermes, -p, "{{ cron_profile }}", cron, "{{ cron_verb }}", "{{ cron_row[0] }}"]
+    - name: Verify the job is {{ cron_want }}
+      ansible.builtin.command:
+        argv: [podman, exec, -u, "10000", -e, HERMES_HOME=/opt/data, deftfolk-hermes, hermes, -p, "{{ cron_profile }}", cron, list, --all]
+      register: jobs_after
+      until: >-
+        (jobs_after.stdout | regex_replace('\x1b\[[0-9;]*m', '')
+         | regex_findall('(?m)^\s*' ~ cron_row[0] ~ '\s+\[([^\]]*)\]') | first | default('')) == cron_want
+      retries: "{{ verify_retries | int }}"
+      delay: "{{ verify_delay | int }}"
+      changed_when: false
+  rescue:
+    - name: Roll back (hermes cron {{ cron_undo }}, its previous state)
+      ansible.builtin.command:
+        argv: [podman, exec, -u, "10000", -e, HERMES_HOME=/opt/data, deftfolk-hermes, hermes, -p, "{{ cron_profile }}", cron, "{{ cron_undo }}", "{{ cron_row[0] }}"]
+      failed_when: false
+    - name: Report the failure
+      ansible.builtin.fail:
+        msg: "{{ cron_profile }}/{{ cron_job }} is not {{ cron_want }} after `cron {{ cron_verb }}`; returned it to {{ cron_row[1] }}; nothing is retried"

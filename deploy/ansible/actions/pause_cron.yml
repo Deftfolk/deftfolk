@@ -1,0 +1,23 @@
+# Remediation: pause one recurring Hermes job of the pinned crew pack (docs/SRE-AUTONOMY.md, D-144). Run ONLY by the SRE
+# actuator after the owner approved a signed card in #ops, --check first, then applied. The actuator already checked
+# that PROFILE/JOB is a recurring job of the pinned pack (deploy/sre/bridge/sre_actions.py).
+#
+#   precondition  the stop switch is off, Hermes runs in its container, the job exists
+#   change        hermes -p PROFILE cron pause ID (nothing when it is already paused: changed=0)
+#   verify        `hermes cron list --all` shows it paused
+#   rollback      if it does not: resume it again (its previous state) and fail; nothing is retried
+- name: Pause a Hermes job (SRE actuator only)
+  hosts: deftfolk
+  gather_facts: false
+  vars:
+    cron_profile: ""
+    cron_job: ""
+    action_id: ""
+    cron_verb: pause
+    cron_undo: resume
+    cron_want: paused
+    verify_retries: 6
+    verify_delay: 5
+  tasks:
+    - name: Pause, verify, or roll back
+      ansible.builtin.include_tasks: tasks/cron_job.yml

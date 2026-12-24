@@ -384,7 +384,9 @@ usage: deftfolk <command>
   refresh            re-apply the crew pack to every connected repository (weekly)
   check   OWNER/REPO readiness and conformance report for a repository (changes nothing)
   sre CMD            the SRE agent (docs/SRE.md; deployed by deploy/ansible, D-138): plan | up [--skip-eval] | down |
-                     uninstall | test | status | ask "Q" | disable | enable | mattermost-setup | eval. Once installed,
+                     uninstall | test | status | ask "Q" | disable | enable | mattermost-setup | eval |
+                     propose ACTION TARGET --reason "Q" | actions [status | reset ACTION TARGET | disable | enable]
+                     (remediation: every action needs your approval on a signed card in #ops, D-144). Once installed,
                      upgrade re-converges it (and OpenShell while an agent is sandboxed)
   openshell CMD      agents in Deftfolk's own OpenShell sandboxes (docs/SRE.md): plan | up [--agent holmes|hermes] |
                      status | probe | rollback AGENT | down

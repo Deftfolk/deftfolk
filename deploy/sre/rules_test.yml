@@ -83,3 +83,35 @@ tests:
               summary: "Container deftfolk-searxng restarted 10 times in 30 minutes"
               skill: container-crashloop
               description: "A crash loop (Podman's restart count, from the SRE observer)."
+  # An approved action failed: one warning for the next hour; a dry-run or an execution does not fire it.
+  - interval: 1m
+    input_series:
+      - series: 'deftfolk_sre_action_outcomes_total{action="restart_container",level="APPROVE",outcome="failed"}'
+        values: '0 0 1 1 1 1 1 1 1 1 1'
+      - series: 'deftfolk_sre_action_outcomes_total{action="restart_container",level="APPROVE",outcome="executed"}'
+        values: '0 1 2 3 3 3 3 3 3 3 3'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: SreActionFailed
+        exp_alerts:
+          - exp_labels: {alertname: SreActionFailed, severity: warning, team: deftfolk, action: restart_container, level: APPROVE, outcome: failed}
+            exp_annotations:
+              summary: "An owner-approved SRE action failed, was interrupted, or did not fix its alert"
+              skill: sre-self-health
+              description: "The outcome is in the card's thread in #ops and in ~/.deftfolk/sre/actuator/audit.jsonl. Nothing is retried."
+  - interval: 1m
+    input_series:
+      - series: 'deftfolk_sre_action_loop_breakers'
+        values: '0 0 1 1'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: SreActionLoopBreaker
+        exp_alerts: []
+      - eval_time: 3m
+        alertname: SreActionLoopBreaker
+        exp_alerts:
+          - exp_labels: {alertname: SreActionLoopBreaker, severity: warning, team: deftfolk}
+            exp_annotations:
+              summary: "The SRE actuator's loop breaker tripped: the same alert came back after an action"
+              skill: sre-self-health
+              description: "No more cards for that action and target until the owner runs `deftfolk sre actions reset ACTION TARGET`."

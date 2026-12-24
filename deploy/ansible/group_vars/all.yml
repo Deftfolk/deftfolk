@@ -15,6 +15,10 @@ sre_pod: deftfolk-sre
 sre_volume: deftfolk-sre-data                       # kept by every playbook here, including uninstall
 sre_observer_label: dev.deftfolk.sre-observer
 sre_plist: "{{ home_dir }}/Library/LaunchAgents/{{ sre_observer_label }}.plist"
+# The SRE actuator (docs/SRE-AUTONOMY.md, D-144): a launchd job that runs owner-approved actions; its own secrets file.
+sre_actuator_label: dev.deftfolk.sre-actuator
+sre_actuator_plist: "{{ home_dir }}/Library/LaunchAgents/{{ sre_actuator_label }}.plist"
+sre_actuator_state: "{{ sre_state }}/actuator"
 openshell_home: "{{ deftfolk_dir }}/openshell"       # CLI, its config and state, TLS, manifests, volumes, agents.json
 openshell_cli: "{{ openshell_home }}/os"
 openshell_agents_file: "{{ openshell_home }}/agents.json"

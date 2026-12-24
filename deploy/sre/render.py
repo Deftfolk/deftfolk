@@ -17,11 +17,15 @@ DEFAULTS = {"SRE_OBSERVER_PORT": "19700", "SRE_HOLMES_PORT": "19701", "SRE_PROME
             "SRE_ALERTMANAGER_PORT": "19703", "SRE_MAX_INVESTIGATIONS_PER_DAY": "20", "SRE_DEADMAN_URL": "",
             "SRE_EXPECTED_JOBS": "", "MM_HOST_PORT": "8065", "TEMPORAL_UI_PORT": "8233", "HERMES_DASHBOARD_HOST_PORT": "9119"}
 GENERATED = ("SRE_OBSERVER_TOKEN", "SRE_HOLMES_API_KEY", "SRE_WEBHOOK_TOKEN")
+# The actuator's own secrets live in their own file (secrets/sre-actuator.env) so that nothing in pod deftfolk-sre ever
+# holds them: the signing key is generated here; its bot token, the #ops channel and the owner's account ID come from
+# `deftfolk sre mattermost-setup` (docs/SRE-AUTONOMY.md).
+ACTUATOR_GENERATED = ("SRE_ACTUATOR_HMAC_KEY",)
 # A secret or URL substituted into YAML must be one plain scalar: no quotes, spaces, '#' or newlines.
 SAFE_VALUE = re.compile(r"^[A-Za-z0-9._~:/?&=%+@,-]*$")
 SAFE_PORT = re.compile(r"^[0-9]{1,5}$")
 CHECKED = ("DEFTFOLK_MODEL_API_KEY", "DEFTFOLK_MODEL_BASE_URL", "SRE_MM_TOKEN", "SRE_MM_CHANNEL", "SRE_DEADMAN_URL_OR_NONE")
-GATE_PATHS = ("holmes", "prompts", "skills", "evals")
+GATE_PATHS = ("holmes", "prompts", "skills", "evals", "actions.json", "bridge/sre_actions.py")  # the propose_* tools are model input
 EVAL_MIN_PASS = 0.8                       # the gate's threshold lives here, never in the result file
 
 
@@ -112,13 +116,14 @@ def config_files(v: dict[str, str], model: str, ctx: str) -> dict[str, str]:
 def tree_sha() -> str:
     """Every file the pod mounts from the release (bridge code, prompts, skills, blackbox.yml): a change recreates it."""
     return hashlib.sha256("".join(sorted(f"{p.relative_to(SRE)}:{hashlib.sha256(p.read_bytes()).hexdigest()}\n"
-                                         for p in SRE.rglob("*") if p.is_file() and "__pycache__" not in p.parts)).encode()).hexdigest()
+                                         for p in SRE.rglob("*") if p.is_file() and "__pycache__" not in p.parts
+                                         and p.relative_to(SRE).parts[0] != "actuator")).encode()).hexdigest()   # a host job, never mounted
 
 
 def gate_sha(model: str) -> str:
     h = hashlib.sha256(model.encode())
     for part in GATE_PATHS:
-        for p in sorted((SRE / part).rglob("*")):
+        for p in [SRE / part] if (SRE / part).is_file() else sorted((SRE / part).rglob("*")):
             if p.is_file() and "__pycache__" not in p.parts:
                 h.update(str(p.relative_to(SRE)).encode() + b"\0" + p.read_bytes())
     return h.hexdigest()

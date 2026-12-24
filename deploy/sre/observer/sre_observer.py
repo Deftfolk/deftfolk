@@ -177,6 +177,14 @@ class Live:
     def openshell_installed(self) -> bool:
         return OPENSHELL_CLI.exists()
 
+    def actions(self) -> dict | None:
+        """The SRE actuator's counters (docs/SRE-AUTONOMY.md): a file it writes each cycle. Read only; absent = not installed."""
+        try:
+            data = json.loads((DEFTFOLK_DIR / "sre" / "actuator" / "metrics.json").read_text())
+        except (OSError, ValueError):
+            return None
+        return data if isinstance(data, dict) else None
+
     def sandboxes(self) -> list[dict]:
         return json.loads(self._run([str(OPENSHELL_CLI), "sandbox", "list", "-o", "json"]) or "{}").get("sandboxes") or []
 
@@ -214,6 +222,9 @@ class Fixtures(Live):
 
     def openshell_installed(self) -> bool:
         return "sandboxes" in self.f
+
+    def actions(self) -> dict | None:
+        return self.f.get("actions")
 
     def sandboxes(self) -> list[dict]:
         return [{"name": s["name"]} for s in self.f.get("sandboxes", [])]
@@ -352,6 +363,17 @@ class View:
         except Exception:  # noqa: BLE001
             launchctl_up = 0
         line("deftfolk_observer_launchctl_up", launchctl_up)
+
+        acts = self.b.actions()
+        if acts:
+            def num(v) -> int:
+                return v if isinstance(v, int) and not isinstance(v, bool) and v >= 0 else 0
+            line("deftfolk_sre_actuator_last_cycle_timestamp_seconds", num(acts.get("last_cycle")))
+            line("deftfolk_sre_actuator_open_cards", num(acts.get("open")))
+            line("deftfolk_sre_action_loop_breakers", num(acts.get("breakers")))
+            for o in acts.get("outcomes") or []:
+                if isinstance(o, dict) and all(re.fullmatch(r"[a-z_-]{1,40}|[A-Z-]{1,20}", str(o.get(k, ""))) for k in ("action", "level", "outcome")):
+                    line("deftfolk_sre_action_outcomes_total", num(o.get("count")), action=o["action"], level=o["level"], outcome=o["outcome"])
 
         if self.b.openshell_installed():
             up = 1

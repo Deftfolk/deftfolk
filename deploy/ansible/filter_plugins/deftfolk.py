@@ -85,6 +85,15 @@ def sre_fill_tokens(sec):
     return out
 
 
+def sre_fill_actuator(sec):
+    """secrets/sre-actuator.env's values with the actuator's signing key filled once (64 hex characters)."""
+    out = dict(sec or {})
+    for k in render.ACTUATOR_GENERATED:
+        if not out.get(k):
+            out[k] = secrets.token_hex(32)
+    return out
+
+
 def sre_images(_=None):
     return dict(render.IMAGES)
 
@@ -100,4 +109,4 @@ def sre_generated(_=None):
 class FilterModule:
     def filters(self):
         return {f.__name__: f for f in (env_parse, env_text, sre_values, sre_model, sre_config_files, sre_tree_sha, sre_eval_gate,
-                                         deftfolk_fill, deftfolk_strip_block, sre_fill_tokens, sre_images, sre_defaults, sre_generated)}
+                                         deftfolk_fill, deftfolk_strip_block, sre_fill_tokens, sre_fill_actuator, sre_images, sre_defaults, sre_generated)}

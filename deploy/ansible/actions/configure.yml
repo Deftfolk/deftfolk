@@ -1,0 +1,64 @@
+# Remediation: run `deftfolk configure`, which re-applies the pinned crew pack to Hermes (docs/SRE-AUTONOMY.md, D-144).
+# Run ONLY by the SRE actuator after the owner approved a signed card in #ops, --check first, then applied. It uses this
+# pinned release's own deploy/bin/deftfolk (D-119), which itself refuses while the stop switch is on.
+#
+#   precondition  the stop switch is off, Hermes runs in its container (configure execs into it), a crew release is pinned
+#   change        deploy/bin/deftfolk configure
+#   verify        Hermes' container runs afterwards
+#   rollback      none needed: configure re-applies the pinned release's files, so running it again gives the same result.
+#                 On failure the outcome is `failed` with configure's own message; nothing is retried
+- name: Re-apply the pinned crew pack (SRE actuator only)
+  hosts: deftfolk
+  gather_facts: false
+  vars:
+    action_target: ""
+    action_id: ""
+    verify_retries: 12
+    verify_delay: 5
+    deftfolk_cli: "{{ repo_dir }}/deploy/bin/deftfolk"       # this pinned release's own command (D-119)
+  tasks:
+    - name: The target is the crew
+      ansible.builtin.assert:
+        that: [action_target == 'crew']
+        fail_msg: "refusing: configure only applies to the crew"
+        quiet: true
+
+    - name: Read the owner's stop switch
+      ansible.builtin.stat:
+        path: "{{ stop_dir }}/stopped"
+      register: stop_switch
+
+    - name: Read the pinned crew pack
+      ansible.builtin.stat:
+        path: "{{ deftfolk_dir }}/crew-current/crew/hermes/profiles.json"
+      register: pinned_pack
+
+    - name: The stop switch is off, a crew release is pinned and Hermes runs in its container
+      ansible.builtin.assert:
+        that:
+          - not stop_switch.stat.exists
+          - pinned_pack.stat.exists
+          - (lookup('ansible.builtin.file', openshell_agents_file, errors='ignore') | default('{}', true) | from_json).get('hermes', 'pod') != 'sandbox'
+        fail_msg: "refusing: the stop switch is on, no crew release is pinned, or Hermes runs in its sandbox"
+        quiet: true
+
+    - name: Configure, verify, or report
+      when: not ansible_check_mode
+      block:
+        - name: deftfolk configure (from this pinned release)
+          ansible.builtin.command:
+            argv: ["{{ deftfolk_cli }}", configure]
+          environment:
+            DEFTFOLK_DIR: "{{ deftfolk_dir }}"
+        - name: Verify Hermes runs
+          ansible.builtin.command:
+            argv: [podman, container, inspect, deftfolk-hermes, --format, "{{ '{{.State.Running}}' }}"]
+          register: after
+          until: after.stdout | trim == 'true'
+          retries: "{{ verify_retries | int }}"
+          delay: "{{ verify_delay | int }}"
+          changed_when: false
+      rescue:
+        - name: Report the failure (nothing to undo; the pinned pack is unchanged)
+          ansible.builtin.fail:
+            msg: "deftfolk configure failed or Hermes is not running afterwards; run `deftfolk configure` to see the error"
