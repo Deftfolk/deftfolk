@@ -1,0 +1,38 @@
+# Rendered by `deftfolk openshell up` into k3s's auto-deploy directory; do not edit the rendered copy.
+apiVersion: helm.cattle.io/v1
+kind: HelmChart
+metadata:
+  name: openshell
+  namespace: kube-system
+spec:
+  chart: ${OPENSHELL_CHART_REF}
+  version: "${OPENSHELL_CHART_VERSION}"
+  targetNamespace: openshell
+  createNamespace: true
+  valuesContent: |-
+    global:
+      image:
+        registry: quay.io
+        tag: "${OPENSHELL_CHART_VERSION}"
+    gateway:
+      image:
+        digest: ${OPENSHELL_GATEWAY_DIGEST}
+    supervisor:
+      image:
+        digest: ${OPENSHELL_SUPERVISOR_DIGEST}
+    sandboxRuntime:
+      image:
+        digest: ${OPENSHELL_SANDBOX_DIGEST}
+    service:
+      type: NodePort
+      nodePort: ${OPENSHELL_GATEWAY_NODE_PORT}
+    server:
+      telemetryEnabled: false
+      hostGatewayIP: ${OPENSHELL_HOST_GATEWAY_IP}
+      workspaceDefaultStorageSize: 2Gi
+      drivers:
+        kubernetes:
+          allowDriverConfig: true     # admitted (labelled) volumes only: deploy/openshell/volumes.yaml
+    gatewayConfig:
+      openshell.gateway:
+        enable_gateway_service_routing: true

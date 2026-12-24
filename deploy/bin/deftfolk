@@ -14,6 +14,10 @@ STOP_DIR="$DEFTFOLK_DIR/switch"  # mounted read-only into the Temporal worker: i
 STOP_FILE="$STOP_DIR/stopped"
 VOLUMES="deftfolk-mm-db deftfolk-mm-data deftfolk-hermes-data deftfolk-temporal-data"
 stopped() { [ -f "$STOP_FILE" ]; }
+# docs/SRE.md: an agent moved to Deftfolk's own OpenShell sandbox (`deftfolk openshell up --agent ...`). Hermes in a
+# sandbox is experimental: its container stays stopped, and the commands that exec into it refuse until rollback.
+hermes_sandboxed() { grep -q '"hermes": "sandbox"' "$DEFTFOLK_DIR/openshell/agents.json" 2>/dev/null; }
+need_hermes_container() { ! hermes_sandboxed || die "Hermes runs in an OpenShell sandbox (experimental); '$1' needs its container: run 'deftfolk openshell rollback hermes' first"; }
 workflows_of() {  # D-132: a contribution fork carries only the Engineer and Reviewer (config/upstreams.json)
   if python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(open(sys.argv[2])) else 1)' "$1" "$DEFTFOLK_DIR/config/upstreams.json" 2>/dev/null
   then echo "engineer.lock.yml reviewer.lock.yml"; else echo "$AGENT_WORKFLOWS"; fi; }
@@ -91,6 +95,7 @@ cmd_up() {
   podman run --rm --security-opt label=level:s0:c117,c441 -v deftfolk-temporal-data:/data:Z "$ALPINE_IMAGE" chown 1000:1000 /data
   export MM_DB_PASSWORD
   render | podman kube play --replace -
+  if hermes_sandboxed; then podman stop "$POD-hermes" >/dev/null; echo "deftfolk: Hermes runs in its OpenShell sandbox; its container is kept stopped"; fi
   if stopped; then podman stop "$POD-hermes" "$POD-worker" >/dev/null; echo "deftfolk: stop switch is on; Hermes and the worker kept stopped (run 'deftfolk resume')"; fi
   echo "deftfolk: up. Mattermost on 127.0.0.1:$MM_HOST_PORT, office view (Temporal UI) on 127.0.0.1:$TEMPORAL_UI_PORT, crew dashboard on 127.0.0.1:$HERMES_DASHBOARD_HOST_PORT (user owner, password in $SECRETS/dashboard.env)"
 }
@@ -105,7 +110,7 @@ cmd_status() {
   podman exec "$POD-hermes" true 2>/dev/null && hx kanban list 2>/dev/null | tail -5 | sed 's/^/  /' || true
 }
 
-cmd_configure() { load; need_crew; ! stopped || die "the stop switch is on; run 'deftfolk resume' first"; python3 "$REPO/deploy/bin/deftfolk_configure.py" hermes; }
+cmd_configure() { load; need_crew; need_hermes_container configure; ! stopped || die "the stop switch is on; run 'deftfolk resume' first"; python3 "$REPO/deploy/bin/deftfolk_configure.py" hermes; }
 cmd_connect() {  # D-132: connect Org/fork --upstream owner/repo connects a contribution fork
   load; need_crew; [ -n "${2:-}" ] || die "usage: deftfolk $1 owner/repo [--upstream owner/repo]"; python3 "$REPO/deploy/bin/deftfolk_connect.py" "$@"
   [ "$1" = connect ] || return 0
@@ -218,7 +223,7 @@ cmd_spend() {  # D-128: meter spend; hold a gh-aw worker over its cap by disabli
 }
 
 cmd_backup() {  # F16: Hermes full backup + Mattermost database, encrypted with restic (D-47, D-68)
-  load
+  load; need_hermes_container backup
   : "${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY in config.env}"
   umask 077  # audit B10: staging holds every profile's credentials in plain text
   local stage; stage="$(mktemp -d)"; trap "rm -rf '$stage' '$DEFTFOLK_DIR/.backup-stage'" EXIT  # expanded now: locals are gone when EXIT runs
@@ -249,7 +254,7 @@ cmd_backup() {  # F16: Hermes full backup + Mattermost database, encrypted with 
 }
 
 cmd_restore() {  # AT-16: restore the latest snapshot; Hermes restarts with messaging and routines paused (D-85)
-  load
+  load; need_hermes_container restore
   : "${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY in config.env}"
   umask 077
   local stage="$DEFTFOLK_DIR/.restore-stage" repo_mount=() repo="$RESTIC_REPOSITORY"
@@ -298,6 +303,7 @@ cmd_heartbeat() {  # off-machine health check: ping only when the stack is healt
   [ -f "$CREW_DIR/hermes/profiles.json" ] || { echo "deftfolk: $NO_PIN" >&2; ok=0; }  # M3: nothing pinned is not healthy
   local want="postgres mattermost temporal hermes worker" pod_ok="Running"
   if stopped; then want="postgres mattermost temporal"; pod_ok="Degraded"; fi  # stopped on purpose (Hermes down) is not a failure
+  if hermes_sandboxed; then want="${want/hermes /}"; pod_ok="Degraded"; fi  # its container is stopped on purpose (docs/SRE.md)
   [ "$(podman pod ps --filter "name=^$POD\$" --format '{{.Status}}')" = "$pod_ok" ] || ok=0
   for c in $want; do podman ps --filter "name=^$POD-$c\$" --format '{{.Names}}' | grep -q . || ok=0; done
   curl -sf -o /dev/null "http://127.0.0.1:$MM_HOST_PORT/api/v4/system/ping" || ok=0
@@ -309,6 +315,9 @@ cmd_heartbeat() {  # off-machine health check: ping only when the stack is healt
     die "unhealthy"
   fi
 }
+
+cmd_sre() { load; shift; python3 "$REPO/deploy/bin/deftfolk_sre.py" "$@"; }
+cmd_openshell() { load; shift; python3 "$REPO/deploy/bin/deftfolk_openshell.py" "$@"; }
 
 cmd_help() {
   cat <<EOF
@@ -338,17 +347,22 @@ usage: deftfolk <command>
                      propose reviewed fork work upstream as you, with your own gh login (D-132)
   refresh            re-apply the crew pack to every connected repository (weekly)
   check   OWNER/REPO readiness and conformance report for a repository (changes nothing)
+  sre CMD            the SRE agent (docs/SRE.md): plan | up [--skip-eval] | down | uninstall | status | ask "Q" |
+                     disable | enable | mattermost-setup | eval
+  openshell CMD      agents in Deftfolk's own OpenShell sandboxes (docs/SRE.md): plan | up [--agent holmes|hermes] |
+                     status | probe | rollback AGENT | down
 Config: \$DEFTFOLK_DIR (default ~/.deftfolk) with config.env, secrets/ and releases/.
 Development only: DEFTFOLK_CREW_REF=worktree runs the crew from this working copy.
 EOF
 }
 
-case "${1:-help}" in build|up|configure|mattermost-setup|connect|plan|check|refresh) delegate "$@" ;; esac
+case "${1:-help}" in build|up|configure|mattermost-setup|connect|plan|check|refresh|sre|openshell) delegate "$@" ;; esac
 case "${1:-help}" in
   build) cmd_build ;; up) cmd_up ;; down) cmd_down ;; status) cmd_status ;;
   configure) cmd_configure ;; mattermost-setup) cmd_mattermost_setup ;;
   stop) cmd_stop ;; resume) cmd_resume ;; spend) cmd_spend "${2:-}" ;; backup) cmd_backup ;; restore) cmd_restore ;; expose) cmd_expose ;; heartbeat) cmd_heartbeat ;;
   connect|plan|check) cmd_connect "$@" ;; refresh) cmd_refresh ;; upgrade) cmd_upgrade "${2:-}" ;;
+  sre) cmd_sre "$@" ;; openshell) cmd_openshell "$@" ;;
   contribute) shift; DEFTFOLK_DIR="$DEFTFOLK_DIR" python3 "$REPO/deploy/bin/deftfolk_contribute.py" "$@" ;;
   *) cmd_help ;;
 esac

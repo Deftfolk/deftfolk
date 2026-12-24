@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The Deftfolk SRE observer (docs/SRE.md): a read-only HTTP view of Deftfolk's Podman stack for HolmesGPT,
+     on 127.0.0.1 only. Installed and reloaded by `deftfolk sre up` (REPO, HOME, DEFTFOLK_DIR, PORT and JOBS
+     are filled in); do not edit the installed copy. No secrets here: the token is read from a 0600 file. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.deftfolk.sre-observer</string>
+  <key>ProgramArguments</key>
+  <array><string>PYTHON</string><string>REPO/deploy/sre/observer/sre_observer.py</string></array>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    <key>HOME</key><string>HOME</string>
+    <key>DEFTFOLK_DIR</key><string>DEFTFOLK_DIR</string>
+    <key>DEFTFOLK_SRE_OBSERVER_PORT</key><string>PORT</string>
+    <key>DEFTFOLK_SRE_EXPECTED_JOBS</key><string>JOBS</string>
+  </dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>Nice</key><integer>5</integer>
+  <key>StandardErrorPath</key><string>/tmp/deftfolk-sre-observer.log</string>
+</dict>
+</plist>

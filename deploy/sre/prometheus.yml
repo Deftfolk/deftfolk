@@ -1,0 +1,64 @@
+# Deftfolk SRE Prometheus (pod deftfolk-sre). Rendered by `deftfolk sre up` (${...} values) into
+# ~/.deftfolk/sre/rendered/prometheus/ and mounted read-only; rules come from deploy/sre/alerts.json.
+global:
+  scrape_interval: 30s
+  scrape_timeout: 10s
+  evaluation_interval: 30s
+  external_labels:
+    stack: deftfolk
+rule_files:
+  - /etc/prometheus/config/rules.yml
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["127.0.0.1:9093"]
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:9090"]
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["127.0.0.1:9093"]
+  # The host SRE observer: Deftfolk's containers, stop switch, launchd jobs and sandboxes (values only).
+  - job_name: sre-observer
+    static_configs:
+      - targets: ["${SRE_OBSERVER_HOST}:${SRE_OBSERVER_PORT}"]
+  # The SRE bridge's own health (watch the watcher).
+  - job_name: sre-bridge
+    static_configs:
+      - targets: ["127.0.0.1:9095"]
+  # Synthetic probes of what the owner and the crew depend on (blackbox exporter in this pod).
+  - job_name: probes-http
+    metrics_path: /probe
+    params: {module: [http_2xx]}
+    static_configs:
+      - targets: ["http://host.containers.internal:${MM_HOST_PORT}/api/v4/system/ping"]
+        labels: {workload: mattermost}
+      - targets: ["http://host.containers.internal:${TEMPORAL_UI_PORT}/"]
+        labels: {workload: temporal-ui}
+      # begin:holmes-pod (in a sandbox, SandboxNotReady covers HolmesGPT)
+      - targets: ["http://127.0.0.1:5050/healthz"]
+        labels: {workload: holmes}
+      # end:holmes-pod
+    relabel_configs: &probe_relabel
+      - {source_labels: [__address__], target_label: __param_target}
+      - {source_labels: [__param_target], target_label: instance}
+      - {target_label: __address__, replacement: "127.0.0.1:9115"}
+  # The Hermes dashboard is password-gated (D-130): 401 means it is up.
+  - job_name: probes-dashboard
+    metrics_path: /probe
+    params: {module: [http_2xx_or_401]}
+    static_configs:
+      - targets: ["http://host.containers.internal:${HERMES_DASHBOARD_HOST_PORT}/"]
+        labels: {workload: hermes-dashboard}
+    relabel_configs: *probe_relabel
+  # The model endpoint: GET /models with the key (a file in the blackbox container). No chat call, no spend.
+  - job_name: probes-model
+    scrape_interval: 5m
+    scrape_timeout: 30s
+    metrics_path: /probe
+    params: {module: [http_model]}
+    static_configs:
+      - targets: ["${SRE_MODEL_MODELS_URL}"]
+        labels: {workload: model-endpoint}
+    relabel_configs: *probe_relabel
