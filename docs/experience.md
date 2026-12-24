@@ -35,13 +35,13 @@ Every #decisions post follows one shape: **what** (one line), **why it needs you
 
 ## The personas
 
-Two sides, joined by the spec and the release (see [product.md](product.md)). The owner talks to the Chief of staff, which routes to either side; the business personas post their drafts to #decisions, and the engineering workers are seen only through their results in GitHub.
+Two sides, joined by the spec and the release (see [product.md](product.md)). The owner talks to the Chief of staff, which routes each request as one card to the persona that owns it (D-123); each persona gathers its own inputs and checks its own work, its drafts arrive as pull requests through the draft outbox, and the engineering workers are seen only through their results in GitHub.
 
 | Persona | Role | Responsible for | Not responsible for | Where the owner meets it | Voice |
 |---|---|---|---|---|---|
 | **Owner** (human) | Decides | Direction (mission, goals), approving work, merging, publishing, limits | Coordinating, chasing, checking agent output line by line | — | — |
-| **Chief of staff** | The front door and coordinator | Understanding requests, routing them, following work to the end, the daily brief, escalating with options, starting a release draft when asked | Specs, code, reviews, any authority | DM (always), #decisions, #crew | Short, factual, always with links and evidence |
-| **Product** (business side) | Product judgement and research | Researching proposals (from the owner, engineering and users) with the Researcher, turning evidence into testable specs, triaging outside feedback with draft replies, the weekly plan and review against the goals | Building, approving, replying to users in public | #decisions (research briefs, specs ready, feedback, weekly review), optional DM | Evidence first; proposes, never decides |
+| **Chief of staff** | The front door and coordinator | Understanding requests, routing them, following work to the end, the daily brief, escalating with options, starting a release draft when asked | Specs, goals, research, marketing copy, gathering another persona's sources, relaying drafts, code, reviews, any authority | DM (always), #decisions, #crew | Short, factual, always with links and evidence |
+| **Product** (business side) | Product judgement and research | Direction (`hq/goals.md`), research questions handed to the Researcher on the board and acting on the briefs, turning evidence into testable specs, triaging outside feedback with draft replies, the weekly plan and review against the goals | Building, approving, replying to users in public | #decisions (research briefs, specs ready, feedback, weekly review), optional DM | Evidence first; proposes, never decides |
 | **Engineer** (worker) | Builds | One approved issue at a time as a pull request with tests; fixes when asked | Choosing work, merging | GitHub pull requests | Pull request descriptions |
 | **Reviewer** (worker) | Checks independently | Judging each acceptance criterion with evidence, on a different vendor's model | Approving, fixing | GitHub reviews | Verdict with file-and-line evidence |
 | **Release** (engineering worker) | Ships | Draft release notes from the merged pull requests | Publishing, announcing | GitHub releases | Plain, only what merged |
@@ -66,11 +66,12 @@ Support: bring-up skill. **Gap:** no first-run greeting or onboarding conversati
 
 Start: Mattermost DM ("this project is for…", "this month I want…").
 
-1. The Chief of staff hands the conversation to Product, which drafts a mission and up to three goals in the thread.
-2. The owner puts them into the HQ issue in GitHub. Only the owner's edits count (D-108), so Product drafts and the owner commits.
-3. The weekly review measures progress against them from then on.
+1. The Chief of staff routes the owner's words, verbatim, as one `Draft: hq/goals.md` card to Product.
+2. Product (`set-direction`) reads the README and the repository, drafts a one-sentence mission and at most three goals, each with evidence of when it is met, checks the draft, and returns it as the card result.
+3. The draft outbox proposes it unchanged through `propose-draft` (`persona: product`), so it arrives as a `[draft]` pull request for `hq/goals.md`. The owner edits and merges; merging approves it (D-115).
+4. The weekly review measures progress against the merged goals from then on.
 
-Support: `weekly-review` reads goals. **Gap:** no skill to draft direction from a conversation; today the owner must know to edit the HQ issue.
+Support: `conversation` (routing), `set-direction`, the outbox contract (`draft_path.py`, D-123), `weekly-review`. **Gap:** the Temporal workflow that runs the outbox (D-112) is not built yet; until it is, a finished card waits on the board.
 
 ### J2 Idea to shipped change (the core loop)
 
@@ -89,7 +90,7 @@ Support: `conversation`, `write-spec`, `delivery-loop`. **Gaps:** step 3 does no
 
 Start: GitHub. The owner opens a rough issue directly, for example from the GitHub app on the phone.
 
-1. Product picks it up and turns it into a spec in place (criteria, size, priority, `triage:done`), keeping the owner's words under **Original request**. If it is vague, a duplicate or more than one change, Product asks one question with options and adds `needs:owner`.
+1. Product picks it up and opens a new spec issue that links it (`From the owner's idea #N`; criteria, size, priority, `triage:done`), keeping the owner's words under **Original request**, comments the link on the idea and labels it `triage:specced`. The owner approves the new spec, never PM text in their own issue (D-120 update). If it is vague, a duplicate or more than one change, Product asks one question with options and adds `needs:owner`.
 2. Then J2 from step 3.
 
 Support: the feedback job lists the owner's unlabelled issues from the last 14 days as `IDEAS`, and `write-spec` works from them as well as from cards (D-120). Labelled or older owner issues are left alone; ask the Chief of staff in chat to spec one. Live test pending.
@@ -143,23 +144,24 @@ Support: proven live (D-108). **Open question:** should the owner be able to sto
 
 Start: a proposal. From the owner in Mattermost ("should we add team accounts?"), from engineering (the Engineer or Reviewer notes "this could be a feature" on a pull request, labelled `proposal`), or from a cluster of user feedback.
 
-1. The Chief of staff opens a research card for Product.
-2. The Researcher (a low-trust Hermes profile with web search and no write tools) researches it: who has the problem, how others solve it, evidence of demand, effort and risks.
-3. Product writes the brief into the HQ repository as a pull request: evidence with sources, and a recommendation (build, not now, or no).
-4. **#decisions:** "Research: team accounts. Recommendation: not now, because… [brief]". The owner merges the brief to accept it, and says "spec it" to turn a "build" into J2.
+1. The Chief of staff routes the owner's words as one `Research:` card to Product.
+2. Product (`research`) sharpens it into one question and opens `Research: <question>` for the Researcher on the board, plus a `Review research:` card for itself that waits on it.
+3. The Researcher (a low-trust Hermes profile with web search and no write tools) researches it, checks the brief (recommendation, full links) and returns it as the card result.
+4. The draft outbox proposes the brief as `hq/research/<slug>.md` (`persona: researcher`), a `[draft]` pull request the owner merges to accept it.
+5. Product reviews the brief: no recommendation or no links means it failed and says so; a "build" for this repository becomes a spec issue (J2 from step 3), so nothing is built without `agent:ready`.
 
-Support: none yet. **Gap:** live test of the Researcher profile, and the research workflow that hands its brief to Product.
+Support: `conversation`, `research`, `deep-research`, the outbox contract (D-123). Offline-tested. **Gap:** the outbox's Temporal workflow (D-112) and the live test of the Researcher profile.
 
 ### J10 Tell the world (marketing)
 
 Start: Mattermost ("we need a landing page", "plan the launch"), or a release (J5).
 
-1. The Chief of staff reads the source files (`hq/goals.md`, the README, the merged positioning, the release notes) and opens a `Marketing:` card with them.
-2. Marketing (a low-trust Hermes profile with no GitHub, board, memory or web tools, D-121) drafts positioning, a launch plan or a launch post, grounded only in that material.
-3. The Chief of staff relays the draft verbatim through `propose-draft` (`persona: marketing`), so it arrives as a pull request under `hq/marketing/`. **#decisions:** "Draft ready: launch post for v1.2 [PR]".
+1. The Chief of staff routes the owner's words as one `Marketing: positioning`, `Marketing: launch <name>` or `Marketing: announce <tag>` card.
+2. Marketing (a low-trust Hermes profile with read-only GitHub and no write tools, board, memory or web, D-121, D-123) reads its own sources (`hq/goals.md`, the README, the merged positioning, the release notes), drafts, and checks its draft before returning it.
+3. The draft outbox proposes the result unchanged through `propose-draft` (`persona: marketing`), so it arrives as a pull request under `hq/marketing/`, with one line in #crew.
 4. The owner edits and merges, then publishes it themselves.
 
-Support: the Marketing profile and its `positioning`, `launch-plan` and `announce` skills; `conversation` (Marketing drafts section). Conformance-tested offline; live test pending. **Gap:** website and page copy in a site repository (drafts reach only `hq/` today), and an automatic "draft ready" notice when the card completes (the Chief of staff checks the card when the owner next writes).
+Support: the Marketing profile and its `positioning`, `launch-plan` and `announce` skills; `conversation` (routing); the outbox contract. Conformance-tested offline; live test pending. **Gap:** website and page copy in a site repository (drafts reach only `hq/` today), and the outbox's Temporal workflow (D-112).
 
 ### J11 Find and keep customers (sales)
 
@@ -185,7 +187,7 @@ Two things must change first:
 | Journey | Persona | Skill | Status |
 |---|---|---|---|
 | J0 first run | Chief of staff | `onboarding` | Exists |
-| J1 direction | Chief of staff | `conversation` (drafts `hq/goals.md` through `propose-draft`; merging approves it) | Exists; proven live (Deftfolk #29) |
+| J1 direction | Chief of staff (routes), Product | `conversation`, `set-direction`, outbox contract (`draft_path.py`) to `propose-draft`; merging approves it | Skills and contract exist (D-123); the outbox workflow waits on Temporal (D-112). The earlier Chief-drafted path was proven live (Deftfolk #29) |
 | J2 request to spec | Chief of staff, Product | `conversation`, `write-spec` | Exists |
 | J2 spec ready → owner | Chief of staff | `delivery-loop` (spec-ready notice) | Exists (D-114) |
 | J2 build to merge | Chief of staff | `delivery-loop`, `activity_feed.py` (progress to #crew) | Exists (D-114) |
@@ -196,8 +198,8 @@ Two things must change first:
 | J6 weekly | Product | `weekly-review` | Exists; the reply invitation is untested live |
 | J7 stuck | Chief of staff | `delivery-loop` (options per situation) | Exists (D-120); live test pending |
 | J8 stop | Owner | CLI | Exists; chat path open |
-| J9 research | Researcher | `deep-research` (Researcher profile, D-116) | **Partial**: nothing yet routes the owner's question to the Researcher or turns its brief into a draft |
-| J10 marketing | Marketing (low-trust profile, D-121), Chief of staff | `positioning`, `launch-plan`, `announce`; `conversation` relays drafts through `propose-draft` | Exists; live test pending |
+| J9 research | Product, Researcher | `conversation`, `research`, `deep-research` (D-116), outbox contract | Exists offline (D-123); outbox workflow and live test pending |
+| J10 marketing | Marketing (low-trust profile, read-only GitHub, D-121, D-123) | `positioning`, `launch-plan`, `announce`; outbox contract to `propose-draft` | Exists offline; outbox workflow and live test pending |
 | J11 sales | Sales | `ideal-customer`, `pipeline`, `outreach-draft` | **Missing** |
 
 ## What to build next, in order

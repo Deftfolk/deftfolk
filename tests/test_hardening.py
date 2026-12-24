@@ -3,6 +3,7 @@
 GitHub and the board are replaced by a fake `subprocess.run`, so the scripts' own read, pagination and parsing code
 runs. Nothing here touches a live system. The live halves (NT-05, NT-06, AT-17) still need a second GitHub account.
 """
+import importlib.util
 import io
 import json
 import re
@@ -530,6 +531,26 @@ class Authority(unittest.TestCase):
         for name, p in profiles.items():
             writes = {t for t in p["github_tools"] if not READ_TOOL.search(t)}
             self.assertEqual(writes, WRITE_TOOLS[name], f"{name}: write-capable GitHub tools changed")
+
+    def test_low_trust_profiles_hold_no_writes(self):  # D-116, D-121, D-123: Researcher and Marketing write nothing
+        profiles = json.loads((CREW / "hermes/profiles.json").read_text())["profiles"]
+        for name in ("researcher", "marketing"):
+            p = profiles[name]
+            self.assertIsNone(p["github_app"], name)
+            self.assertFalse(set(p["toolsets"]) & {"kanban", "memory", "terminal", "file", "code_execution", "cronjob"}, name)
+            self.assertTrue(all(READ_TOOL.search(t) for t in p["github_tools"]), name)
+        self.assertEqual(profiles["researcher"]["github_tools"], [])
+        self.assertFalse({"web", "search", "browser"} & set(profiles["marketing"]["toolsets"]), "a GitHub reader reads no web")
+        spec = importlib.util.spec_from_file_location("deftfolk_configure", ROOT / "deploy/bin/deftfolk_configure.py")
+        configure = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(configure)
+        server = configure.github_server(profiles["marketing"], "token-on-disk")
+        self.assertIn("--read-only", server["args"])
+        self.assertEqual(server["env"], {"GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}", "GITHUB_TOOLSETS": "repos"},
+                         "the token stays in the profile .env, never in config")
+        self.assertEqual(server["tools"]["include"], profiles["marketing"]["github_tools"])
+        self.assertIsNone(configure.github_server(profiles["marketing"], ""), "no read-only token, no server")
+        self.assertIsNone(configure.github_server(profiles["researcher"], "token-on-disk"), "the Researcher gets no GitHub")
 
     def test_profiles_and_workflows_use_separate_apps(self):  # namespace collisions: one identity per persona
         profiles = json.loads((CREW / "hermes/profiles.json").read_text())["profiles"]

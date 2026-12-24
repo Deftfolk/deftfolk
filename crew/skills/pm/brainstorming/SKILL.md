@@ -34,7 +34,7 @@ Before you start implementing, you must, in order:
    human partner pick one (see Lay out the approaches).
 2. Write the design doc, short or full (see Size the Work).
 3. Get their approval of that doc.
-4. Turn it into Deftfolk work: a spec issue with the `write-spec` skill for something to build, or an `hq/` draft through the Chief of staff for direction, positioning or plans.
+4. Turn it into Deftfolk work: a spec issue with the `write-spec` skill for something to build, or an `hq/` draft for direction or plans: a `Draft: hq/goals.md` card (set-direction skill) or a `Draft: <name>` card for `pm`, whose result the draft outbox proposes under `hq/product/`. Positioning belongs to Marketing.
 
 If nothing is open when you write your first message and there's one
 sensible way, steps 1 to 3 happen in that message (see Your First
@@ -271,7 +271,7 @@ For a small change, the short design covers the same points in a line
 or two each and goes straight to your human partner, without the
 builder check.
 
-**Where it goes:** in Deftfolk you have no file or git tools. The approved design becomes a spec issue (`write-spec`) or an `hq/` draft that the Chief of staff proposes for the owner to merge.
+**Where it goes:** in Deftfolk you have no file or git tools. The approved design becomes a spec issue (`write-spec`) or an `hq/` draft returned as the result of a `Draft:` card, which the draft outbox proposes for the owner to merge.
 
 **Builder check** (for a project): re-read the design yourself against
 `builder-check-prompt.md` in this directory, as a fresh reviewer would. When you tell your human
@@ -319,3 +319,7 @@ After the design is approved, the next step is the spec issue (`write-spec`) or 
 | "I should explain the process first" | Ask your question. The process shows itself. |
 | "They said 'sounds good' to the idea" | Approval covers what you showed them. A design doc you haven't written isn't approved. |
 | "The spike works, I'll keep building on it" | Keeping it is a new request. Back through the gate. |
+
+## Check before you hand off
+
+Before you hand the design on, check that the owner approved it in their own words, that it names the problem and who has it, and that the next step is exactly one spec (`write-spec`) or one `Draft:` card, and nothing else.

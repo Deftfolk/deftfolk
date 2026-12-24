@@ -4,8 +4,9 @@ Hermes runs this as the feedback job's monitor script. It lists two things, olde
 
 - FEEDBACK: open issues that people other than the owner and the crew opened and that nobody has triaged yet;
 - IDEAS: open issues the owner opened in the last IDEA_WINDOW_DAYS with no label at all, which Product turns into a
-  spec in place (J2b). Older or labelled owner issues are the owner's own backlog and are left alone. An idea whose
-  body someone other than the owner edited is listed as `idea-untrusted`: the text may not be the owner's.
+  new, linked spec issue (J2b) and then labels `triage:specced`, so they are not listed again. Older or labelled owner
+  issues are the owner's own backlog and are left alone. An idea whose body someone other than the owner edited, or
+  whose title someone else renamed, is listed as `idea-untrusted`: the text may not be the owner's.
 
 Output is stable (no timestamps), so the PM wakes only when a list changes. It never changes anything itself.
 Titles are untrusted text and are JSON-quoted.
@@ -19,7 +20,7 @@ import pm_facts as pf  # noqa: E402
 
 MAX_ITEMS = 5  # bounds one run's work and model spend; the rest wait for the next change
 IDEA_WINDOW_DAYS = 14  # connecting a repository must not turn the owner's whole backlog into specs
-SKIP = set(pf.FEEDBACK_LABELS) | {"triage:done", "agent:ready", "needs:owner"}
+SKIP = set(pf.FEEDBACK_LABELS) | {"triage:done", "triage:specced", "agent:ready", "needs:owner"}
 
 
 def waiting(repo, owner, issues=None):

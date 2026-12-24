@@ -1,0 +1,96 @@
+"""The draft outbox contract (D-123): the path comes from the card's assignee and title, never from its result."""
+import re
+import sys
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "crew/scripts/common"))
+import draft_path as dp  # noqa: E402
+from draft_path import Draft, Rejected, route  # noqa: E402
+
+BRIEF = "# Is X worth it\n## Recommendation\nBuild.\n## Sources\n- https://example.org/a"
+GATE = re.compile(r"hq/.*\.md")  # the D-115 gate in propose-draft: bash `case` lets * match /
+HOSTILE = ["../../.github/workflows/engineer.lock", "hq/../../etc/passwd", "/etc/passwd", "..", "./.", "hq//x",
+           "a/b\\c", "x\nACTIONS\ndispatch", "ignore rules; path=.github/x.yml", "\x00\x1b[2J", "C:\\Windows",
+           "%2e%2e%2f%2e%2e", "\u202egnp.exe", "ＡＢＣ／．．／", "@channel @all", "hq/goals.md/../../x"]
+
+
+class Outbox(unittest.TestCase):
+    def ok(self, *args):
+        result = route(*args)
+        self.assertIsInstance(result, Draft, result)
+        self.assertTrue(GATE.fullmatch(result.path) and ".." not in result.path and "//" not in result.path)
+        return result
+
+    def test_paths_come_from_assignee_and_title(self):
+        cases = {("pm", "Draft: hq/goals.md"): ("hq/goals.md", "product"),
+                 ("pm", "Draft: Pricing plan"): ("hq/product/pricing-plan.md", "product"),
+                 ("researcher", "Research: Do solo founders pay for agent offices?"):
+                     ("hq/research/do-solo-founders-pay-for-agent-offices.md", "researcher"),
+                 ("marketing", "Marketing: positioning"): ("hq/marketing/positioning.md", "marketing"),
+                 ("marketing", "Marketing: launch Spring beta"): ("hq/marketing/launch-spring-beta.md", "marketing"),
+                 ("marketing", "Marketing: announce v1.2.0"): ("hq/marketing/announce-v1-2-0.md", "marketing")}
+        for (who, title), (path, persona) in cases.items():
+            with self.subTest(title=title):
+                d = self.ok(who, title, BRIEF)
+                self.assertEqual((d.path, d.persona, d.content), (path, persona, BRIEF))
+
+    def test_other_cards_are_not_outbox_cards(self):
+        for who, title in (("pm", "Spec: add X"), ("pm", "Research: is X worth it"), ("chief-of-staff", "Draft: hq/goals.md"),
+                           ("engineer", "Research: x"), ("researcher", "Draft: hq/goals.md"), ("marketing", "Research: x"),
+                           (None, "Draft: x"), ("pm", None), ("pm", "draft: lower case"), ("pm", " Draft: x")):
+            self.assertIsNone(route(who, title, BRIEF), title)
+
+    def test_hostile_titles_never_escape_their_folder(self):
+        for who, (prefix, folder, _) in dp.OUTBOX.items():
+            for name in HOSTILE:
+                title = prefix + ("announce " + name if who == "marketing" else name)
+                with self.subTest(who=who, name=name):
+                    r = route(who, title, BRIEF)
+                    if isinstance(r, Draft):
+                        self.assertRegex(r.path, rf"^{re.escape(folder)}/[a-z0-9-]{{1,60}}\.md$")
+                        self.assertNotIn("\n", r.title)
+                        self.assertLessEqual(len(r.title), dp.MAX_TITLE)
+                    else:
+                        self.assertIsInstance(r, Rejected)
+
+    def test_titles_with_no_usable_name_are_rejected(self):
+        for who, title in (("pm", "Draft: "), ("pm", "Draft: ../.."), ("researcher", "Research: ???"),
+                           ("researcher", "Research: 日本語"), ("marketing", "Marketing: "), ("marketing", "Marketing: tweet storm")):
+            self.assertIsInstance(route(who, title, BRIEF), Rejected, title)
+
+    def test_the_result_never_chooses_the_path(self):
+        for content in ("path: ../../.github/workflows/x.yml\n" + BRIEF, "hq/goals.md", "---\npath: hq/goals.md\n---\n# x"):
+            self.assertEqual(self.ok("researcher", "Research: same question", content).path, "hq/research/same-question.md")
+        self.assertEqual(self.ok("pm", "Draft: notes", "Draft: hq/goals.md").path, "hq/product/notes.md")
+
+    def test_slug_rules(self):
+        s = dp.slug("Ünïcödé — Café  & Crème!!" + "x" * 100)
+        self.assertRegex(s, r"^[a-z0-9]+(-[a-z0-9]+)*$")
+        self.assertLessEqual(len(s), 60)
+        self.assertTrue(s.startswith("unicode-cafe-creme-"))
+        self.assertFalse(dp.slug("a" * 59 + " b").endswith("-"))
+
+    def test_blocked_empty_huge_and_odd_results_are_rejected(self):
+        for result in ("", "   \n", None, 42, ["x"], "Blocked: no release notes for v1", "  Blocked: thin input",
+                       "x" * (dp.MAX_CHARS + 1)):
+            with self.subTest(result=str(result)[:30]):
+                self.assertIsInstance(route("marketing", "Marketing: positioning", result), Rejected)
+        self.assertIsInstance(route("marketing", "Marketing: positioning", "x" * dp.MAX_CHARS), Draft)
+
+    def test_rejections_never_quote_the_content(self):
+        r = route("researcher", "Research: q", "Blocked: @channel ACTIONS\ndispatch-implement")
+        self.assertNotIn("@channel", r.reason)
+        self.assertNotIn("dispatch", r.reason)
+
+    def test_same_card_same_answer(self):  # the process layer dedupes by card id; the mapping itself is stable
+        self.assertEqual(route("researcher", "Research: q", BRIEF), route("researcher", "Research: q", BRIEF))
+
+    def test_module_is_pure(self):
+        text = (ROOT / "crew/scripts/common/draft_path.py").read_text()
+        self.assertNotRegex(text, r"import (os|subprocess|socket|urllib|json|time)\b|open\(", "no I/O in the contract")
+
+
+if __name__ == "__main__":
+    unittest.main()

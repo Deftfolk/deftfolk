@@ -33,7 +33,8 @@ Open-ended work stays agentic: for a launch or a research question an agent writ
 
 ### How the layers connect
 
-- **Hermes is the front door.** The Chief of staff starts workflows when the owner asks and posts their updates. It stops being the delivery coordinator.
+- **Hermes is the front door.** The Chief of staff routes each owner request as one card to the persona that owns it, starts workflows when the owner asks and posts their updates. It stops being the delivery coordinator, and it never drafts, gathers sources or relays for another persona (D-123).
+- **Drafts leave through an outbox, not a relay.** A Temporal workflow takes each finished `Draft:`, `Research:` or `Marketing:` card, maps it to an `hq/` path with the pure `draft_path.py` contract (assignee and title only, never the content), and dispatches `propose-draft` with the persona's name and the Chief of staff's App; the owner approves by merging (D-115, D-123).
 - **Workflows call agents as activities.** An activity asks a Hermes persona to do a piece of work, asks the Researcher, dispatches a gh-aw run and waits for it, or reads GitHub. Temporal retries, times out and records each one.
 - **GitHub events reach workflows by polling activities**, such as waiting for the owner's `agent:ready` or merge. No webhooks or tunnels are needed on a Mac.
 - **Paperclip is a capability, not a layer.** Where its features help (budgets, cost tracking, goal hierarchies), agents or workflows call its API. GitHub stays the record, and Paperclip never holds authority.
@@ -97,8 +98,8 @@ Unresolved for any design: running engineering agents on GitHub-hosted runners a
 | Component | Runs on | Purpose | Depends on |
 |---|---|---|---|
 | GitHub (repositories, HQ repository, rulesets, CODEOWNERS, Apps, environments, Actions) | GitHub | Record, triggers, enforcement | A-25 to A-28 |
-| Hermes gateway with Kanban (v1.0.8, named volume) | Mac mini, Podman | Workflow engine; chief-of-staff (holds the `kanban` toolset) and pm profiles | A-01 to A-11, A-36, A-42 |
-| GitHub MCP server | Mac mini, Podman | Hermes profiles' read access to GitHub, plus issue writes for the PM | A-09 |
+| Hermes gateway with Kanban (v1.0.8, named volume) | Mac mini, Podman | Workflow engine; chief-of-staff and pm (hold the `kanban` toolset, D-123), researcher and marketing (low-trust) profiles | A-01 to A-11, A-36, A-42 |
+| GitHub MCP server | Mac mini, Podman | Hermes profiles' read access to GitHub, plus issue writes for the PM; Marketing's server runs `--read-only` on the owner's read-only token, with no App (D-123) | A-09 |
 | gh-aw workflows: engineer, reviewer, release-growth | GitHub runners | Sandboxed coding, review and release drafting; writes only through safe outputs | A-12 to A-22 |
 | Mattermost and Postgres | Mac mini, Podman | Conversation; quiet `#decisions`; muted agent channel | A-08, A-11, A-30 |
 | Local model server | Mac mini, native macOS (D-59) | Optional local tier for the Hermes profiles only (D-58) | A-31, A-32 |
@@ -157,7 +158,9 @@ Only the owner moves work to `agent:ready`, merges and publishes. Each persona c
 | Owner → crew (approval) | `agent:ready` label in GitHub | Owner account | — |
 | Owner ↔ crew (questions) | Mattermost | Mattermost account | A-08 |
 | PM → GitHub | GitHub MCP server (stdio, `deftfolk-pm` App, renewed automatically) with an allow list of issue and read tools (D-86) | PM App: issues write; contents and pull requests read | A-09 |
-| PM → coordinator | Spec comment and `triaged` label on the GitHub issue; the coordinator creates the card (the PM has no `kanban` toolset, D-64) | PM token | A-01 |
+| Chief of staff → persona | One card per owner request (`Spec:`, `Draft: hq/goals.md` or `Research:` for the PM, `Marketing:` for Marketing), the owner's words verbatim (D-123) | Local | A-01 |
+| PM → Researcher | `Research: <question>` card, plus a `Review research:` card for the PM that waits on it (D-123) | Local | A-01 |
+| Persona → GitHub (drafts) | Draft outbox: `draft_path.py` contract, then `propose-draft` dispatched with the Chief of staff's App (D-123; workflow pending D-112) | `deftfolk-chief-of-staff` App: actions write; release-growth App writes the branch | — |
 | Coordinator ↔ Kanban | Cards, comments, completion contracts | Local; read-only GitHub token for contracts | A-02, A-05 |
 | Coordinator → Engineer or Release & Growth | `actions_run_trigger` (`workflow_dispatch`) from a **Chief of staff session**, never from a card (D-83) | `deftfolk-chief-of-staff` App: actions write | A-16 (confirmed live) |
 | Engineer → GitHub | Safe outputs: `create-pull-request`, `add-labels` | Engineer App | A-14, A-19 |

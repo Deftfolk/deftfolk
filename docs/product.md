@@ -44,9 +44,9 @@ The owner sets direction and approves at both handoffs. The Chief of staff runs 
 | Side | Member | Responsible for | Works in | Kind | v1 |
 |---|---|---|---|---|---|
 | — | **Owner** (human) | Direction (mission, goals), approving specs and drafts, merging, publishing, anything that speaks or spends for the business | Mattermost, GitHub | Human | ✅ |
-| Both | **Chief of staff** | The owner's single point of contact. Routes requests to the right side, follows work through, daily brief, escalation with options | Mattermost, board | Bot (Hermes) | ✅ |
-| Business | **Product** | Research (proposals from the owner, engineering and users), strategy and priorities, specs, user feedback, the weekly review against the goals | HQ repository, product repositories (issues) | Bot (Hermes) + Researcher (low-trust Hermes profile) | ✅ (research: next) |
-| Business | **Marketing** | Positioning and messaging, website and README copy, content calendar, launch plans, announcements | HQ repository (drafts under `hq/marketing/` as pull requests, through the Chief of staff) | Low-trust Hermes profile, no App (D-121) | built; live test pending |
+| Both | **Chief of staff** | The owner's single point of contact. Routes each request as one card to the persona that owns it (the owner's words verbatim), follows work through, daily brief, escalation with options. Drafts nothing itself except the release run (D-123) | Mattermost, board | Bot (Hermes) | ✅ |
+| Business | **Product** | Direction (`hq/goals.md`), research questions and what to do with the briefs, strategy and priorities, specs, user feedback, the weekly review against the goals. Hands research to the Researcher on the board (D-123) | HQ repository, product repositories (issues), board | Bot (Hermes) + Researcher (low-trust Hermes profile) | ✅ (research: next) |
+| Business | **Marketing** | Positioning and messaging, website and README copy, content calendar, launch plans, announcements | HQ repository: reads its own sources read-only; drafts reach `hq/marketing/` as pull requests through the draft outbox (D-123) | Low-trust Hermes profile, no App, read-only GitHub (D-121, D-123) | built; live test pending |
 | Business | **Sales** | Ideal customer profile, prospect research from public sources, the pipeline, outreach and follow-up drafts. Never sends anything | HQ repository (private) | Bot | next |
 | Engineering | **Engineer** | One approved issue at a time as a pull request with tests | Product repositories | Worker (gh-aw) | ✅ |
 | Engineering | **Reviewer** | Independent review against the acceptance criteria, on another vendor's model; cannot approve | Product repositories | Worker (gh-aw) | ✅ |
@@ -55,7 +55,7 @@ The owner sets direction and approves at both handoffs. The Chief of staff runs 
 
 **Where business work lives.** A private **HQ repository** holds the business side's record as plain Markdown: mission and goals, research briefs, positioning, the content calendar, the sales pipeline, the weekly reviews. Business agents propose changes as pull requests; the owner approves by merging, exactly like code. Anything that speaks to the outside world (a post, an email, a reply) is a draft the owner sends.
 
-**Research.** Product researches before it specifies. A proposal, from the owner in chat, from the Engineer or Reviewer ("this could be a feature"), or from a cluster of user feedback, becomes a research card. A low-trust Researcher (a Hermes profile with only web search, page reading, planning and helpers, and no GitHub, board or memory tools) runs it against a private SearXNG search engine. It returns a brief (the problem and evidence, who has it, alternatives and competitors, value, effort and risks, and a recommendation: build, not now, or no). Product turns a "build" into a spec for the owner to approve. Web content is untrusted input; the brief is a draft.
+**Research.** Product researches before it specifies. A proposal, from the owner in chat, from the Engineer or Reviewer ("this could be a feature"), or from a cluster of user feedback, becomes a research card for Product, which sharpens it into one question and hands it to the Researcher on the board. A low-trust Researcher (a Hermes profile with only web search, page reading, planning and helpers, and no GitHub, board or memory tools) runs it against a private SearXNG search engine. It returns a brief (the problem and evidence, who has it, alternatives and competitors, value, effort and risks, and a recommendation: build, not now, or no). The draft outbox proposes the brief under `hq/research/` for the owner to merge, and Product checks it and turns a "build" into a spec for the owner to approve. Web content is untrusted input; the brief is a draft.
 
 ## Roadmap by value
 
@@ -84,7 +84,7 @@ Each feature exists because a flow step or a rule needs it. "Done when" is the a
 | F2 | Owner approval gate | Only the owner's approval starts work. Anyone else's is refused, and the refusal is visible |
 | F3 | Independent review | Every agent pull request gets a review from a different vendor's model, against the acceptance criteria. The Reviewer cannot approve |
 | F4 | Owner-only merge | A test proves that no agent identity can merge or push to the default branch |
-| F5 | One coordinator | The owner talks to the Chief of staff. It breaks work down, assigns, follows up, replans when stuck and escalates with options |
+| F5 | One coordinator | The owner talks to the Chief of staff. It routes each request to the persona that owns it, follows up, and escalates with options; each persona does and checks its own work (D-123) |
 | F6 | Needs-you brief | A daily brief lists only what is ready to merge, what awaits a decision and what the agents gave up on. It reaches the owner's phone |
 | F7 | Stop switch and limits | One action stops all agent work. Concurrency, run-time, daily and spend caps are on by default |
 | F8 | Conversation | The owner can ask any crew member questions in Mattermost. Replies never authorise anything |

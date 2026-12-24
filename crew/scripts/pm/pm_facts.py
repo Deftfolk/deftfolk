@@ -74,11 +74,15 @@ def graphql(query, **fields):
 
 
 def editors(repo, number):
-    """Everyone who ever edited an issue body (audit A6: Apps with issues:write can rewrite the owner's text)."""
+    """Everyone who ever edited an issue body or renamed its title (audit A6: Apps with issues:write can rewrite the
+    owner's text; D-120 update: a rename counts too)."""
     o, r = repo.split("/", 1)
-    q = "query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){userContentEdits(last:100){nodes{editor{login}}}}}}"
-    nodes = graphql(q, o=o, r=r, n=int(number))["repository"]["issue"]["userContentEdits"]["nodes"]
-    return {(n.get("editor") or {}).get("login") or "unknown" for n in nodes}
+    q = ("query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){"
+         "userContentEdits(last:100){nodes{editor{login}}} "
+         "timelineItems(last:100,itemTypes:[RENAMED_TITLE_EVENT]){nodes{... on RenamedTitleEvent{actor{login}}}}}}}")
+    issue = graphql(q, o=o, r=r, n=int(number))["repository"]["issue"]
+    people = [n.get("editor") for n in issue["userContentEdits"]["nodes"]] + [n.get("actor") for n in issue["timelineItems"]["nodes"]]
+    return {(p or {}).get("login") or "unknown" for p in people}
 
 
 def merged_file(repo, path):
