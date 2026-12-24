@@ -1180,7 +1180,7 @@ class Authority(unittest.TestCase):
     Schedule:  30 8 * * 1
     Repeat:    ∞
     Next run:  2026-12-28T08:30:00-05:00
-    Deliver:   mattermost:hu57zngzspnjjqzfj5y1q484ac
+    Deliver:   mattermost:abcdefghijklmnopqrstuvwxyz
     Skills:    weekly-review
     Script:    weekly_state.py
     Timezone:  America/New_York
@@ -1192,7 +1192,7 @@ class Authority(unittest.TestCase):
     Schedule:  every 30m
     Repeat:    ∞
     Next run:  2026-12-24T07:29:01.936071+00:00
-    Deliver:   mattermost:hu57zngzspnjjqzfj5y1q484ac
+    Deliver:   mattermost:abcdefghijklmnopqrstuvwxyz
     Skills:    feedback-triage, write-spec
     Script:    spend_gate.py
     Monitor:   feedback_state.py (agent runs only on output change)
@@ -1204,14 +1204,14 @@ class Authority(unittest.TestCase):
     Schedule:  every 15m
     Repeat:    ∞
     Next run:  2026-12-24T07:08:47.578054+00:00
-    Deliver:   mattermost:hu57zngzspnjjqzfj5y1q484ac
+    Deliver:   mattermost:abcdefghijklmnopqrstuvwxyz
 
   \x1b[33mfc88e4dcd01d\x1b[0m \x1b[34m[completed]\x1b[0m
     Name:      welcome
     Schedule:  once
     Repeat:    1/1
     Next run:  ?
-    Deliver:   mattermost:hu57zngzspnjjqzfj5y1q484ac
+    Deliver:   mattermost:abcdefghijklmnopqrstuvwxyz
 
   \x1b[33m0a1b2c3d4e5f\x1b[0m \x1b[33m[paused]\x1b[0m
     Name:      hello
