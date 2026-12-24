@@ -76,13 +76,15 @@ class TemporalRequired(unittest.TestCase):
     def test_ci_installs_the_pinned_sdk_and_requires_the_suite(self):
         ci = (ROOT / ".github/workflows/check.yml").read_text()
         self.assertRegex(ci, r"(?m)^  test:", "the required check keeps its name (D-108 item 6)")
-        self.assertIn("pip install --only-binary=:all: --require-hashes -r .github/ci-requirements.txt", ci)
+        self.assertIn("pip install --only-binary=:all: --require-hashes -r .github/ci-requirements.txt", ci)  # quoted in the YAML
         self.assertRegex(ci, r'DEFTFOLK_REQUIRE_TEMPORAL: "1"')
         self.assertLess(ci.index("ci-requirements.txt"), ci.index("make check"))
         pins = lambda path: dict(re.findall(r"(?m)^([A-Za-z0-9_.-]+)==(\S+)", (ROOT / path).read_text()))
         ci_reqs = (ROOT / ".github/ci-requirements.txt").read_text()
-        self.assertEqual(pins(".github/ci-requirements.txt"), pins("deploy/hermes/worker-requirements.txt"),
+        ci_pins, worker_pins = pins(".github/ci-requirements.txt"), pins("deploy/hermes/worker-requirements.txt")
+        self.assertEqual({k: v for k, v in ci_pins.items() if k in worker_pins}, worker_pins,
                          "CI tests the worker's exact SDK versions")
+        self.assertLessEqual(set(ci_pins) - set(worker_pins), {"pyyaml"}, "test-only extras are listed here")
         self.assertEqual(ci_reqs.count("=="), ci_reqs.count("--hash=sha256:"), "every pin carries its hash")
         self.assertNotIn("DEFTFOLK_REQUIRE_TEMPORAL", (ROOT / "Makefile").read_text(), "local runs may still skip")
 

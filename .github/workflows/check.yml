@@ -11,7 +11,7 @@ jobs:
         with:
           python-version: "3.12"
       # D-133: the Temporal process tests run in CI, on the worker's pinned SDK (x86_64 wheels, by hash).
-      - run: python3 -m pip install --only-binary=:all: --require-hashes -r .github/ci-requirements.txt
+      - run: "python3 -m pip install --only-binary=:all: --require-hashes -r .github/ci-requirements.txt"
       - run: make check
         env:
           DEFTFOLK_REQUIRE_TEMPORAL: "1"  # a skipped Temporal suite fails here; local runs without the SDK still skip
