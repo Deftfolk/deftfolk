@@ -15,6 +15,13 @@ stringData:
   secret: ${SEARXNG_SECRET}
 ---
 apiVersion: v1
+kind: Secret
+metadata:
+  name: deftfolk-dashboard
+stringData:
+  token: ${HERMES_DASHBOARD_SESSION_TOKEN}
+---
+apiVersion: v1
 kind: Pod
 metadata:
   name: deftfolk
@@ -70,6 +77,16 @@ spec:
     - name: hermes
       image: ${HERMES_IMAGE}
       args: ["gateway", "run"]
+      # The Hermes dashboard (board, sessions, profiles, settings). Its session can take every action, so it is
+      # published on the Mac's loopback only and gated by a generated token (D-64, D-130).
+      env:
+        - {name: HERMES_DASHBOARD, value: "1"}
+        - {name: HERMES_DASHBOARD_HOST, value: 0.0.0.0}
+        - {name: HERMES_DASHBOARD_PORT, value: "9119"}
+        - name: HERMES_DASHBOARD_SESSION_TOKEN
+          valueFrom: {secretKeyRef: {name: deftfolk-dashboard, key: token}}
+      ports:
+        - {containerPort: 9119, hostPort: ${HERMES_DASHBOARD_HOST_PORT}, hostIP: 127.0.0.1}
       resources: {limits: {memory: 2Gi, cpu: "2"}}
       volumeMounts:
         - {name: hermes-data, mountPath: /opt/data}
