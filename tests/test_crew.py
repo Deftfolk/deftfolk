@@ -275,6 +275,15 @@ class Hermes(unittest.TestCase):
             else:
                 self.assertIn("web", self.cfg["disabled_toolsets"], "web stays disabled for everyone else")
 
+    def test_web_readers_cannot_reach_the_host(self):  # D-126: no route from web text to a local browser, shell or files
+        escape = {"terminal", "file", "code_execution", "browser", "browser-use", "browser-cdp", "computer_use"}
+        for name, p in self.profiles.items():
+            if {"web", "search"} & set(p["toolsets"]):
+                self.assertFalse(escape & set(p["toolsets"]), f"{name}: reads the web, so no browser, shell or files")
+                config = json.dumps(p.get("config", {}))
+                for key in ("allow_private_urls", "cdp_url", "terminal.backend"):
+                    self.assertNotIn(key, config, f"{name}: must not set {key}")
+
     def test_marketing_only_drafts(self):  # D-121, D-123: low-trust, reads its own sources, writes nothing
         p = self.profiles["marketing"]
         self.assertEqual(set(p["toolsets"]), {"skills", "todo", "mcp-github"}, "no board, memory or web")

@@ -72,7 +72,7 @@ Deftfolk's value is in what it does for the owner, not in its components. Every 
 | V7 | **A view of the office**: everything in progress and what it waits on | F14, F15; Temporal's workflow view | Next, with the Temporal process layer (D-112) |
 | V8 | **Packaged**: a safe, opinionated setup installed in about an hour instead of wiring projects together | F9 | Works for an expert; owner-led install next |
 
-**Order of work:** unblock the endpoint, then customer zero (Deftfolk launches Deftfolk). Next, V2 and V7 with the Temporal trial, V3 research, and V4 Marketing and Sales. Every step is measured against the success measures below.
+**Order of work (D-127):** reliability and trust first: the Temporal process layer, model fallback (D-125), the Researcher's own container (D-126), then hard spend caps (F14, F7). Then customer zero and the three positioning tests, before more personas (Sales). Every step is measured against the success measures below.
 
 ## v1 features
 

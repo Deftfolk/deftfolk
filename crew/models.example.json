@@ -3,8 +3,10 @@
   "model_base_url": "https://your-endpoint.example/v1",
   "model_host": "your-endpoint.example",
   "builder_model": "your-provider/glm-53-flash",
+  "builder_fallback_model": "your-provider/nemotron-cascade-2-30b",
   "coordinator_model": "your-provider/glm-53-flash",
   "coordinator_fallback_model": "your-provider/qwen38-27b",
   "reviewer_model": "your-provider/qwen38-27b",
+  "reviewer_fallback_model": "your-provider/gemma4",
   "detection_model": "your-provider/qwen38-27b"
 }

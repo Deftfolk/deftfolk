@@ -20,7 +20,7 @@ POD = "deftfolk"
 # Audit 3: a profile with no GitHub App reads outsiders' text (web pages, public posts), so it may hold only these
 # toolsets. Anything else would hand untrusted input a way to act; configure refuses the whole pack before applying it.
 LOW_TRUST_TOOLSETS = {
-    "researcher": {"skills", "todo", "web", "search", "browser", "delegation"},
+    "researcher": {"skills", "todo", "web", "search", "delegation"},  # D-126: no browser (its guard is off beside a local terminal)
     "marketing": {"skills", "todo", "mcp-github"},  # only through the read-only token, with READ_ONLY_REPO_TOOLS (D-123)
 }
 LOW_TRUST_DEFAULT = {"skills", "todo"}
