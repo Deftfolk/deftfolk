@@ -537,9 +537,20 @@ class DraftBody(unittest.TestCase):
         self.assertIn("\\<img src=x\\>", body, "Markdown and HTML are escaped")
         self.assertLess(max(len(line) for line in body.splitlines()), 700)
 
+    def test_practices_draft(self):  # D-149: the owner adopts a proposed AGENTS.md by copying it; merging writes only hq/
+        draft = ("# AGENTS.md for acme/widgets (proposed)\n## Build and test\n- Test: `pytest -q` (source: .github/workflows/ci.yml)\n"
+                 "## Questions for the owner\n- Which Python version?\n- How to run one test?\n## Sources read\n- .github/workflows/ci.yml\n")
+        body = self.body("hq/practices/acme-widgets.md", draft, title="Practices: acme/widgets @all", persona="product")
+        for need in ("A proposed AGENTS.md for another connected repository", "`hq/practices/acme-widgets.md`",
+                     "It changes nothing in the repository it describes", "copy the file to AGENTS.md at that repository's root yourself",
+                     "Open questions for you: 2"):
+            self.assertIn(need, body)
+        self.assertNotIn("@all", body)
+
     def test_every_kind_says_what_merging_does(self):
         for path, need in (("hq/goals.md", "replaces hq/goals.md"), ("hq/designs/a.md", "builds nothing"),
-                           ("hq/marketing/positioning.md", "Nothing is published"), ("hq/product/a.md", "starts no work")):
+                           ("hq/marketing/positioning.md", "Nothing is published"), ("hq/product/a.md", "starts no work"),
+                           ("hq/practices/a-b.md", "changes nothing in the repository it describes")):
             self.assertIn(need, self.body(path, "# x\n", title="Draft: x", persona="product"), path)
 
 

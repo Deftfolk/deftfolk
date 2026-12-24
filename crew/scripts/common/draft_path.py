@@ -29,6 +29,11 @@ UPSTREAM_DIR = "hq/upstreams"
 DESIGN_PREFIX = "Design: "
 DESIGN_DIR = "hq/designs"
 CONTINUED = "Continued:"
+# Repository practices (D-149): Product's `Practices: owner/repo` card becomes a proposed AGENTS.md for that connected
+# repository, filed in the HQ repository. The outbox writes only hq/*.md in the HQ repository, so the owner copies it to
+# the repository's root; it never writes into the repository it describes.
+PRACTICES_PREFIX = "Practices: "
+PRACTICES_DIR = "hq/practices"
 REPO = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}/[A-Za-z0-9._-]{1,100}")
 SAFE_PATH = re.compile(r"hq/(?:[a-z]+/)?[a-z0-9]+(?:-[a-z0-9]+)*\.md")
 
@@ -62,10 +67,10 @@ def upstream_repo(text):
     return name
 
 
-def upstream_path(repo):
-    """hq/upstreams/<owner>-<repo>.md for a valid `owner/repo`, else ""."""
+def upstream_path(repo, folder=UPSTREAM_DIR):
+    """<folder>/<owner>-<repo>.md (hq/upstreams by default) for a valid `owner/repo`, else ""."""
     name = slug(repo.replace("/", "-")) if upstream_repo(repo) else ""
-    return f"{UPSTREAM_DIR}/{name}.md" if name else ""
+    return f"{folder}/{name}.md" if name else ""
 
 
 def route(assignee, title, result):
@@ -75,8 +80,11 @@ def route(assignee, title, result):
     prefix, folder, persona = OUTBOX[assignee]
     upstream = assignee == "pm" and title.startswith(UPSTREAM_PREFIX)
     design = assignee == "pm" and title.startswith(DESIGN_PREFIX)
+    practices = assignee == "pm" and title.startswith(PRACTICES_PREFIX)
     if upstream:
         prefix = UPSTREAM_PREFIX
+    elif practices:
+        prefix = PRACTICES_PREFIX
     elif design:
         prefix, folder = DESIGN_PREFIX, DESIGN_DIR
         if isinstance(result, str) and result.strip().startswith(CONTINUED):
@@ -90,6 +98,8 @@ def route(assignee, title, result):
         name = "positioning"  # one positioning document; launch and announce keep their name or tag
     if upstream:
         path = upstream_path(name)  # strict: an exact owner/repo or nothing, never a free-form slug
+    elif practices:
+        path = upstream_path(name, PRACTICES_DIR)  # the same strict owner/repo rule
     elif assignee == "pm" and name == GOALS:
         path = GOALS
     elif assignee == "marketing" and (name.split() or [""])[0].lower() not in MARKETING_KINDS:

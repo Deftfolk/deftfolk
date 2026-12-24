@@ -154,5 +154,61 @@ class DesignRoute(unittest.TestCase):
         self.assertIn("draft_path.DESIGN_PREFIX.strip()", line)
 
 
+class PracticesRoute(unittest.TestCase):
+    """D-149: Product's `Practices: owner/repo` card becomes a proposed AGENTS.md filed as hq/practices/<owner>-<repo>.md in
+    the HQ repository, under the same rules as every other draft. The outbox never writes AGENTS.md or anything outside hq/."""
+    DRAFT = ("# AGENTS.md for acme/widgets (proposed)\n## Build and test\n- Test: `pytest -q` (source: .github/workflows/ci.yml, job test)\n"
+             "## Questions for the owner\n- None\n## Sources read\n- .github/workflows/ci.yml\n")
+
+    def test_a_practices_card_lands_under_hq_practices_as_product(self):
+        d = route("pm", "Practices: acme/widgets", self.DRAFT)
+        self.assertEqual((d.path, d.persona, d.content), ("hq/practices/acme-widgets.md", "product", self.DRAFT.strip()))
+        self.assertTrue(GATE.fullmatch(d.path), "passes propose-draft's hq/*.md gate")
+        self.assertTrue(dp.SAFE_PATH.fullmatch(d.path))
+        self.assertEqual(route("pm", "Practices: acme/widgets (redo)", self.DRAFT).path, "hq/practices/acme-widgets.md")
+        self.assertEqual(route("pm", "Practices: Acme-Org/my.repo_v2", self.DRAFT).path, "hq/practices/acme-org-my-repo-v2.md")
+
+    def test_never_the_target_repository_or_agents_md(self):
+        for title in ("Practices: acme/widgets", "Practices: AGENTS.md", "Practices: ../AGENTS.md", "Practices: acme/widgets/AGENTS.md"):
+            r = route("pm", title, self.DRAFT)
+            if isinstance(r, Draft):
+                self.assertRegex(r.path, r"^hq/practices/[a-z0-9-]{1,60}\.md$")
+                self.assertNotIn("AGENTS", r.path)
+            else:
+                self.assertIsInstance(r, Rejected)
+
+    def test_only_an_exact_owner_repo_names_the_file(self):
+        for name in HOSTILE + ["acme widgets", "acme/", "/widgets", "acme/widgets.git", "acme/..", "acme/widgets extra", "a/b/c"]:
+            with self.subTest(name=name):
+                r = route("pm", "Practices: " + name, self.DRAFT)
+                if isinstance(r, Draft):
+                    self.assertRegex(r.path, r"^hq/practices/[a-z0-9-]{1,60}\.md$")
+                    self.assertTrue(dp.upstream_repo(name.strip()), name)
+                else:
+                    self.assertIsInstance(r, Rejected)
+        self.assertIsInstance(route("pm", "Practices: ../..", self.DRAFT), Rejected)
+
+    def test_only_product_and_only_this_prefix(self):
+        for who in ("researcher", "marketing", "chief-of-staff", "engineer", None):
+            self.assertIsNone(route(who, "Practices: acme/widgets", self.DRAFT), who)
+        for title in ("practices: acme/widgets", " Practices: acme/widgets", "Practice: acme/widgets"):
+            self.assertIsNone(route("pm", title, self.DRAFT), title)
+
+    def test_practices_results_obey_the_outbox_rules(self):
+        for result in ("", None, "Blocked: not readable", "x" * (dp.MAX_CHARS + 1)):
+            self.assertIsInstance(route("pm", "Practices: acme/widgets", result), Rejected, str(result)[:20])
+        for content in ("path: AGENTS.md\n" + self.DRAFT, "path: ../../.github/workflows/x.yml", "hq/goals.md"):
+            self.assertEqual(route("pm", "Practices: acme/widgets", content).path, "hq/practices/acme-widgets.md")
+        # Continued: withholds only design cards; a practices result is always content
+        self.assertIsInstance(route("pm", "Practices: acme/widgets", "Continued: x"), Draft)
+
+    def test_the_office_collects_practices_cards(self):
+        text = (ROOT / "crew/process/activities.py").read_text(encoding="utf-8")
+        line = next(l for l in text.splitlines() if l.startswith("DRAFT_PREFIXES = "))
+        self.assertIn("draft_path.PRACTICES_PREFIX.strip()", line)
+        # dispatch and status stay in the HQ repository: the outbox has no path into another repository
+        self.assertEqual(text.count("(self.repos() or [self.github.home_repo])[0]"), 2)
+
+
 if __name__ == "__main__":
     unittest.main()

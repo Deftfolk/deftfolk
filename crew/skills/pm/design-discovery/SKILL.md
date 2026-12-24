@@ -12,9 +12,18 @@ The card body holds `Owner's words:` (their intent), `Repository:` and `Context:
 
 ## 1. Decide whether discovery applies
 
-Discovery is for decisions. Skip it for a bug fix with a clear expected behaviour, a routine change (a typo, a dependency bump, a config value, docs) or any change with one obvious, small and easily reversed solution. For those, create a `Spec: <short title>` card with `kanban_create` (assignee `pm`, skill `write-spec`, the body copied unchanged), complete this card with `kanban_complete`, result `Continued: no design needed (<one-line reason>); spec card <id>`, and stop. Never manufacture alternatives for an obvious change.
+Discovery is for decisions. Skip it for a bug fix with a clear expected behaviour, a routine change (a typo, a patch or minor dependency bump, a config value, docs) or any change with one obvious, small and easily reversed solution, when it brings none of the risk signals below. For those, create a `Spec: <short title>` card with `kanban_create` (assignee `pm`, skill `write-spec`, the body copied unchanged plus a last line `Design card: <this card's id>`), complete this card with `kanban_complete`, result `Continued: no design needed (<one-line reason>); spec card <id>`, and stop. Never manufacture alternatives for an obvious change.
 
-Run discovery when the card asks to choose between options; to adopt, keep, replace or remove a component or dependency; to change who can do what (authority, credentials, security), where data lives or how the stack runs; when the work is large or hard to undo; or when the goal itself is unclear.
+**Risk signals.** Never skip discovery, however small the change looks, when the request brings any of these:
+- a new third-party dependency;
+- replacing or removing a framework or component;
+- a change to a public interface, API or data format;
+- authentication, authorisation or credentials;
+- a data migration;
+- a change across more than one repository;
+- a change to CI, release or deploy.
+
+Also run discovery when the card asks to choose between options or to keep a component, changes where data lives or how the stack runs, is large or hard to undo, or its goal itself is unclear.
 
 ## 2. Look before you ask
 
@@ -78,11 +87,17 @@ Repository: <owner/repo> · Card: <id>
 | Functional coverage | | | | |
 (one row for each of the ten criteria)
 ## Recommendation
+## Interfaces and compatibility
+- Changes: <the interface, API or data format and how it changes>
+- Consumers: <who uses it today, with sources>
+- Compatibility: <stays compatible because… / migration: the steps, and how long the old form keeps working>
 ## Open questions and decision points
 - <a decision only the owner can make>: <options>, my pick <option>
 ## Next step
 Accept by merging this pull request, then ask for the spec ("spec hq/designs/<slug>.md"). Nothing is built until you approve that spec with agent:ready.
 ```
+
+Write **Interfaces and compatibility** only when the recommended approach changes a public interface, API or data format; otherwise leave the section out. Name each consumer you found and where (a path, an issue, a dependent repository); an unknown consumer is an open question, never a guess.
 
 Finish by calling `kanban_complete` with `result` set to the **entire Markdown design**, exactly as it should land in the file, and a one-line `summary` naming the recommendation. The draft outbox proposes it as `hq/designs/<slug>.md`, a `[draft]` pull request the owner merges; a design left in your reply or summary never reaches the owner.
 
@@ -95,6 +110,7 @@ This skill writes nothing but cards and its own result. It never writes or label
 ## Check before you hand off
 
 - a skipped card holds a `Continued:` result and one `Spec:` card, and no design;
+- a request with a risk signal got a design, not a skip; a design whose recommendation changes a public interface has **Interfaces and compatibility**, and no other design has it;
 - a design names the objective, the problem without the solution, each premise with its evidence, what doing nothing costs and what already exists, each fact with its source;
 - every approach it keeps is real, all are rated on the same ten criteria, and the recommendation follows from the evidence;
 - every question to the owner went out one at a time, through `kanban_block`, and none was answered by the repository;
