@@ -45,7 +45,7 @@ WHY = {
     "stalled": ("a {pending} dispatch started no run for 2 hours.", "url", WAITS),
     "close-superseded": ("an old pull request could not be closed after it was replaced. Close it.", "prs", "Both stay open."),
     "state-unavailable": ("GitHub cannot be read right now, so delivery is paused.", None, "It resumes on its own when GitHub answers."),
-    "budget": ("the {persona} spend cap is reached, so nothing was dispatched.", "url",
+    "budget": ("the {persona} spend cap is reached, or its spend is unavailable, so nothing was dispatched.", "url",
                "It waits until the budget allows it; raise the cap to continue sooner."),
     "draft-rejected": ("this card's draft was not proposed: {reason}.", None,
                        "No draft pull request is opened; ask the persona to redo the card."),

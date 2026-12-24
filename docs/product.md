@@ -68,11 +68,11 @@ Deftfolk's value is in what it does for the owner, not in its components. Every 
 | V3 | **Research before building**: sourced recommendations, so the crew builds the right things | F17 | Next (Hermes Researcher) |
 | V4 | **Ship, then tell**: every release becomes a launch draft and a note to the prospects who asked | F13, F18, F19 | Release drafts work; launch and sales next |
 | V5 | **A weekly review against your goals**, with proposed priorities | F11, F12 | Works |
-| V6 | **Trust by design**: authority enforced by GitHub, independent review on another vendor's model, a stop switch, self-hosted with any model | F1–F4, F7, F10, F16 | Works and audited (D-108); endpoint exposure open (D-109) |
+| V6 | **Trust by design**: authority enforced by GitHub, independent review on another vendor's model, a stop switch, hard spend caps, self-hosted with any model | F1–F4, F7, F10, F16 | Works and audited (D-108); spend caps built offline (D-128); endpoint exposure open (D-109) |
 | V7 | **A view of the office**: everything in progress and what it waits on | F14, F15; Temporal's workflow view | Next, with the Temporal process layer (D-112) |
 | V8 | **Packaged**: a safe, opinionated setup installed in about an hour instead of wiring projects together | F9 | Works for an expert; owner-led install next |
 
-**Order of work (D-127):** reliability and trust first: the Temporal process layer, model fallback (D-125), the Researcher's own container (D-126), then hard spend caps (F14, F7). Then customer zero and the three positioning tests, before more personas (Sales). Every step is measured against the success measures below.
+**Order of work (D-127):** reliability and trust first: the Temporal process layer, model fallback (D-125), the Researcher's own container (D-126), then hard spend caps (F14, F7; built offline in D-128, live run pending). Then customer zero and the three positioning tests, before more personas (Sales). Every step is measured against the success measures below.
 
 ## v1 features
 
@@ -86,14 +86,14 @@ Each feature exists because a flow step or a rule needs it. "Done when" is the a
 | F4 | Owner-only merge | A test proves that no agent identity can merge or push to the default branch |
 | F5 | One coordinator | The owner talks to the Chief of staff. It routes each request to the persona that owns it, follows up, and escalates with options; each persona does and checks its own work (D-123) |
 | F6 | Needs-you brief | A daily brief lists only what is ready to merge, what awaits a decision and what the agents gave up on. It reaches the owner's phone |
-| F7 | Stop switch and limits | One action stops all agent work. Concurrency, run-time, daily and spend caps are on by default |
+| F7 | Stop switch and limits | One action stops all agent work. Concurrency, run-time, daily and spend caps are on by default. Status: stop switch works live (D-108); hard spend caps per persona built and tested offline (D-128), live run pending |
 | F8 | Conversation | The owner can ask any crew member questions in Mattermost. Replies never authorise anything |
 | F9 | Install and connect | On a Mac mini, the agent-guided installation finishes in about an hour. Connecting a repository applies labels, rules and workflows, and checks the repository is ready for agents (tests, CI, build instructions) |
 | F10 | Bring your own models | Works with an OpenAI-compatible endpoint reachable from GitHub. Builder and reviewer models are configured separately, from different model families where possible. A native local model can serve the Hermes profiles |
 | F11 | Weekly plan and review | The owner sets a mission and up to three goals. A weekly review reports progress and proposes priorities across repositories |
 | F12 | User feedback into the backlog | Feedback in issues and discussions is classified and linked, with draft replies for the owner to post |
 | F13 | Ship, then tell | Each release gets drafted notes (Release) and an announcement (Marketing). The owner publishes |
-| F14 | Spend in view | Spend and runs per persona appear in the brief, with an alert near each cap |
+| F14 | Spend in view | Spend and runs per persona appear in the brief, with an alert near each cap. Status: the brief's SPEND section and the #decisions spend alerts are built and tested offline (D-128), live run pending |
 | F15 | Long-running work | Investigations and multi-step work run as linked cards, with ledgers and progress updates |
 | F16 | Recovery | The board and service data are backed up nightly off the machine, and a documented restore takes under an hour |
 | F17 | Research before building | A proposal from the owner, engineering or users becomes a sourced research brief with a recommendation, in the HQ repository, before any spec is written |

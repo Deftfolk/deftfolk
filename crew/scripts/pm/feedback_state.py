@@ -80,5 +80,17 @@ def main(now=None):
         print(f"and {len(found) - MAX_ITEMS} more ideas after these are specified")
 
 
+def spend_hold():
+    """D-128: a stable hold line while the pm may not spend, so this monitor wakes the job when it lifts."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
+    try:
+        import spend
+    except ImportError:
+        print("SPEND HOLD pm unavailable")
+        return
+    spend.print_hold("pm")
+
+
 if __name__ == "__main__":
     main()
+    spend_hold()

@@ -273,7 +273,7 @@ Start-up follows D-60: FileVault on, a LaunchAgent at login, `--restart=always`,
 | A Hermes gateway compromise | No code-writing tokens in the gateway; restricted network; pinned isolated container |
 | Secret exfiltration | Workers never hold write tokens; egress allow list; secret scanning |
 | Malicious skill or update | No marketplace skills; pinned versions; updates through reviewed pull requests with evaluations |
-| Runaway cost or bureaucracy | Caps per persona; process budget; small rulebook with expiry |
+| Runaway cost or bureaucracy | Hard spend caps per persona (D-128): the dispatch check, the workflow disabled on GitHub, the Hermes pre-run gate and gh-aw's per-run cap; process budget; small rulebook with expiry |
 | Memory poisoning | Reviewed memory writes; periodic memory review; no secrets in memory |
 
 ## Change management

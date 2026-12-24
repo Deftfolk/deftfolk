@@ -39,14 +39,22 @@ def delivery_iso(t, seconds=0):
     return (t + timedelta(seconds=seconds)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+BUDGET_PERSONA = {"product": "pm", "release-growth": "release"}  # draft-outbox and workflow names to spend personas
+
+
 def check_budget(persona, now):
-    """D-128 hook: spend caps. `spend.check_budget(persona, now)` returns ok, warn or over; until that module lands
-    on main every dispatch counts as within budget, and the test for it is skipped."""
+    """D-128: spend caps, read fresh before every dispatch. "ok" only when `spend.allowed` (ok or warn); over a cap,
+    spend unavailable (no price, no cap, a stale gh-aw ledger, an unreadable state.db), an unknown persona or a missing
+    meter are all "over": hard caps fail closed. Paths: DEFTFOLK_CONFIG_DIR, DEFTFOLK_SPEND_LEDGER and HERMES_HOME
+    (see crew/scripts/common/spend.py)."""
     try:
-        from spend import check_budget as spend_check
+        import spend
     except ImportError:
-        return "ok"
-    return spend_check(persona, now)
+        return "over"
+    persona = BUDGET_PERSONA.get(persona, persona)
+    if persona not in spend.PERSONAS:
+        return "over"
+    return "ok" if spend.allowed(spend.check_budget(persona, now)) else "over"
 
 
 def refuse(message):

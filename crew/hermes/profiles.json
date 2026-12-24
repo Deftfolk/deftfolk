@@ -90,6 +90,16 @@
           "prompt": "Activity feed: post what the crew started, opened, merged and released."
         },
         {
+          "name": "spend",
+          "schedule": "every 15m",
+          "skills": [],
+          "script": "spend_alert.py",
+          "no_agent": true,
+          "deliver": "mattermost",
+          "catch_up": "off",
+          "prompt": "Spend alerts: post when a persona nears, passes or comes back under its spend cap."
+        },
+        {
           "name": "welcome",
           "schedule": "2m",
           "repeat": 1,
@@ -165,6 +175,7 @@
             "write-spec"
           ],
           "monitor_script": "feedback_state.py",
+          "script": "spend_gate.py",
           "deliver": "mattermost:decisions",
           "catch_up": "off",
           "prompt": "Triage new user feedback with the feedback-triage skill, and turn the owner's own new issues (IDEAS) into specs with the write-spec skill. The lists follow."

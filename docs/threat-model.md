@@ -82,3 +82,11 @@ The injection, authority and chaos suites (NT-17 to NT-20) run in `make check`. 
 - **The Chief of staff or the PM commenting on an approved issue now blocks the Engineer** until the owner removes and re-adds `agent:ready`. This is deliberate: a crew App that reads outsiders must not be able to add text after the approval.
 - **An edit made in the same second as the approval label** is not treated as later, in both the facts script and the Engineer gate.
 - **The Engineer chooses the `Closes #N` line in its pull request.** An injected issue could make it name another issue, which would then complete that issue's card on merge. The owner still reviews and merges.
+
+## Spend caps, offline (D-128)
+
+Caps per persona are enforced by the Temporal worker's dispatch check (`check_budget`), by `deftfolk spend` disabling an over-cap worker's workflow on GitHub, by the Hermes pre-run gate, and per run by gh-aw's `max-ai-credits`. The prices, caps and usage ledger are read-only mounts in the Hermes and worker containers. These residual risks remain:
+
+- **The endpoint key is shared by every persona,** so the provider enforces no cap per persona. Spend between two meter reads (15 minutes for the workers), a gh-aw run already in flight (bounded by its per-run cap), owner conversations in Mattermost, and Researcher or Marketing card work (Hermes runs the cards; the Temporal worker gates only their drafts) can pass a cap. Separate keys per persona with endpoint-side limits would close this.
+- **The per-run cap counts only priced models.** AWF leaves unpriced usage out of its total, so a model missing from `prices_usd_per_mtok` is not bounded per run; the meter then reports that persona as unavailable and holds it.
+- **A held persona whose spend is unavailable stays held,** including after a GitHub outage that outlasts the ledger's two-hour freshness: the brief and the spend job say why.

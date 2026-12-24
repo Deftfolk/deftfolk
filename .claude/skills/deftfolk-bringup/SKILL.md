@@ -17,7 +17,7 @@ Follow these steps in order. **Stop at every "Owner:" step** and wait for the ow
 - `export DEFTFOLK_DIR=$HOME/.deftfolk` (any path under `$HOME`; Podman on macOS cannot see `/tmp`).
 - `mkdir -p $DEFTFOLK_DIR/secrets/apps $DEFTFOLK_DIR/secrets/hermes-apps $DEFTFOLK_DIR/config && chmod 700 $DEFTFOLK_DIR/secrets`.
 - Copy `deploy/config.example.env` to `$DEFTFOLK_DIR/config.env`; set `MM_OWNER_USERNAME` and `CONNECTED_REPOS`.
-- Copy `crew/models.example.json` to `$DEFTFOLK_DIR/config/models.json`; set the endpoint URL and host.
+- Copy `crew/models.example.json` to `$DEFTFOLK_DIR/config/models.json`; set the endpoint URL and host, and replace the estimate prices with your provider's (USD per million tokens, D-128). The example ships only a `*` price, gh-aw's median estimate, so a fresh install runs; it is labelled "estimate, replace with your real prices".
 - Generate passwords: `printf 'MM_DB_PASSWORD=%s\nMM_OWNER_PASSWORD=%s\n' "$(openssl rand -hex 16)" "Df-$(openssl rand -hex 10)!" > $DEFTFOLK_DIR/secrets/mattermost.env` and `openssl rand -base64 32 > $DEFTFOLK_DIR/secrets/restic.pass`. Set mode 600 on every file in `secrets/`.
 
 ## 3. Owner: credentials
@@ -49,6 +49,7 @@ Follow these steps in order. **Stop at every "Owner:" step** and wait for the ow
 - `deploy/bin/deftfolk plan OWNER/REPO`; show the owner the planned changes. **Owner:** confirm.
 - `deploy/bin/deftfolk connect OWNER/REPO` (it runs `configure` afterwards, so the crew sees the repository), then `deploy/bin/deftfolk check OWNER/REPO` exits 0.
 - **Owner:** install `deploy/launchd/dev.deftfolk.refresh.plist` (weekly refresh, D-99), with `REPO`, `HOME` and `DEFTFOLK_DIR` edited.
+- **Owner:** set a price for every model in `config/models.json` (`prices_usd_per_mtok`, see `crew/models.example.json`) and check the caps in `config/spend.json` (configure writes the crew pack's defaults once). A missing price holds that persona: with no entry for its model and no `*` entry, its scheduled jobs skip and nothing is dispatched to it until you add one (D-128). Then run `deploy/bin/deftfolk spend report` and install `deploy/launchd/dev.deftfolk.spend.plist` (every 15 minutes), with `REPO`, `HOME` and `DEFTFOLK_DIR` edited: without it the gh-aw usage ledger goes stale and the brief shows the workers' spend as unavailable.
 
 ## 8. Verify
 - Ask `@chief-of-staff` and `@pm` in `#decisions` who they are; both answer as themselves.
