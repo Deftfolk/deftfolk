@@ -1,0 +1,60 @@
+{
+  "_comment": "Deftfolk's own OpenShell platform (docs/SRE.md, 'Agents in OpenShell sandboxes'). A separate k3s pod, gateway, port, network and volume from any other project on the Mac. Every artifact is pinned by digest or sha256; the gateway, supervisor, sandbox runtime and chart carry keyless cosign signatures from ai-openshell/openshell's release-publish workflow, which `deftfolk openshell up` verifies before first use when cosign is installed. Versions: OpenShell 0.1.14 on k3s v1.33.13 (OpenShell's CI baseline) with Agent Sandbox v1.0.3. Where each agent runs is the owner's local choice in ~/.deftfolk/openshell/agents.json, never this file.",
+  "pod": "deftfolk-openshell",
+  "network": "deftfolk-sandboxes",
+  "volume": "deftfolk-openshell-data",
+  "gateway_name": "deftfolk",
+  "gateway_port": 19710,
+  "gateway_node_port": 30670,
+  "host_gateway_ip": "192.168.127.254",
+  "k3s_image": "docker.io/rancher/k3s@sha256:c8a3f7b526ec9066c430c900ab92346acf1a47f1cc1338e69337633cb967bfcf",
+  "agent_sandbox": {
+    "version": "v1.0.3",
+    "manifest_url": "https://github.com/kubernetes-sigs/agent-sandbox/releases/download/v1.0.3/sandbox.yaml",
+    "manifest_sha256": "725fafdabe6aac202a89dc57f1cfe0e2e92f3164c8c2bd343fffca52f7039d96",
+    "controller_image": "registry.k8s.io/agent-sandbox/agent-sandbox-controller:v1.0.3@sha256:8c8f5814c16bd68631af0496a5fa4eb9bedce4d032de88b956130a041d9f438e"
+  },
+  "chart": {
+    "ref": "oci://quay.io/ai-openshell/charts/openshell",
+    "version": "0.1.14",
+    "digest": "sha256:a3d29262c9dc3bd4ebb642657ad67ceac1604463645437bbb40ad30c16692b8a"
+  },
+  "images": {
+    "gateway": "quay.io/ai-openshell/gateway@sha256:cfb6297d0d09857f8a1677a9c5bc264f49e0a8ed1c4bf01b0eb671aa74fd00d3",
+    "supervisor": "quay.io/ai-openshell/supervisor@sha256:bb353738f0204e8ca591e5835f572d639ac842e12b3ef89fe192e882c824490c",
+    "sandbox": "quay.io/ai-openshell/sandbox@sha256:a8eca740f677d1ca166bb9862a86f903e3f17eb02f83f11c427c78d9e4f9200d"
+  },
+  "cosign_identity": {
+    "certificate_identity_regexp": "^https://github.com/ai-openshell/openshell/\\.github/workflows/release-publish\\.yml@.+$",
+    "certificate_oidc_issuer": "https://token.actions.githubusercontent.com"
+  },
+  "cli": {
+    "version": "v0.1.14",
+    "darwin_arm64_sha256": "e5dc6ef5f0548b00c24bd9d631ca327b4011140b64db2b1b277d1f3974583882",
+    "prover_darwin_arm64_sha256": "91f595beb23d4bbec07de68bb0189413bfd0751a6950c1a2fd29c9694cbde053"
+  },
+  "agents": {
+    "holmes": {
+      "image": "docker.io/robustadev/holmes@sha256:4003351d21897f36d0b30b68a69574683f944246e018415bf90a600992de5a9a",
+      "policy": "policies/holmes.yaml",
+      "start": "holmes-start.sh",
+      "cpu": "2",
+      "memory": "2Gi",
+      "providers": ["deftfolk-llm-holmes", "deftfolk-observer-holmes"],
+      "services": [{"port": 5050, "name": "api"}],
+      "volumes": ["holmes-config", "holmes-skills"],
+      "experimental": false
+    },
+    "hermes": {
+      "image": "${HERMES_IMAGE}",
+      "policy": "policies/hermes.yaml",
+      "start": "hermes-start.sh",
+      "cpu": "2",
+      "memory": "2Gi",
+      "providers": ["deftfolk-llm-hermes"],
+      "services": [{"port": 9119, "name": "dashboard"}],
+      "volumes": ["hermes-data", "hermes-crew", "hermes-app-keys"],
+      "experimental": true
+    }
+  }
+}

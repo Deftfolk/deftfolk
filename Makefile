@@ -43,3 +43,12 @@ evals:
 	@python3 evals/summarize.py
 evals-summary:
 	@python3 evals/summarize.py
+
+# SRE agent (docs/SRE.md). sre-lint checks the rendered Prometheus, Alertmanager and blackbox config with the pinned images
+# (needs Podman, no network, changes nothing). sre-eval replays the frozen incidents against HolmesGPT (needs the local
+# instance's endpoint.env and models.json; spends model calls).
+.PHONY: sre-lint sre-eval
+sre-lint:
+	python3 deploy/sre/lint.py
+sre-eval:
+	python3 deploy/sre/evals/run_evals.py
