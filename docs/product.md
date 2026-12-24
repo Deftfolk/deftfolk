@@ -122,6 +122,8 @@ Each feature exists because a flow step or a rule needs it. "Done when" is the a
 
 ## Success measures
 
+`deftfolk outcomes` reports the GitHub-measurable ones; [validation.md](validation.md) is the kit for testing them with outside developers.
+
 | Measure | Target |
 |---|---|
 | Installation to first merged agent pull request | Same day |

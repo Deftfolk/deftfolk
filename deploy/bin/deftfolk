@@ -235,6 +235,14 @@ cmd_spend() {  # D-128: meter spend; hold a gh-aw worker over its cap by disabli
   python3 "$REPO/deploy/bin/deftfolk_spend.py" "$mode"
 }
 
+cmd_outcomes() {  # what happened to delegated work (docs/product.md success measures): GitHub reads only, no model
+  load; shift
+  local token="$SECRETS/gh-readonly.token"
+  [ -n "${GH_TOKEN:-}" ] || [ -s "$token" ] || die "missing $token (the read-only token configure gives the crew)"
+  [ -n "${GH_TOKEN:-}" ] || GH_TOKEN="$(cat "$token")"
+  GH_TOKEN="$GH_TOKEN" DEFTFOLK_REPOS="${CONNECTED_REPOS:-}" python3 "$REPO/deploy/bin/deftfolk_outcomes.py" "$@"
+}
+
 cmd_backup() {  # F16: Hermes full backup + Mattermost database, encrypted with restic (D-47, D-68)
   load; need_hermes_container backup
   : "${RESTIC_REPOSITORY:?set RESTIC_REPOSITORY in config.env}"
@@ -358,6 +366,10 @@ usage: deftfolk <command>
   stop | resume      stop switch: disable agent workflows, Hermes and the Temporal worker, or bring them back
   spend [report]     spend per persona against config/spend.json; disables a worker over its cap and re-enables it
                      after the reset, never while stopped (report: read only). Scheduled every 15 minutes
+  outcomes [--days N] [--json]
+                     delegated work in the last N days (default 30) across connected repositories: end states,
+                     merges without owner edits, owner interventions, time to ready and to merge, recoveries,
+                     independent review. GitHub reads with the read-only token; no model; unavailable, never zero
   backup             encrypted backup of Hermes, Mattermost and the Temporal database (restic)
   restore            restore the latest backup (messaging and routines paused)
   expose             private HTTPS for Mattermost via tailscale serve (never funnel)
@@ -385,7 +397,7 @@ case "${1:-help}" in build|up|configure|mattermost-setup|connect|plan|check|refr
 case "${1:-help}" in
   doctor) cmd_doctor ;; build) cmd_build ;; up) cmd_up ;; down) cmd_down ;; status) cmd_status ;;
   configure) cmd_configure ;; mattermost-setup) cmd_mattermost_setup ;;
-  stop) cmd_stop ;; resume) cmd_resume ;; spend) cmd_spend "${2:-}" ;; backup) cmd_backup ;; restore) cmd_restore ;; expose) cmd_expose ;; heartbeat) cmd_heartbeat ;;
+  stop) cmd_stop ;; resume) cmd_resume ;; spend) cmd_spend "${2:-}" ;; outcomes) cmd_outcomes "$@" ;; backup) cmd_backup ;; restore) cmd_restore ;; expose) cmd_expose ;; heartbeat) cmd_heartbeat ;;
   connect|plan|check) cmd_connect "$@" ;; refresh) cmd_refresh ;; upgrade) cmd_upgrade "${2:-}" ;;
   sre) cmd_sre "$@" ;; openshell) cmd_openshell "$@" ;;
   contribute) shift; DEFTFOLK_DIR="$DEFTFOLK_DIR" python3 "$REPO/deploy/bin/deftfolk_contribute.py" "$@" ;;
