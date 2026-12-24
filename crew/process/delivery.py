@@ -27,6 +27,7 @@ TASK_QUEUE = "deftfolk"
 D129 = "d129-reminders-supervisor-daily-runs"
 D132 = "d132-upstream-contributions"  # explainer cards in forks, the office's contributions section
 D133 = "d133-draft-proposed-only-with-its-pull-request"  # the draft outbox waits for the run and checks the PR
+D135 = "d135-review-outcomes"  # passed, changes requested, insufficient evidence, unavailable and no spec told apart
 DAY = 288  # polls of 5 minutes: each long-lived run continues as new about once a day
 DRAFT_POLL = timedelta(seconds=30)  # D-133: how often the draft outbox looks at its propose-draft run
 DRAFT_WAIT = 40  # polls (20 minutes) for one propose-draft run to finish; the job itself times out after 5
@@ -129,7 +130,7 @@ class DeliveryWorkflow:
             if facts and card:
                 facts["owner"] = owner
                 self.asked = set()
-                for kind, args in decide(state, facts, iso(workflow.now())):
+                for kind, args in decide(state, facts, iso(workflow.now()), outcomes=workflow.patched(D135)):
                     if kind in ("complete", "close"):
                         if await self.attempt("finish_card", card, args.get("url", ""), args.get("reason", "")) is not None:
                             self.status = f"merged {args['url']}" if kind == "complete" else "closed"

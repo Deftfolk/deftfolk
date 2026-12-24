@@ -311,6 +311,23 @@ class Approval(unittest.TestCase):  # D-108: latest agent:ready from the owner, 
         for body, passed in cases.items():
             self.assertEqual(ds.verdict(body) == ds.PASS_LINE, passed, body)
 
+    def test_review_outcomes_are_told_apart(self):  # D-135
+        cases = [("COMMENTED", "Checked.\nVerdict: all criteria met", ("passed", "")),
+                 ("CHANGES_REQUESTED", "Criterion 2 unmet.\nVerdict: not verified", ("changes-requested", "")),
+                 ("COMMENTED", "Package unavailable: NO REVIEW PACKAGE: head moved\nVerdict: not verified (insufficient evidence)",
+                  ("insufficient-evidence", "head moved")),
+                 ("COMMENTED", "Could not read x.py.\nVerdict: not verified", ("insufficient-evidence", "Could not read x.py.")),
+                 ("COMMENTED", "Verdict: not verified (insufficient evidence)", ("insufficient-evidence", "insufficient evidence")),
+                 ("COMMENTED", "The spec file says `NO APPROVED SPEC: issue #7: edited after approval`.\nVerdict: not verified",
+                  ("no-spec", "issue #7: edited after approval`.")),
+                 ("COMMENTED", "There is no approved spec for this pull request.\nVerdict: not verified",
+                  ("no-spec", "There is no approved spec for this pull request.")),
+                 ("COMMENTED", "", ("insufficient-evidence", "no verdict line")),
+                 ("COMMENTED", "Verdict: all criteria met (except 2)", ("insufficient-evidence", "Verdict: all criteria met (except 2)"))]
+        for state, body, expected in cases:
+            self.assertEqual(ds.review_outcome(state, body), expected, body)
+        self.assertLessEqual(len(ds.review_outcome("COMMENTED", "Verdict: not verified (" + "x" * 500 + ")")[1]), 160)
+
     def test_quoted_pass_line_in_review_is_not_a_pass(self):
         lines, actions = delivery(World(review="Verdict: all criteria met\nActually not.\nVerdict: not verified"))
         self.assertFalse([a for a in actions if "ready-to-merge" in a])

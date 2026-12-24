@@ -14,7 +14,8 @@ FAILED = ("failure", "timed_out", "cancelled")
 # V2 "nothing to chase": what waits on the owner gets one reminder after a day and one escalation after three, no more.
 REMIND_AFTER = ((timedelta(hours=24), "Reminder"), (timedelta(hours=72), "Escalation"))
 REMINDED = {"ready-to-merge", "ready-to-propose", "upstream-feedback", "spec-ready", "needs-owner", "budget", "failed", "review-failed", "stalled", "draft-pr",
-            "stuck conflict", "stuck test-failed", "stuck changes-requested"}
+            "stuck conflict", "stuck test-failed", "stuck changes-requested",
+            "review-insufficient", "review-unavailable", "review-no-spec"}  # D-137
 # Persona card supervisor: re-queue a card Hermes gave up on after these waits, then tell the owner once.
 BACKOFF = (timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=45), timedelta(hours=2))
 FAILURE_EVENTS = {"gave_up", "crashed", "timed_out", "spawn_failed", "rate_limited"}  # Hermes kanban event kinds
@@ -85,8 +86,9 @@ def newest(runs):
     return max(runs, key=lambda r: r["created"]) if runs else None
 
 
-def decide(state: dict, f: dict, now: str) -> list:
-    """The next steps for one issue, as (kind, args) pairs. Mutates `state` only to reset on re-approval."""
+def decide(state: dict, f: dict, now: str, outcomes: bool = False) -> list:
+    """The next steps for one issue, as (kind, args) pairs. Mutates `state` only to reset on re-approval and to count
+    attempts. `outcomes` (D-137, set by the workflow from its patch gate) tells the four review outcomes apart."""
     if f["merged"]:
         return [("complete", {"url": f["merged"]})]
     if not f["open"]:
@@ -123,6 +125,10 @@ def decide(state: dict, f: dict, now: str) -> list:
             if (pending["mode"] == "implement" and state["implement"] < MAX_IMPLEMENT) or \
                     (pending["mode"] in ("fix", "supersede") and state["fix"].get(n, 0) < MAX_FIX):
                 state["pending"] = None  # no run started: count it as a failed attempt and retry within the cap
+            elif pending["mode"] == "review" and outcomes and f["pr"]:  # D-137: a review that never started is an
+                key = f"{n} {f['pr']['head']}"                           # unavailable attempt, capped below
+                state.setdefault("review_missed", {})[key] = state.get("review_missed", {}).get(key, 0) + 1
+                state["pending"] = None
             else:
                 return steps + [("tell", {"situation": "stalled", "key": f"stalled {pending['at']}", "pending": pending["mode"]})]
         else:
@@ -166,6 +172,8 @@ def decide(state: dict, f: dict, now: str) -> list:
             return steps + [("tell", {"situation": "ready-to-propose", "key": f"propose {n} {pr['head']}", "pr_url": pr["url"],
                                       "command": propose_command(f["repo"], int(n), f["title"])})]
         return steps + [("tell", {"situation": "ready-to-merge", "key": f"ready {n} {pr['head']}", "pr_url": pr["url"]})]
+    if test == "success" and outcomes:  # D-137: the review for this head is missing or did not decide
+        return steps + review_outcome(state, f, pr, n, now)
     if test == "success":  # the review for this head is missing: wait for one, retry a failed one, then ask
         reviews = [r for r in f["reviews"] if r["created"] >= f["approved_at"]]
         finished = [r for r in reviews if r["status"] not in ACTIVE]
@@ -180,6 +188,40 @@ def decide(state: dict, f: dict, now: str) -> list:
         if finished or now >= iso(datetime.fromisoformat(pr["head_date"].replace("Z", "+00:00")) + STALL):
             return steps + [("dispatch", {"mode": "review", "pr": pr["number"]})]
     return steps + [("wait", {"why": "waiting for tests or the review"})]
+
+
+def review_outcome(state: dict, f: dict, pr: dict, n: str, now: str) -> list:
+    """D-137: the review outcomes that need more than the Engineer, for the current head (passed and changes-requested
+    are decided above). `pr["outcome"]` comes from the activities (`delivery_state.review_outcome`).
+    - no-spec: the Reviewer could not confirm the approved spec, usually an approval issue. Told at once, never retried.
+    - insufficient-evidence: `Verdict: not verified`. The review package is deterministic, so the review is dispatched
+      once more; a second not-verified review, or a retry that posted nothing, tells the owner the stated reason.
+    - review-unavailable: Reviewer runs on this head that ended without posting a review, or dispatches that never
+      started a run, retried up to MAX_REVIEW attempts, then told with the last run."""
+    reviews = [r for r in f["reviews"] if r["created"] >= f["approved_at"]]
+    if any(r["status"] in ACTIVE for r in reviews):
+        return [("wait", {"why": "reviewer running"})]
+    since = [v for v in pr.get("verdicts", []) if v["at"] >= f["approved_at"]]  # re-approval starts fresh (D-120)
+    outcome = pr.get("outcome", "none") if since and pr["review_date"] >= f["approved_at"] else "none"
+    insufficient = sum(v["outcome"] == "insufficient-evidence" for v in since)
+    finished = [r for r in reviews if r["status"] not in ACTIVE]
+    silent = [r for r in finished if outcome == "none" or r["created"] > pr["review_date"]]  # ended after the review
+    missed = state.get("review_missed", {}).get(f"{n} {pr['head']}", 0)
+    last = (newest(silent) or {}).get("url", pr["url"])
+    common = {"pr_url": pr["url"], "stated": pr.get("stated") or "no reason given"}
+    if outcome == "no-spec":
+        return [("tell", {"situation": "review-no-spec", "key": f"review-no-spec {n} {pr['head']}", **common})]
+    if outcome == "insufficient-evidence":
+        if insufficient >= 2 or silent or missed:
+            return [("tell", {"situation": "review-insufficient", "key": f"review-insufficient {n} {pr['head']}",
+                              "last_run": last, **common})]
+        return [("dispatch", {"mode": "review", "pr": pr["number"], "reason": "insufficient-evidence"})]
+    if len(silent) + missed >= MAX_REVIEW:
+        return [("tell", {"situation": "review-unavailable", "key": f"review-unavailable {n} {pr['head']}",
+                          "pr_url": pr["url"], "attempts": len(silent) + missed, "last_run": last})]
+    if silent or missed or now >= iso(datetime.fromisoformat(pr["head_date"].replace("Z", "+00:00")) + STALL):
+        return [("dispatch", {"mode": "review", "pr": pr["number"]})]
+    return [("wait", {"why": "waiting for the review"})]
 
 
 def round_card(record: dict, items: list) -> dict:
