@@ -48,7 +48,7 @@ Business work lives as plain documents in a private HQ repository and arrives as
 - **Only you approve, merge and publish.** GitHub enforces this, not the agents' instructions. No agent identity can merge or push to your main branch, and that is tested.
 - **The crew checks itself.** Work starts only when you approved it and nobody changed it since. The reviewer is a different model from the builder.
 - **One command stops everything.** `deftfolk stop` halts all agent work and keeps your chat available.
-- **Your data and keys stay yours.** Everything runs on your Mac and in your GitHub account. Credentials live only on your machine and in GitHub secrets, never in a repository.
+- **Your data and keys stay yours.** Everything runs on your Mac and in your GitHub account. Credentials live only on your machine and in GitHub secrets, never in a repository. On GitHub Free, the model endpoint's address and model names do appear in the generated workflow files of connected repositories (D-113).
 
 How the safety works, and what was tested: [threat model](docs/threat-model.md), [acceptance tests](docs/acceptance.md), [decision record](docs/decisions.md).
 
