@@ -22,12 +22,13 @@ die() { echo "deftfolk: $*" >&2; exit 1; }
 load() {
   [ -f "$CONFIG" ] || die "missing $CONFIG (copy deploy/config.example.env)"
   [ -f "$SECRETS/searxng.env" ] || { (umask 077; printf 'SEARXNG_SECRET=%s\n' "$(openssl rand -hex 32)" > "$SECRETS/searxng.env"); }
-  set -a; . "$CONFIG"; [ -f "$SECRETS/mattermost.env" ] && . "$SECRETS/mattermost.env"; . "$SECRETS/searxng.env"; set +a
+  [ -f "$SECRETS/dashboard.env" ] || { (umask 077; printf 'HERMES_DASHBOARD_SESSION_TOKEN=%s\n' "$(openssl rand -hex 32)" > "$SECRETS/dashboard.env"); }
+  set -a; . "$CONFIG"; [ -f "$SECRETS/mattermost.env" ] && . "$SECRETS/mattermost.env"; . "$SECRETS/searxng.env"; . "$SECRETS/dashboard.env"; set +a
   : "${MM_HOST_PORT:=8065}" "${MM_SITE_URL:=http://127.0.0.1:$MM_HOST_PORT}" "${HERMES_IMAGE:?set HERMES_IMAGE in config.env}"
-  : "${TEMPORAL_UI_PORT:=8233}"
+  : "${TEMPORAL_UI_PORT:=8233}" "${HERMES_DASHBOARD_HOST_PORT:=9119}"
   if [ -f "$DEFTFOLK_DIR/stopped" ]; then mkdir -p "$STOP_DIR"; mv "$DEFTFOLK_DIR/stopped" "$STOP_FILE"; fi  # the old marker
   APP_KEYS_DIR="$SECRETS/hermes-apps"; APP_IDS_DIR="$SECRETS/apps"; CREW_DIR="$(crew_dir)"
-  export MM_HOST_PORT MM_SITE_URL HERMES_IMAGE APP_KEYS_DIR APP_IDS_DIR CREW_DIR TEMPORAL_UI_PORT STOP_DIR
+  export MM_HOST_PORT MM_SITE_URL HERMES_IMAGE APP_KEYS_DIR APP_IDS_DIR CREW_DIR TEMPORAL_UI_PORT STOP_DIR HERMES_DASHBOARD_HOST_PORT
   # D-128: the owner's prices and caps, and the gh-aw usage ledger, reach Hermes and the worker through read-only mounts
   DEFTFOLK_CONFIG_DIR="$DEFTFOLK_DIR/config"; DEFTFOLK_SPEND_DIR="$DEFTFOLK_DIR/spend"
   mkdir -p "$DEFTFOLK_CONFIG_DIR" "$DEFTFOLK_SPEND_DIR"
@@ -87,7 +88,7 @@ cmd_up() {
   export MM_DB_PASSWORD
   render | podman kube play --replace -
   if stopped; then podman stop "$POD-hermes" "$POD-worker" >/dev/null; echo "deftfolk: stop switch is on; Hermes and the worker kept stopped (run 'deftfolk resume')"; fi
-  echo "deftfolk: up. Mattermost on 127.0.0.1:$MM_HOST_PORT, office view (Temporal UI) on 127.0.0.1:$TEMPORAL_UI_PORT"
+  echo "deftfolk: up. Mattermost on 127.0.0.1:$MM_HOST_PORT, office view (Temporal UI) on 127.0.0.1:$TEMPORAL_UI_PORT, crew dashboard on 127.0.0.1:$HERMES_DASHBOARD_HOST_PORT (token in $SECRETS/dashboard.env)"
 }
 
 cmd_down() { podman pod stop "$POD" >/dev/null && echo "deftfolk: stopped (volumes kept)"; }
