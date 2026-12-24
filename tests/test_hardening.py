@@ -536,6 +536,100 @@ class Authority(unittest.TestCase):
         self.assertIn("NO APPROVED SPEC", reviewer)
         self.assertIn("Verdict: not verified", reviewer.split("NO APPROVED SPEC")[-1], "no spec means no pass")
 
+    def test_reviewer_writes_a_deterministic_review_package(self):  # D-133 (F2)
+        front = frontmatter(CREW / "workflows/reviewer.md")
+        steps = block(front, "steps")
+        self.assertEqual(steps.count("- name: "), 1, "the package is written by the same trusted step as the spec")
+        for path in ("/tmp/gh-aw/review-diff.patch", "/tmp/gh-aw/review-files.txt", "/tmp/gh-aw/review-meta.txt"):
+            self.assertIn(path, steps)
+        self.assertIn('"+refs/pull/$PR/head:refs/df/head"', steps, "the pull request head, whatever repository it came from")
+        self.assertNotRegex(steps, r"--depth|--shallow|--filter", "full history, so the merge base is always found")
+        self.assertIn('diff --no-color --no-ext-diff "$merge_base" "$head_sha"', steps, "the whole diff, merge base to head")
+        self.assertIn("NO REVIEW PACKAGE", steps)
+        self.assertIn('chmod 444 "$pkg" "$files" "$meta"', steps)
+        # No new authority: the step's only credential is the job's read-only token, and nothing is written back.
+        self.assertEqual(set(re.findall(r"\$\{\{ (secrets\.[A-Z_]+|github\.token) \}\}", steps)), {"github.token"})
+        self.assertNotRegex(steps, r"\bgit\b[^\n]*\b(push|commit|tag)\b|gh (pr|issue|release|workflow) |-X (POST|PUT|PATCH|DELETE)")
+        self.assertEqual(block(front, "permissions").split("\n")[1:], ["  contents: read", "  pull-requests: read", "  issues: read"])
+        self.assertLess(steps.index("NO REVIEW PACKAGE"), steps.index('[ -n "$OWNER" ] || none'),
+                        "the package is written before the spec checks can end the step")
+
+    def test_reviewer_reviews_from_the_package_or_says_not_verified(self):  # D-133 (F2)
+        body = (CREW / "workflows/reviewer.md").read_text().split("\n---\n", 1)[1]
+        for need in ("`/tmp/gh-aw/review-diff.patch`", "`/tmp/gh-aw/review-files.txt`", "`/tmp/gh-aw/review-meta.txt`",
+                     "not from tool reads that may truncate", "every file listed in `review-files.txt`"):
+            self.assertIn(need, body)
+        unavailable = body.split("If `review-meta.txt` starts with `NO REVIEW PACKAGE`")[1].split("\n")[0]
+        self.assertIn("missing or empty", unavailable)
+        self.assertIn("ending with the exact line `Verdict: not verified (insufficient evidence)`", unavailable)
+        self.assertFalse(ds.verdict("x\nVerdict: not verified (insufficient evidence)") == ds.PASS_LINE, "never a pass")
+
+    def run_review_step(self, pr_head=None, pull_ref=True):
+        """Run the Reviewer's trusted step against a local repository standing in for GitHub (no network)."""
+        if not all(subprocess.run(["sh", "-c", f"command -v {t}"], capture_output=True).returncode == 0 for t in ("bash", "git", "jq")):
+            self.skipTest("bash, git and jq are needed to run the step")
+        front = frontmatter(CREW / "workflows/reviewer.md")
+        script = re.search(r"(?ms)^    run: \|\n(.*)", block(front, "steps")).group(1)
+        script = "\n".join(line[6:] for line in script.splitlines())
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(subprocess.run, ["rm", "-rf", str(tmp)])
+        out, work, origin, bin_ = tmp / "gh-aw", tmp / "work", tmp / "origin.git", tmp / "bin"
+        bin_.mkdir()
+        env = {"PATH": f"{bin_}:/usr/bin:/bin:/opt/homebrew/bin:/usr/local/bin", "HOME": str(tmp), "RUNNER_TEMP": str(tmp),
+               "GIT_CONFIG_GLOBAL": str(tmp / "gitconfig"), "GIT_CONFIG_NOSYSTEM": "1", "GH_TOKEN": "t0ken", "REPO": "Org/app",
+               "PR": "5", "OWNER": "", "GIT_AUTHOR_NAME": "a", "GIT_AUTHOR_EMAIL": "a@x", "GIT_COMMITTER_NAME": "a",
+               "GIT_COMMITTER_EMAIL": "a@x"}
+        git = lambda *a: subprocess.run(["git", *a], cwd=work, env=env, check=True, capture_output=True, text=True).stdout.strip()
+        (tmp / "gitconfig").write_text(f'[url "file://{origin}"]\n\tinsteadOf = https://github.com/Org/app\n'
+                                       '[init]\n\tdefaultBranch = main\n')
+        work.mkdir()
+        git("init", "-q")
+        (work / "a.txt").write_text("".join(f"line {i}\n" for i in range(5000)))
+        git("add", "."), git("commit", "-qm", "base")
+        git("checkout", "-qb", "feature")
+        (work / "a.txt").write_text("".join(f"line {i}{' changed' if i % 7 == 0 else ''}\n" for i in range(5000)))
+        (work / "b.py").write_text("print('new')\n")
+        git("add", "."), git("commit", "-qm", "change")
+        head = git("rev-parse", "HEAD")
+        git("checkout", "-q", "main")
+        (work / "c.txt").write_text("later on main\n")
+        git("add", "."), git("commit", "-qm", "main moves on")
+        subprocess.run(["git", "clone", "-q", "--bare", str(work), str(origin)], env=env, check=True)
+        if pull_ref:
+            subprocess.run(["git", "-C", str(origin), "update-ref", "refs/pull/5/head", head], env=env, check=True)
+        pr = {"head": {"sha": pr_head or head}, "base": {"ref": "main"}, "changed_files": 2, "body": ""}
+        (bin_ / "gh").write_text(f"#!/bin/sh\ncat <<'EOF'\n{json.dumps(pr)}\nEOF\n")
+        (bin_ / "gh").chmod(0o755)
+        script = script.replace("/tmp/gh-aw", str(out))
+        r = subprocess.run(["bash", "-c", script], cwd=tmp, env=env, capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertNotIn("t0ken", r.stdout + r.stderr, "the token is never printed")
+        self.assertFalse((tmp / "df-review.git").exists(), "the fetched history is removed")
+        return out, head
+
+    def test_review_package_holds_the_whole_diff(self):  # D-133 (F2), run for real against a local repository
+        out, head = self.run_review_step()
+        patch = (out / "review-diff.patch").read_text()
+        self.assertEqual(patch.count("\n+line"), len(range(0, 5000, 7)), "every changed line, nothing truncated")
+        self.assertIn("+++ b/b.py", patch)
+        self.assertNotIn("c.txt", patch, "only the pull request's own change, from the merge base")
+        files = (out / "review-files.txt").read_text().splitlines()
+        self.assertEqual(files[1:], [f"{len(range(0, 5000, 7))}\t{len(range(0, 5000, 7))}\ta.txt", "1\t0\tb.py"])
+        meta = (out / "review-meta.txt").read_text()
+        self.assertIn(f"Head SHA: {head}\n", meta)
+        self.assertIn("Pull request: #5\n", meta)
+        self.assertRegex(meta, r"Base SHA: [0-9a-f]{40}\n")
+        self.assertIn("Changed files: 2 (GitHub reports 2)", meta)
+        self.assertTrue((out / "approved-spec.md").read_text().startswith("NO APPROVED SPEC"))
+
+    def test_review_package_says_when_it_cannot_be_built(self):  # D-133 (F2): no package, no pass
+        for kw, why in (({"pr_head": "f" * 40}, "head moved"), ({"pull_ref": False}, "could not fetch")):
+            out, _ = self.run_review_step(**kw)
+            self.assertTrue((out / "review-meta.txt").read_text().startswith("NO REVIEW PACKAGE: "), why)
+            self.assertIn(why, (out / "review-meta.txt").read_text())
+            self.assertFalse((out / "review-diff.patch").exists(), why)
+            self.assertFalse((out / "review-files.txt").exists(), why)
+
     def test_engineer_fetches_no_fork_or_closed_pull_request_heads(self):  # audit 4
         front = frontmatter(CREW / "workflows/engineer.md")
         self.assertNotRegex(front, r"(?m)^\s*fetch:", "actions/checkout already has this repository's branches")

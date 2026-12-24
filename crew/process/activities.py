@@ -257,6 +257,19 @@ class Activities:
                              {"path": req["path"], "title": req["title"], "content": req["content"], "persona": req["persona"]})
         return "dispatched"
 
+    @activity.defn(name="draft_status")
+    def draft_status(self, req: dict) -> dict:
+        """D-133: what became of one draft since its first attempt, read fresh and read-only: the propose-draft runs
+        named `Draft <path>` (oldest first, with status and conclusion) and the open `[draft]` pull request by the
+        release App, opened since then, that changes exactly that path. A failed read raises: never "no pull request"."""
+        repo = (self.repos() or [self.github.home_repo])[0]
+        runs = sorted((r for r in self.github.runs(repo, DRAFT_WORKFLOW)
+                       if r["name"] == f"Draft {req['path']}" and r["created"] >= req["at"]), key=lambda r: r["created"])
+        prs = [p for p in self.github.open_prs(repo) if p["user"]["login"] == RELEASE and p["title"].startswith("[draft] ")
+               and p["created_at"] >= req["at"]]
+        pr = next((p["html_url"] for p in prs if req["path"] in self.github.pr_files(repo, p["number"])), None)
+        return {"runs": [{k: r.get(k) for k in ("created", "status", "conclusion", "url")} for r in runs], "pr": pr}
+
     @activity.defn(name="draft_prs")
     def draft_prs(self, repos: list) -> list:
         """Open outbox `[draft]` pull requests in the HQ repository, waiting for the owner's merge (V2 reminders)."""
@@ -286,7 +299,7 @@ class Activities:
 
     def all(self):
         return [self.open_card, self.open_contributions, self.upstream_pr, self.draft_prs, self.stuck_cards, self.card_state, self.budget, self.unblock_card, self.issue_facts, self.labelled_issues, self.spec_ready, self.dispatch, self.tell_owner, self.tell_crew, self.remove_label,
-                self.ensure_card, self.finish_card, self.done_draft_cards, self.read_card, self.dispatch_draft,
+                self.ensure_card, self.finish_card, self.done_draft_cards, self.read_card, self.dispatch_draft, self.draft_status,
                 self.open_requests, self.read_request, self.note_card]
 
 
@@ -317,9 +330,14 @@ class LiveGitHub:
         return [p["number"] for p in ds.agent_prs(repo, issue) if p["state"] == "open"]
 
     def runs(self, repo, workflow_file):
-        return [{"name": r.get("display_title") or "", "created": r["created_at"]}
+        return [{"name": r.get("display_title") or "", "created": r["created_at"], "status": r.get("status"),
+                 "conclusion": r.get("conclusion"), "url": r.get("html_url") or ""}
                 for r in ds.gh_pages(f"repos/{repo}/actions/workflows/{workflow_file}/runs?per_page=100&created=>={ds.since(2)}",
                                      "workflow_runs")]
+
+    def pr_files(self, repo, number):
+        """Every file a pull request changes (all pages), by name."""
+        return [f["filename"] for f in ds.gh_pages(f"repos/{repo}/pulls/{int(number)}/files?per_page=100")]
 
     def open_prs(self, repo):
         return ds.gh_pages(f"repos/{repo}/pulls?state=open&per_page=100")

@@ -380,6 +380,103 @@ class Hermes(unittest.TestCase):
         self.assertEqual(containerfile.count("sha256sum -c"), 2, "every downloaded binary must be checksum-verified")
 
 
+# D-133 (F1): the tool names behind each Hermes toolset, copied by hand from the pinned image
+# (`/opt/hermes/tools/toolsets.py`, TOOLSETS, and `tools/kanban_tools.py`, _TOOLS). Re-check this table whenever the
+# Hermes image pin in crew/hermes/profiles.json changes; the test below fails if a profile names a toolset missing here.
+HERMES_TOOLSETS = {
+    "web": {"web_search", "web_extract"},  # search plus page extraction (guarded against private addresses, D-126)
+    "search": {"web_search"},  # search only, no page extraction
+    "skills": {"skills_list", "skill_view", "skill_manage"},
+    "todo": {"todo_list"},
+    "memory": {"memory"},
+    "delegation": {"delegate_task"},
+    "kanban": {"kanban_show", "kanban_list", "kanban_complete", "kanban_block", "kanban_schedule", "kanban_request_review",
+               "kanban_request_changes", "kanban_heartbeat", "kanban_comment", "kanban_attach", "kanban_attach_url",
+               "kanban_attachments", "kanban_create", "kanban_unblock", "kanban_link"},
+    "terminal": {"terminal", "process_manage"},
+    "file": {"read_file", "write_file", "patch", "search_files"},
+    "code_execution": {"execute_code"},
+    "browser": {"browser_exec", "browser_cdp", "browser_dialog", "browser_vault"},
+    "computer_use": {"computer_use"},
+    "cronjob": {"cronjob_manage"},
+    "connections": {"manage_connections"},
+    "vision": {"vision_analyze"},
+    "image_gen": {"image_generate"},
+    "tts": {"text_to_speech"},
+    "skills_hub": set(),  # hub install commands, no model tool
+    "mcp-github": set(),  # its tools are each profile's `github_tools` allow-list, checked separately
+}
+# Hermes registers these for every card worker the board dispatcher spawns (HERMES_KANBAN_TASK set), whatever its
+# toolsets: the kanban tools minus the orchestrator-only kanban_list and kanban_unblock (kanban_tools.py _visible).
+WORKER_TOOLS = HERMES_TOOLSETS["kanban"] - {"kanban_list", "kanban_unblock"}
+# GitHub MCP tools a skill might name: every allow-listed one, the dangerous ones, and the common write tools.
+GITHUB_TOOL_NAMES = DANGEROUS_GITHUB_TOOLS | {
+    "issue_write", "add_issue_comment", "create_pull_request", "update_pull_request", "create_issue", "update_issue",
+    "sub_issue_write", "label_write", "actions_run_trigger", "request_copilot_review", "assign_copilot_to_issue",
+    "get_file_contents", "issue_read", "pull_request_read", "get_commit", "list_commits", "search_code"}
+# Capabilities a skill can name in plain words, without a tool name: the prose that slipped through before D-133.
+PROSE_CAPABILITY = {"browser": re.compile(r"\bbrowser\b", re.I), "terminal": re.compile(r"\b(terminal|shell)\b", re.I)}
+
+
+def skill_capability_drift(persona, text, profile, github_tool_names):
+    """Tool and toolset names `text` uses that `persona` does not hold. Tool names with an underscore count anywhere;
+    single-word tool and toolset names count only in backticks (plain `memory` or `search` are ordinary words)."""
+    held_sets = set(profile.get("toolsets", []))
+    allowed = held_sets | WORKER_TOOLS | set(profile.get("github_tools", []))
+    for ts in held_sets:
+        allowed |= HERMES_TOOLSETS[ts]
+    hermes_tools = set().union(*HERMES_TOOLSETS.values())
+    known = hermes_tools | set(HERMES_TOOLSETS) | github_tool_names
+    named = set(re.findall(r"`([a-z][a-z0-9_-]*)`", text)) & known
+    named |= set(re.findall(r"\b[a-z]+(?:_[a-z]+)+\b", text)) & (hermes_tools | github_tool_names)
+    named |= {ts for ts, pattern in PROSE_CAPABILITY.items() if pattern.search(text)}
+    return sorted(named - allowed)
+
+
+class SkillCapabilities(unittest.TestCase):
+    """D-133 (F1): every skill in crew/skills/<persona>/ names only tools that persona holds. Live: deep-research told
+    the Researcher to read pages "with the browser" after D-126 removed `browser`, and brief #84 had no page text."""
+
+    def setUp(self):
+        self.profiles = json.loads((CREW / "hermes" / "profiles.json").read_text())["profiles"]
+        self.github = GITHUB_TOOL_NAMES.union(*(set(p.get("github_tools", [])) for p in self.profiles.values()))
+
+    def test_the_tool_table_covers_every_toolset_the_pack_names(self):
+        cfg = json.loads((CREW / "hermes" / "profiles.json").read_text())
+        named = set(cfg["disabled_toolsets"]).union(*(set(p["toolsets"]) for p in self.profiles.values()))
+        self.assertLessEqual(named, set(HERMES_TOOLSETS), "add the new toolset's tool names to HERMES_TOOLSETS")
+
+    def test_every_skill_names_only_tools_its_persona_holds(self):
+        personas = [d for d in (CREW / "skills").iterdir() if d.is_dir()]
+        self.assertGreaterEqual(len(personas), 4)
+        for folder in personas:
+            self.assertIn(folder.name, self.profiles, f"crew/skills/{folder.name}: no such persona")
+            for f in folder.glob("*/*.md"):
+                drift = skill_capability_drift(folder.name, f.read_text(encoding="utf-8"), self.profiles[folder.name], self.github)
+                self.assertEqual(drift, [], f"{folder.name}/{f.parent.name}/{f.name} names tools {folder.name} lacks")
+
+    def test_the_check_catches_drift(self):  # the test can fail: the pre-D-133 wording and other slips are caught
+        researcher, marketing = self.profiles["researcher"], self.profiles["marketing"]
+        old = "use `web_search`, then read the most relevant pages with the browser (open the page, read its text)"
+        self.assertEqual(skill_capability_drift("researcher", old, researcher, self.github), ["browser"])
+        self.assertEqual(skill_capability_drift("marketing", "check with `web_search`", marketing, self.github), ["web_search"])
+        self.assertEqual(skill_capability_drift("marketing", "then call issue_write", marketing, self.github), ["issue_write"])
+        self.assertEqual(skill_capability_drift("researcher", "list the board with `kanban_list`", researcher, self.github),
+                         ["kanban_list"])
+        self.assertEqual(skill_capability_drift("researcher", "save it to `memory`", researcher, self.github), ["memory"])
+        self.assertEqual(skill_capability_drift("researcher", "finish with `kanban_complete`, read with `web_extract`",
+                                                researcher, self.github), [])
+
+    def test_deep_research_reads_with_web_extract_and_labels_its_evidence(self):
+        text = (CREW / "skills" / "researcher" / "deep-research" / "SKILL.md").read_text(encoding="utf-8")
+        self.assertIn("web_extract", HERMES_TOOLSETS["web"])
+        self.assertIn("web", self.profiles["researcher"]["toolsets"], "page extraction comes with the web toolset")
+        for need in ("`web_extract`", "`read`", "`snippet`", "[read]", "[snippet]", "Page extraction failed:",
+                     "Page extraction was unavailable"):
+            self.assertIn(need, text)
+        self.assertNotRegex(text, r"(?i)browser")
+
+
 class WeeklyReviewSkill(unittest.TestCase):
     """The weekly review ends by inviting the owner's reply and saying how to reach Product (#33)."""
 
