@@ -30,7 +30,7 @@ Deftfolk takes a third path:
 | Who decides what ships | You, by watching | The product | **You, enforced by GitHub** |
 | Covers business work too | No | Sometimes | **Yes: research, specs, feedback, launch drafts** |
 | Runaway cost | Your problem | Credits run out | **Hard caps per agent, checked before every run** |
-| Where it runs, which models | Your machine | Their cloud, their models | **Your Mac, any OpenAI-compatible endpoint** |
+| Where it runs, which models | Your machine | Their cloud, their models | **Your Mac, open-weight models on an endpoint you control** |
 | What it does when unsure | Asks you, constantly | Guesses | **Asks once, with options, in a decisions-only inbox** |
 
 ## How it works
@@ -53,6 +53,20 @@ Deftfolk takes a third path:
 - **Work starts only from your approval.** A spec becomes work when *you* add `agent:ready`. Before every dispatch, the process layer re-reads that approval from GitHub, so an edit or an outsider's comment since you approved stops it. The Engineer reads exactly the text you approved, nothing else.
 - **Independent review.** The Reviewer runs on a different vendor's model, checks every acceptance criterion and cannot approve. Only you merge.
 - **Nothing to chase.** `#decisions` holds only what needs you, each item with options; everything else goes to a quiet `#crew` feed. A short brief every morning, a review against your goals every Monday.
+
+## Models: self-hosted and open-weight
+
+Deftfolk runs on **open-weight models served from an endpoint you control**: your own inference server or a private model service. It speaks the OpenAI-compatible API, so any server that does (vLLM and others) works. No model provider is built in, and your code and documents go only to the endpoint you choose.
+
+Each role gets a model chosen for it, and **the Reviewer is always a different model family from the Engineer**, so no model ever grades its own work. Each side falls back within its own family group when a model is unavailable, and never onto the other side's model. A typical setup, the one Deftfolk itself runs on:
+
+| Role | Model | Fallback |
+|---|---|---|
+| Engineer | GLM (`glm-53-flash`) | Nemotron (`nemotron-cascade-2-30b`) |
+| Reviewer | Qwen (`qwen38-27b`) | Gemma (`gemma4`) |
+| Chief of staff, Product, Researcher, Marketing | GLM (`glm-53-flash`) | Qwen (`qwen38-27b`) |
+
+Models are set per install in your local configuration, never in the repository. Swap in any models your endpoint serves; keep the builder and the reviewer on different families.
 
 ## You stay in charge
 
@@ -90,7 +104,7 @@ Every claim above is backed by a test, a recorded live run, or a decision in [do
 - a GitHub organization;
 - an OpenAI-compatible model endpoint, with two model families so the reviewer is independent.
 
-**Install.** Follow [the install guide](docs/install.md): a working Deftfolk on an Apple Silicon Mac you own, in about an hour, stopping at every step that needs you. Experts can instead open this repository in Claude Code and ask it to *install Deftfolk*; it follows the [bring-up guide](.claude/skills/deftfolk-bringup/SKILL.md), stopping at each owner checkpoint such as creating the crew's GitHub Apps.
+**Install.** Follow [the install guide](docs/install.md): a working Deftfolk on an Apple Silicon Mac you own, in about an hour, stopping at every step that needs you. Experts can instead hand the [bring-up guide](.claude/skills/deftfolk-bringup/SKILL.md) to a coding agent and ask it to *install Deftfolk*; it stops at each owner checkpoint, such as creating the crew's GitHub Apps.
 
 **Day to day:**
 
@@ -123,7 +137,7 @@ Deftfolk is a thin composition of proven open-source projects, plus the glue tha
 ## Roadmap
 
 1. **Prove it:** complete live runs of every flow, a timed restore drill, and an unaided install by a new owner.
-2. **Bring your own engine:** run the Engineer on Claude Code or Codex through gh-aw's native engines, with the Reviewer kept on another vendor.
+2. **Bring your own engine:** choose another gh-aw engine for the Engineer, with the Reviewer always kept on a different model family.
 3. **Nothing to chase:** reminders and escalation for waiting decisions, plus recovery when a persona's work is interrupted.
 4. **Sales drafts** and a richer **office view**.
 
