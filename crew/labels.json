@@ -33,6 +33,10 @@
     "color": "ededed",
     "description": "The PM has triaged this issue"
   },
+  "triage:specced": {
+    "color": "ededed",
+    "description": "The PM wrote a spec for this owner idea in a new linked issue; approve that one"
+  },
   "release": {
     "color": "5319e7",
     "description": "Release & Growth announcement waiting for the owner"

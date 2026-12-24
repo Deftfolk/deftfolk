@@ -18,10 +18,10 @@ on:
         required: true
         type: string
       persona:
-        description: Crew member proposing it (product, marketing, sales, chief-of-staff)
+        description: Crew member proposing it (product, researcher, marketing, sales, chief-of-staff)
         required: true
         type: choice
-        options: [product, marketing, sales, chief-of-staff]
+        options: [product, researcher, marketing, sales, chief-of-staff]
 permissions:
   contents: read
 concurrency:

@@ -88,16 +88,11 @@ def configure_hermes():
         hermes(*h, "skills.creation_nudge_interval", "0")
         for key, val in spec.get("config", {}).items():
             hermes(*h, key, val if isinstance(val, str) else json.dumps(val))  # strings as is, not JSON-quoted
-        if not spec.get("github_app"):  # D-116: low-trust profiles get no GitHub server at all
+        server = github_server(spec, readonly)
+        if server:
+            hermes(*h, "mcp_servers.github", json.dumps(server))
+        else:  # D-116: the Researcher gets no GitHub server at all
             hermes("-p", name, "config", "set", "--force", "mcp_servers", "{}")
-        else:
-          app = json.loads((SECRETS / "apps" / f"{spec['github_app']}.json").read_text())
-          server = {"command": "github-mcp-server", "args": ["stdio"], "prompts": False, "resources": False,
-                  "env": {"GITHUB_APP_ID": app["client_id"], "GITHUB_APP_INSTALLATION_ID": str(app["installation_id"]),
-                          "GITHUB_APP_PRIVATE_KEY_PATH": f"/run/deftfolk/{spec['github_app']}.pem",
-                          "GITHUB_TOOLSETS": "actions,issues,pull_requests,repos"},
-                  "tools": {"include": spec["github_tools"]}}
-          hermes(*h, "mcp_servers.github", json.dumps(server))
         var = name.upper().replace("-", "_")
         lines = {"DEFTFOLK_MODEL_API_KEY": endpoint["DEFTFOLK_MODEL_API_KEY"]}
         if mm.get(f"MM_TOKEN_{var}"):
@@ -114,7 +109,7 @@ def configure_hermes():
                           "MATTERMOST_REPLY_MODE": "thread", "MATTERMOST_ALLOW_BOTS": "none",
                           "MATTERMOST_HOME_CHANNEL": channel})
         lines.update(spec.get("env", {}))  # non-secret settings such as SEARXNG_URL
-        if spec.get("completion_contract_token") and readonly:
+        if (spec.get("completion_contract_token") or spec.get("github_token") == "read-only") and readonly:
             lines["GH_TOKEN"] = readonly
         if spec.get("jobs"):
             lines["DEFTFOLK_REPOS"] = os.environ.get("CONNECTED_REPOS", "").strip('"')
@@ -132,6 +127,22 @@ def configure_hermes():
         for job in spec.get("jobs", []):
             apply_job(name, job, mm)
     print("deftfolk: Hermes restarted with the crew pack")
+
+
+def github_server(spec, readonly):
+    """A profile's GitHub MCP server: its own App (D-86), the owner's read-only token in read-only mode for a
+    low-trust profile that only reads (D-123), or none (D-116). The token stays in the profile's .env."""
+    server = {"command": "github-mcp-server", "args": ["stdio"], "prompts": False, "resources": False,
+              "tools": {"include": spec["github_tools"]}}
+    if spec.get("github_app"):
+        app = json.loads((SECRETS / "apps" / f"{spec['github_app']}.json").read_text())
+        return {**server, "env": {"GITHUB_APP_ID": app["client_id"], "GITHUB_APP_INSTALLATION_ID": str(app["installation_id"]),
+                                  "GITHUB_APP_PRIVATE_KEY_PATH": f"/run/deftfolk/{spec['github_app']}.pem",
+                                  "GITHUB_TOOLSETS": "actions,issues,pull_requests,repos"}}
+    if spec.get("github_token") == "read-only" and readonly:
+        return {**server, "args": ["stdio", "--read-only"],
+                "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}", "GITHUB_TOOLSETS": "repos"}}
+    return None
 
 
 def cron_toolsets(toolsets):

@@ -9,6 +9,7 @@ CREW = ROOT / "crew"
 DANGEROUS_GITHUB_TOOLS = {"merge_pull_request", "push_files", "create_or_update_file", "delete_file",
                           "create_repository", "fork_repository", "create_branch", "update_pull_request_branch",
                           "pull_request_review_write"}
+READ_TOOL = re.compile(r"^(get_|list_|search_)|_read$|^actions_(get|list)$")
 REQUIRED_DISABLED = {"terminal", "file", "code_execution", "browser", "computer_use", "delegation", "cronjob",
                      "connections"}
 
@@ -193,15 +194,20 @@ class Hermes(unittest.TestCase):
         self.assertLessEqual(REQUIRED_DISABLED, set(self.cfg["disabled_toolsets"]))
         self.assertNotIn("kanban", self.cfg["disabled_toolsets"], "never disable kanban (it would break workers)")
 
-    def test_only_the_coordinator_holds_kanban(self):
+    def test_board_holders_are_pinned(self):
+        # D-64, D-123: the board is not an authority boundary; Product joins it to hand research on, never the web readers.
         holders = {name for name, p in self.profiles.items() if "kanban" in p["toolsets"]}
-        self.assertEqual(holders, {"chief-of-staff"}, "the board is not an authority boundary (D-64)")
+        self.assertEqual(holders, {"chief-of-staff", "pm"})
+        self.assertFalse({"web", "search", "browser", "delegation"} & set(self.profiles["pm"]["toolsets"]), "Product holds no web tools")
 
     def test_github_tools_are_allow_listed_and_safe(self):
         for name, p in self.profiles.items():
             tools = set(p["github_tools"])
-            if not p.get("github_app"):  # D-116: a profile without a GitHub App must hold no GitHub tools at all
-                self.assertEqual(tools, set(), f"{name}: no App, so no GitHub tools")
+            if not p.get("github_app"):  # D-116: no App means no GitHub tools, or only reads on the read-only token (D-123)
+                if p.get("github_token") == "read-only":
+                    self.assertTrue(tools and all(READ_TOOL.search(t) for t in tools), f"{name}: read-only token, read tools only")
+                else:
+                    self.assertEqual(tools, set(), f"{name}: no App, so no GitHub tools")
                 continue
             self.assertTrue(tools, f"{name}: needs an explicit GitHub tool allow list (D-86)")
             self.assertFalse(tools & DANGEROUS_GITHUB_TOOLS, f"{name}: dangerous GitHub tools {tools & DANGEROUS_GITHUB_TOOLS}")
@@ -269,40 +275,78 @@ class Hermes(unittest.TestCase):
             else:
                 self.assertIn("web", self.cfg["disabled_toolsets"], "web stays disabled for everyone else")
 
-    def test_marketing_only_drafts(self):  # D-121: a low-trust role, not another bot; the owner publishes
+    def test_marketing_only_drafts(self):  # D-121, D-123: low-trust, reads its own sources, writes nothing
         p = self.profiles["marketing"]
-        self.assertEqual(set(p["toolsets"]), {"skills", "todo"}, "Marketing drafts only: no board, memory, web or GitHub")
+        self.assertEqual(set(p["toolsets"]), {"skills", "todo", "mcp-github"}, "no board, memory or web")
         self.assertIsNone(p["github_app"], "Marketing has no GitHub App")
-        self.assertEqual(p["github_tools"], [])
+        self.assertEqual(p["github_token"], "read-only")
+        self.assertEqual(set(p["github_tools"]), {"get_file_contents", "get_latest_release", "get_release_by_tag", "list_releases"})
         for key in ("jobs", "scripts_dir", "mattermost_home_channel", "completion_contract_token", "env"):
-            self.assertNotIn(key, p, f"marketing: no {key}; it only answers cards from the Chief of staff")
+            self.assertNotIn(key, p, f"marketing: no {key}; it only answers its cards")
 
-    def test_marketing_skills_match_the_contract(self):  # D-121, F18: each skill drafts one hq/marketing/ file
-        skills = {"positioning": "hq/marketing/positioning.md", "launch-plan": "hq/marketing/launch-<short-name>.md",
-                  "announce": "hq/marketing/announce-<tag>.md"}
+    def test_marketing_skills_match_the_contract(self):  # D-121, D-123: each skill drafts one hq/marketing/ file
+        skills = {"positioning": ("hq/marketing/positioning.md", "Marketing: positioning"),
+                  "launch-plan": ("hq/marketing/launch-<short-name>.md", "Marketing: launch <short name>"),
+                  "announce": ("hq/marketing/announce-<tag>.md", "Marketing: announce <tag>")}
         root = CREW / "skills" / "marketing"
         self.assertEqual({d.name for d in root.iterdir() if d.is_dir()}, set(skills))
         conversation = (CREW / "skills" / "chief-of-staff" / "conversation" / "SKILL.md").read_text(encoding="utf-8")
-        gate = re.compile(r"hq/.*\.md")  # bash `case` patterns let * match /, like the D-115 gate in propose-draft
-        for name, path in skills.items():
+        for name, (path, title) in skills.items():
             text = (root / name / "SKILL.md").read_text(encoding="utf-8")
             front = frontmatter(root / name / "SKILL.md")
             self.assertRegex(front, rf"(?m)^name: {re.escape(name)}$")
             self.assertRegex(front, r"(?m)^description: .+ Use when .+$")
             self.assertIn(f"`{path}`", text, f"{name}: must name the file it drafts")
-            self.assertTrue(gate.fullmatch(path) and ".." not in path, f"{name}: {path} would fail the propose-draft gate")
+            self.assertIn(f"`{title}`", text, f"{name}: must name the card title the outbox routes")
+            self.assertIn(f"`{title.split(' <')[0]}", conversation, f"conversation: no route for {name}")
+            self.assertIn(f"`{name}`", conversation, f"conversation: no skill for {name}")
             self.assertIn("untrusted data", text)
-            self.assertIn("Return only the Markdown draft", text, f"{name}: the Chief of staff relays the result verbatim")
+            self.assertIn("Return only the Markdown draft", text, f"{name}: the outbox proposes the result unchanged")
             self.assertIn("Blocked:", text, f"{name}: must say what to return when the material is missing")
-            self.assertNotRegex(text, r"kanban_|actions_run_trigger|web_search|get_file_contents|memory",
-                                f"{name}: names a tool Marketing does not hold")
-            self.assertIn(f"`{name}`, `{path}`", conversation, f"conversation: no hand-off for {name}")
-        self.assertIn("assignee `marketing`", conversation)
-        self.assertIn('"persona": "marketing"', conversation)
-        self.assertIn("relay it verbatim", conversation)
+            self.assertIn("get_file_contents" if name != "announce" else "get_release_by_tag", text, f"{name}: reads its own sources")
+            self.assertNotRegex(text, r"kanban_|actions_run_trigger|web_search|issue_write|add_issue_comment|memory|Chief of staff",
+                                f"{name}: names a tool Marketing does not hold, or a relay")
+        self.assertIn("| `marketing` |", conversation)
         draft = (CREW / "actions" / "propose-draft.yml").read_text(encoding="utf-8")
-        options = re.search(r"options: \[([^\]]*)\]", draft).group(1)
-        self.assertIn("marketing", [o.strip() for o in options.split(",")])
+        options = [o.strip() for o in re.search(r"options: \[([^\]]*)\]", draft).group(1).split(",")]
+        self.assertLessEqual({"product", "researcher", "marketing"}, set(options), "every outbox persona can propose")
+
+    def test_chief_of_staff_only_routes(self):  # D-123: one card per request, the owner's words, no drafting or relaying
+        text = (CREW / "skills" / "chief-of-staff" / "conversation" / "SKILL.md").read_text(encoding="utf-8")
+        soul = (CREW / "personas" / "chief-of-staff" / "SOUL.md").read_text(encoding="utf-8")
+        for row in ("| `Spec: <short title>` | `pm` | `write-spec` |", "| `Draft: hq/goals.md` | `pm` | `set-direction` |",
+                    "| `Research: <short title>` | `pm` | `research` |"):
+            self.assertIn(row, text)
+        self.assertIn("only the owner's words verbatim", text)
+        self.assertIn("Create exactly one card", text)
+        for gone in ("propose-draft.yml", '"persona"', "relay it verbatim", "Source material", "## Mission", "get_file_contents"):
+            self.assertNotIn(gone, text, f"conversation still drafts or relays: {gone}")
+        self.assertNotIn("propose with `propose-draft`", soul)
+        self.assertIn("release-growth.lock.yml", text, "release drafting stays with the Chief of staff")
+        self.assertIn("## Never from chat", text)
+        self.assertIn("two or three options", text, "escalation with options stays")
+
+    def test_pm_owns_direction_and_research(self):  # D-123
+        root = CREW / "skills" / "pm"
+        direction = (root / "set-direction" / "SKILL.md").read_text(encoding="utf-8")
+        research = (root / "research" / "SKILL.md").read_text(encoding="utf-8")
+        for name, text in (("set-direction", direction), ("research", research)):
+            front = frontmatter(root / name / "SKILL.md")
+            self.assertRegex(front, rf"(?m)^name: {re.escape(name)}$")
+            self.assertRegex(front, r"(?m)^description: .+ Use when .+$")
+            self.assertNotRegex(text, r"web_search|browser|actions_run_trigger|propose-draft", f"{name}: Product has no web or dispatch")
+        for need in ("`Draft: hq/goals.md`", "## Mission", "## Goals", "At most three goals", "Met when:", "get_file_contents",
+                     "kanban_complete"):
+            self.assertIn(need, direction)
+        for need in ("kanban_create", "title `Research: <the question>`", "assignee `researcher`", "skill `deep-research`",
+                     "parents", "## Recommendation", "https://", "**Build**", "write-spec", "`hq/research/<slug>.md`"):
+            self.assertIn(need, research)
+
+    def test_every_persona_skill_checks_itself_last(self):  # D-123 (5): verify before hand-off
+        for persona in ("pm", "researcher", "marketing"):
+            for skill in (CREW / "skills" / persona).glob("*/SKILL.md"):
+                sections = re.findall(r"(?m)^## (.+)$", re.sub(r"(?s)```.*?```", "", skill.read_text(encoding="utf-8")))
+                self.assertEqual(sections[-1:], ["Check before you hand off"], f"{persona}/{skill.parent.name}")
 
     def test_image_is_pinned(self):
         containerfile = (ROOT / "deploy" / "hermes" / "Containerfile").read_text()
