@@ -190,12 +190,94 @@ deploy/bin/deftfolk expose
 
 ## 7. Keep it running and backed up
 
-Filled in part 2/3.
+From here Deftfolk runs on its own: the Mac comes back after a power cut, the containers come back after a restart, and backups and health checks happen without you.
+
+**Owner:** make the Mac always-on — it reboots itself after a power cut and never sleeps — and keep FileVault on:
+
+```console
+sudo pmset -a autorestart 1 sleep 0
+```
+
+Inside the Podman machine, make the stack come back on its own too: `podman-restart.service` restarts the Deftfolk containers when the machine starts, and linger keeps your user services in it running without a login:
+
+```console
+podman machine ssh -- systemctl --user enable --now podman-restart.service
+podman machine ssh -- loginctl enable-linger $(whoami)
+```
+
+**Owner:** create the backup bucket — any S3- or B2-compatible bucket only you can read; a local path works for testing — and set `RESTIC_REPOSITORY` in `config.env` to it, with the bucket's credentials in a file and `RESTIC_ENV_FILE` in `config.env` pointing at that file. Then take the first backup and check that it succeeds:
+
+```console
+deploy/bin/deftfolk backup
+```
+
+It archives Hermes's data and the Mattermost and Temporal databases and stores them encrypted with `secrets/restic.pass` (generated in step 3), printing `deftfolk: backup stored in ...` — every run leaves a restorable snapshot in the bucket. When you ever need it, `deploy/bin/deftfolk restore` puts the latest snapshot back; Hermes then restarts with messaging and routines paused until `deploy/bin/deftfolk configure` reconnects the bots.
+
+**Owner:** create a heartbeat check off the Mac — healthchecks.io or a similar service — and set `HEARTBEAT_URL` in `config.env` to its push URL. `deploy/bin/deftfolk heartbeat` pings it only while the whole stack is healthy, so silence means trouble. Then install the job that runs it every five minutes — in the copy, replace `REPO` and `HOME` (and `DEFTFOLK_DIR` if your instance is not `~/.deftfolk`) as in step 5:
+
+```console
+cp deploy/launchd/dev.deftfolk.heartbeat.plist ~/Library/LaunchAgents/dev.deftfolk.heartbeat.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.deftfolk.heartbeat.plist
+```
 
 ## 8. Connect a repository
 
-Filled in part 2/3.
+The crew works on the repositories you connect, one at a time. A repository is ready when it is public — on GitHub Free, branch protection and the owner-only merge rules the crew relies on are unavailable for private repositories — and has an `AGENTS.md` at its root and a CI job named `test` that passes on the default branch.
+
+**Owner:** install the persona GitHub Apps on the repository — selected repositories only, as in step 4.
+
+Preview what connecting would change — labels, workflow files, variables, the pinned Deftfolk HQ issue and branch protection — changing nothing:
+
+```console
+deploy/bin/deftfolk plan OWNER/REPO
+```
+
+**Owner:** read the plan and confirm you want it. Connect:
+
+```console
+deploy/bin/deftfolk connect OWNER/REPO
+```
+
+`connect` applies the plan and runs `configure` afterwards, so the crew sees the new repository. Then confirm the repository is ready:
+
+```console
+deploy/bin/deftfolk check OWNER/REPO
+```
+
+which must exit 0: visibility, `AGENTS.md`, the `test` job, App installations and permissions, the crew's workflows and the secrets all agree with the crew pack.
+
+**Owner:** install the weekly refresh, which re-applies the pinned crew pack to every connected repository and recompiles its workflows before their stop-after expires (edit `REPO`, `HOME` and `DEFTFOLK_DIR` in the copy as in step 5):
+
+```console
+cp deploy/launchd/dev.deftfolk.refresh.plist ~/Library/LaunchAgents/dev.deftfolk.refresh.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.deftfolk.refresh.plist
+```
+
+Spend is metered against the prices you set in step 3 (`config/models.json`): a persona whose model has no price entry — and no `*` entry — is held, its scheduled jobs skip and nothing is dispatched to it until you add a price. The caps live in `config/spend.json` (`configure` wrote the crew pack's defaults the first time it ran); adjust them there. Look at the meter:
+
+```console
+deploy/bin/deftfolk spend report
+```
+
+**Owner:** install the job that runs the meter every 15 minutes — it writes the usage ledger Hermes reads and holds a worker over its cap; without it the ledger goes stale (edit the copy as in step 5):
+
+```console
+cp deploy/launchd/dev.deftfolk.spend.plist ~/Library/LaunchAgents/dev.deftfolk.spend.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.deftfolk.spend.plist
+```
 
 ## 9. Stop, resume and verify
 
-Filled in part 2/3.
+The stop switch turns the crew off without touching your data. `deploy/bin/deftfolk stop` stops Hermes and the Temporal worker, disables the crew's agent workflows in every connected repository and cancels the queued runs; runs already going end within their own timeout. Mattermost stays up, so you can keep reading the office while the crew is off:
+
+```console
+deploy/bin/deftfolk stop
+```
+
+`deploy/bin/deftfolk resume` is the way back: it re-enables the workflows (a worker over its spend cap stays disabled until its window resets), starts Hermes and the worker, and takes the switch off:
+
+```console
+deploy/bin/deftfolk resume
+```
+
+**Owner:** the final verification — in `#decisions` on Mattermost, ask `@chief-of-staff` and `@pm` who they are; each answers as itself. That is the whole install: the Mac keeps itself running, the backups and heartbeat run on their own, and the crew has a repository to work on.
