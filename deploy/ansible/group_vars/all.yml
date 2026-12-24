@@ -1,0 +1,22 @@
+# Where everything lives (docs/SRE.md). Nothing here is a secret or an owner choice: those come from ~/.deftfolk
+# (config.env through the environment `deftfolk` exports, secrets/, config/models.json, openshell/agents.json).
+home_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}"
+deftfolk_dir: "{{ lookup('ansible.builtin.env', 'DEFTFOLK_DIR') | default(home_dir ~ '/.deftfolk', true) }}"
+repo_dir: "{{ (playbook_dir ~ '/../..') | realpath }}"      # the pinned release this playbook came from (D-119)
+sre_src: "{{ repo_dir }}/deploy/sre"
+openshell_src: "{{ repo_dir }}/deploy/openshell"
+secrets_dir: "{{ deftfolk_dir }}/secrets"
+sre_state: "{{ deftfolk_dir }}/sre"
+sre_rendered: "{{ sre_state }}/rendered"
+sre_switch_dir: "{{ sre_state }}/switch"
+sre_installed_marker: "{{ sre_state }}/installed"     # `deftfolk upgrade` re-converges the SRE agent only when present
+stop_dir: "{{ lookup('ansible.builtin.env', 'STOP_DIR') | default(deftfolk_dir ~ '/switch', true) }}"
+sre_pod: deftfolk-sre
+sre_volume: deftfolk-sre-data                       # kept by every playbook here, including uninstall
+sre_observer_label: dev.deftfolk.sre-observer
+sre_plist: "{{ home_dir }}/Library/LaunchAgents/{{ sre_observer_label }}.plist"
+openshell_home: "{{ deftfolk_dir }}/openshell"       # CLI, its config and state, TLS, manifests, volumes, agents.json
+openshell_cli: "{{ openshell_home }}/os"
+openshell_agents_file: "{{ openshell_home }}/agents.json"
+# The Python the observer runs under (stdlib only). `deftfolk` passes its own python3; never the Ansible venv's.
+deftfolk_python: python3

@@ -1,0 +1,102 @@
+# Role sre, test (sre-test.yml). Read-only. See sre-test.yml.
+# ── health ──
+- name: Pod and containers
+  ansible.builtin.command:
+    argv: [podman, ps, --all, --filter, "pod={{ sre_pod }}", --format, "{{ '{{.Names}} {{.State}} {{.Ports}}' }}"]
+  register: sre_ps
+  changed_when: false
+  check_mode: false
+
+- name: HTTP health
+  ansible.builtin.uri:
+    url: "{{ item.url }}"
+    status_code: [200]
+    timeout: 5
+  register: sre_http
+  failed_when: false
+  check_mode: false
+  loop:
+    - {name: observer, url: "http://127.0.0.1:{{ sre_ports.SRE_OBSERVER_PORT }}/healthz"}
+    - {name: prometheus, url: "http://127.0.0.1:{{ sre_ports.SRE_PROMETHEUS_PORT }}/-/healthy"}
+    - {name: alertmanager, url: "http://127.0.0.1:{{ sre_ports.SRE_ALERTMANAGER_PORT }}/-/healthy"}
+    - {name: holmes, url: "http://127.0.0.1:{{ sre_ports.SRE_HOLMES_PORT }}/healthz", skip: "{{ holmes_sandboxed }}"}
+  when: not (item.skip | default(false) | bool)
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Prometheus scrapes the bridge and the observer
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sre_ports.SRE_PROMETHEUS_PORT }}/api/v1/query?query={{ 'up{job=~\"sre-bridge|sre-observer\"}' | urlencode }}"
+    timeout: 5
+    return_content: true
+  register: sre_up
+  failed_when: false
+  check_mode: false
+
+# ── isolation ──
+- name: Observer refuses a missing token and any write
+  ansible.builtin.uri:
+    url: "http://127.0.0.1:{{ sre_ports.SRE_OBSERVER_PORT }}/v1/ps"
+    method: "{{ item }}"
+    status_code: [401, 403, 405]
+    timeout: 5
+  register: sre_obs_refusals
+  failed_when: false
+  check_mode: false
+  loop: [GET, POST, DELETE]
+
+- name: Container mounts and environment (values never leave this task)
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      for c in $(podman ps --all --filter pod={{ sre_pod }} --format '{{ '{{.Names}}' }}'); do
+        podman inspect "$c" --format '{{ '{{.Name}}|{{range .Mounts}}{{.Source}},{{end}}|{{range .Config.Env}}{{println .}}{{end}}' }}' \
+          | awk -F'|' -v c="$c" 'NR==1 {print c " MOUNTS " $2; if ($3 != "") {split($3, kv, "="); print c " ENV " kv[1]}; next}
+                                 {split($0, kv, "="); if (kv[1] != "") print c " ENV " kv[1]}'
+      done
+  register: sre_inspect
+  changed_when: false
+  check_mode: false
+  no_log: true
+
+- name: Isolation facts (names and booleans only)
+  vars:
+    lines: "{{ sre_inspect.stdout_lines | default([]) }}"
+  ansible.builtin.set_fact:
+    sre_socket_mounts: "{{ lines | select('search', ' MOUNTS ') | select('search', 'podman\\.sock|docker\\.sock|/run/podman') | map('split', ' ') | map('first') | list }}"
+    sre_bridge_has_model_key: "{{ lines | select('match', '^' ~ sre_pod ~ '-bridge ENV (OPENAI_API_KEY|DEFTFOLK_MODEL_API_KEY)$') | list | length > 0 }}"
+    sre_holmes_has_chat_token: "{{ lines | select('match', '^' ~ sre_pod ~ '-holmes ENV .*(MM_TOKEN|MATTERMOST).*$') | list | length > 0 }}"
+  no_log: true
+
+- name: Sandboxes (when an agent runs in Deftfolk's OpenShell)
+  ansible.builtin.include_role:
+    name: openshell
+    tasks_from: probe
+  when: holmes_sandboxed or hermes_sandboxed
+
+- name: Verdict
+  vars:
+    rows: "{{ sre_ps.stdout_lines }}"
+    http_failed: "{{ sre_http.results | rejectattr('skipped', 'defined') | rejectattr('status', 'equalto', 200) | map(attribute='item.name') | list }}"
+    up_results: "{{ (sre_up.json | default({})).get('data', {}).get('result', []) }}"
+    refusals_failed: "{{ sre_obs_refusals.results | rejectattr('status', 'in', [401, 403, 405]) | map(attribute='item') | list }}"
+    public_ports: "{{ rows | map('regex_findall', '(\\S+):\\d+->') | flatten | reject('equalto', '127.0.0.1') | list }}"
+  ansible.builtin.assert:
+    that:
+      - rows | length > 0
+      - rows | reject('search', ' running ') | reject('search', '-infra |layout') | list | length == 0
+      - http_failed | length == 0
+      - up_results | length == 2 and up_results | map(attribute='value') | map('last') | unique == ['1']
+      - refusals_failed | length == 0
+      - public_ports | length == 0
+      - sre_socket_mounts | length == 0
+      - not (sre_bridge_has_model_key | bool)
+      - not (sre_holmes_has_chat_token | bool)
+      - (openshell_probe_failed | default([])) | length == 0
+    fail_msg:
+      - "containers: {{ rows }}"
+      - "unhealthy: {{ http_failed }}; scraped up: {{ up_results | map(attribute='metric.job') | list }}"
+      - "observer accepted: {{ refusals_failed }}; ports not on loopback: {{ public_ports }}; socket mounts: {{ sre_socket_mounts }}"
+      - "bridge has the model key: {{ sre_bridge_has_model_key }}; holmes has the chat token: {{ sre_holmes_has_chat_token }}"
+      - "sandbox probes failed: {{ openshell_probe_failed | default([]) }}"
+    success_msg: "deftfolk sre test: PASS (health and isolation)"

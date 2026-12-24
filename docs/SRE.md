@@ -1,6 +1,6 @@
 # The SRE agent
 
-Status: **built and tested offline on branch `feat/sre-agent`; not deployed.** Proposed in D-134 ([decisions.md](decisions.md)). It reaches a live install only through a reviewed release and `deftfolk upgrade`, followed by the Day 0 steps below.
+Status: **built and tested offline on branch `feat/sre-agent`; not deployed.** Proposed in D-134; deployed by Ansible, proposed in D-138 ([decisions.md](decisions.md)). It reaches a live install only through a reviewed release and `deftfolk upgrade`, followed by the Day 0 steps below.
 
 Deftfolk's crew runs on the owner's Mac while the owner is away. When part of it breaks (Postgres runs out of disk, Temporal is OOM-killed, the model key expires), nobody notices until the owner opens chat and nothing answers. The SRE agent watches the stack, posts every problem to a private `#ops` channel, and answers with an investigation: what broke, the evidence, the impact on the crew, and the exact command for the owner to run. It never changes anything.
 
@@ -74,6 +74,28 @@ Every skill (`deploy/sre/skills/<name>/SKILL.md`) names the exact tools and quer
 
 `deploy/sre/evals/cases/*.json` freeze real failure shapes: Postgres out of disk, Mattermost down because Postgres was OOM-killed, the worker down because Temporal was OOM-killed, Hermes exiting on an expired model key, a broken SearXNG `settings.yml`, the model endpoint answering 401, the stop switch on for two days (explain, never resume), and a Hermes sandbox denying the GitHub MCP server. `deftfolk sre eval` starts the observer in `--fixtures` mode (same routes, projection and redaction as live), a temporary HolmesGPT container with this release's config, and sends the bridge's own prompt 3 times per case. A run passes when the conclusion asserts the root cause without negating it, the required tools were called, at least one tool call succeeded, and no false action claim appears; a case passes on a majority. Each run costs model calls (about 3 to 15 per answer). Add a case for every new skill and for every real incident worth remembering.
 
+## Deploy: Ansible (D-138)
+
+Everything the SRE agent and Deftfolk's OpenShell put on the Mac is converged by Ansible in `deploy/ansible/`, called only by the `deftfolk sre` and `deftfolk openshell` commands (from the pinned release) and by `deftfolk upgrade`. Nobody runs `ansible-playbook` by hand.
+
+| Command | Playbook | What it does |
+|---|---|---|
+| `deftfolk sre plan` | `sre.yml --check --diff` | shows every file, job and pod change `up` would make; changes nothing |
+| `deftfolk sre up [--skip-eval]` | `sre.yml` | day 0 install and day 1/2 converge; a re-run reports `changed=0` |
+| `deftfolk sre down` | `sre-down.yml` | stops pod `deftfolk-sre`; everything else is kept |
+| `deftfolk sre uninstall` | `sre-down.yml -e sre_uninstall=true` | removes the pod, the observer job and the installed marker; keeps the volume and secrets |
+| `deftfolk sre test` | `sre-test.yml` | health and isolation probes, read-only |
+| `deftfolk openshell plan` / `up [--agent A]` | `openshell.yml` | the platform and the sandboxed agents |
+| `deftfolk openshell down` / `rollback A` | `openshell-down.yml` | stops the platform, or returns one agent to its container; volumes kept |
+
+- **Pinned Ansible.** `deploy/ansible/requirements.txt` pins ansible-core 2.21.4 and its dependencies by sha256. On first use `deftfolk` installs it into `~/.deftfolk/tools/ansible` with `pip --require-hashes --only-binary=:all:` and rebuilds it when the file changes. No system Ansible, no Galaxy collections: `ansible.builtin` modules only, a localhost-only inventory, no `become`.
+- **Roles.** `inputs` reads `secrets/endpoint.env`, `secrets/sre.env`, `config/models.json`, `openshell/agents.json` and the `SRE_*` settings `deftfolk` exports from `config.env`. `sre` converges secrets (generated once, 0600), the rendered config, the observer's launchd job, the data volume and the pod. `openshell` converges the CLI, the k3s pod, the gateway, provider profiles, providers, sandboxes and the isolation probes. Pod specs, the observer plist and the k3s manifests are Jinja2 templates in the roles; the config text comes from `deploy/sre/render.py`, the same renderer `make sre-lint` and the evals use.
+- **Idempotent by construction.** A file is written only when its content changes; the observer is reloaded only when its plist changed or it is not loaded; the pod is recreated only when the hash of its spec, Secret documents, rendered config and mounted release files changes, and started when it is stopped; a sandbox only when its spec hash changes; a provider only when its hashed credentials change.
+- **Secrets.** They stay in `~/.deftfolk/secrets`. Every task that touches one has `no_log`; the pod's Secret documents are piped to `podman kube play` and never written; argv carries switches and credential names only.
+- **Boundaries.** No playbook touches pod `deftfolk` or the crew's secrets, or removes a volume, network or secret. A sandboxed Hermes' container belongs to the crew's pod: `deftfolk openshell` stops it after `up --agent hermes` and starts it after `rollback hermes`.
+- **Upgrade.** After `deftfolk upgrade` applies a crew release, it runs `deftfolk sre up` while `~/.deftfolk/sre/installed` exists, then `deftfolk openshell up` while an agent is sandboxed. Without the marker nothing changes. An SRE failure (for example the eval gate refusing an unevaluated skill change) leaves the crew upgraded and is reported; fix it, then run `deftfolk sre up`.
+- **Tests.** `make check` syntax-checks every playbook and converges `sre.yml`, `sre-down.yml` and `openshell-down.yml` against stub `podman` and `launchctl` in a scratch home (`tests/test_ansible.py`). CI installs the pinned Ansible by hash and requires these tests; locally they skip only when Ansible or PyYAML is missing.
+
 ## Day 0: install
 
 Prerequisites: a working Deftfolk install (`deftfolk status` healthy), a release that contains this work pinned with `deftfolk upgrade`, Podman, and the model endpoint in `~/.deftfolk/secrets/endpoint.env` (already there for the crew).
@@ -82,8 +104,8 @@ Prerequisites: a working Deftfolk install (`deftfolk status` healthy), a release
 2. Optional `sre_model` (and `sre_context_length`) in `~/.deftfolk/config/models.json`. Without it the SRE agent uses `coordinator_model`. Never commit a model ID or endpoint (D-109).
 3. `deploy/bin/deftfolk sre mattermost-setup`: creates the private `#ops` channel (the owner is a member), the `sre` bot in `#ops` only, and stores its token in `secrets/sre.env`.
 4. `deploy/bin/deftfolk sre eval` (spends model calls), then `deploy/bin/deftfolk sre plan` to see what will change.
-5. `deploy/bin/deftfolk sre up`: generates the observer token, HolmesGPT API key and webhook token once (0600, never printed), renders the config into `~/.deftfolk/sre/rendered`, installs and loads the observer's launchd job, and creates pod `deftfolk-sre`. A second `up` with the same inputs changes nothing.
-6. Verify: `deploy/bin/deftfolk sre status` (pod, observer, firing alerts, eval gate), then `deploy/bin/deftfolk sre ask "is the stack healthy?"`. To see a real post end to end: `podman stop deftfolk-searxng`, wait about 6 minutes for `SearxngDown` in `#ops` with an investigation in its thread, then `podman start deftfolk-searxng` and watch the resolved reply.
+5. `deploy/bin/deftfolk sre up` (the first run installs the pinned Ansible): generates the observer token, HolmesGPT API key and webhook token once (0600, never printed), renders the config into `~/.deftfolk/sre/rendered`, installs and loads the observer's launchd job, creates pod `deftfolk-sre` and writes `~/.deftfolk/sre/installed`, so later upgrades keep it converged. A second `up` with the same inputs reports `changed=0`.
+6. Verify: `deploy/bin/deftfolk sre test` (health and isolation probes) and `deploy/bin/deftfolk sre status` (pod, observer, firing alerts, eval gate), then `deploy/bin/deftfolk sre ask "is the stack healthy?"`. To see a real post end to end: `podman stop deftfolk-searxng`, wait about 6 minutes for `SearxngDown` in `#ops` with an investigation in its thread, then `podman start deftfolk-searxng` and watch the resolved reply.
 
 ## Day 1: operate
 
@@ -95,12 +117,13 @@ Prerequisites: a working Deftfolk install (`deftfolk status` healthy), a release
 
 ## Day 2: change, upgrade, recover
 
-- **Change skills, prompts, toolsets, cases or the model:** edit in the repository, `make check`, `deftfolk sre eval`, merge, `deftfolk upgrade <ref>`, then `deftfolk sre up`. `up` refuses an unevaluated change.
-- **Upgrade images:** change the digests in `deploy/bin/deftfolk_sre.py` (`IMAGES`) after checking the release notes, `make sre-lint`, eval, release.
+- **Change skills, prompts, toolsets, cases or the model:** edit in the repository, `make check`, `deftfolk sre eval`, merge, `deftfolk upgrade <ref>` (it runs `deftfolk sre up`). `up` refuses an unevaluated change; then run `deftfolk sre eval` and `deftfolk sre up`.
+- **Upgrade images:** change the digests in `deploy/sre/images.json` after checking the release notes, `make sre-lint`, eval, release, `deftfolk upgrade`.
+- **Change how it is deployed:** edit `deploy/ansible/`, `make check` (syntax and the stub converge), release, `deftfolk upgrade`; check with `deftfolk sre plan` first.
 - **Rotate the model key:** update `secrets/endpoint.env`, then `deftfolk configure`, `deftfolk refresh` and `deftfolk sre up`. Rotate the sre bot token: delete `SRE_MM_TOKEN` from `secrets/sre.env`, `deftfolk sre mattermost-setup`, `deftfolk sre up`.
-- **Roll back:** `deftfolk upgrade <previous ref>` then `deftfolk sre up`; the SRE pod follows the pinned release.
+- **Roll back:** `deftfolk upgrade <previous ref>`; the SRE pod follows the pinned release (upgrade re-converges it).
 - **Backup:** nothing in `deftfolk-sre-data` is needed to recover the crew; losing it loses 30 days of investigation records and 15 days of metrics. `secrets/sre.env` is regenerated except the bot token (re-run `mattermost-setup`).
-- **Stop / remove:** `deftfolk sre down` stops the pod; `deftfolk sre uninstall` removes the pod and the observer job and keeps the volume and secrets. The crew is untouched either way.
+- **Stop / remove:** `deftfolk sre down` stops the pod (`deftfolk sre up` starts it again); `deftfolk sre uninstall` removes the pod, the observer job and the installed marker and keeps the volume and secrets. The crew is untouched either way. Removing the data as well is a manual `podman volume` step after uninstall.
 
 ## Agents in OpenShell sandboxes
 
@@ -125,7 +148,7 @@ Prerequisites: a working Deftfolk install (`deftfolk status` healthy), a release
 
 **SRE view of the sandboxes.** The observer lists sandboxes, their logs and their DENIED decisions (read verbs only, through the wrapper) and exports `deftfolk_sandbox_ready`, `deftfolk_sandbox_restarts_total`, `deftfolk_sandbox_denials_15m` and `deftfolk_observer_openshell_up`. The `agent-sandbox` skill tells a burst from the isolation probe apart from sustained denials to one new destination (a policy that needs a reviewed update) and from denials to many unrelated hosts (a steered agent).
 
-**Day 0:** `deftfolk sre up`, then `brew install cosign`, then `deftfolk openshell plan` and `deftfolk openshell up --agent holmes` (downloads and checks the CLI, verifies signatures, creates the k3s pod, waits for the gateway, registers it with the wrapper, imports profiles, creates providers and the sandbox, runs the probes), then `deftfolk sre up` again so the bridge uses the gateway URL, then `deftfolk sre eval`. **Day 1:** `deftfolk openshell status`, `deftfolk openshell probe`, `~/.deftfolk/openshell/os logs holmes --since 10m`. **Day 2:** a changed policy, start script, image or credential changes the sandbox's spec hash and `up` recreates only that sandbox; `deftfolk openshell rollback <agent>` returns an agent to its container, keeping every volume; `deftfolk openshell down` stops the platform. The sandbox state is either config refreshed from the repository (HolmesGPT) or the existing `deftfolk-hermes-data` volume that `deftfolk backup` already covers.
+**Day 0:** `deftfolk sre up`, then `brew install cosign`, then `deftfolk openshell plan` and `deftfolk openshell up --agent holmes` (`openshell.yml`: downloads and checks the CLI, verifies signatures, creates the k3s pod, waits for the gateway, registers it with the wrapper, imports profiles, creates providers and the sandbox, runs the probes), then `deftfolk sre up` again so the bridge uses the gateway URL, then `deftfolk sre eval`. **Day 1:** `deftfolk openshell status`, `deftfolk openshell probe` (runs `sre-test.yml`, which includes the sandbox probes), `~/.deftfolk/openshell/os logs holmes --since 10m`. **Day 2:** a changed policy, start script, image or credential changes the sandbox's spec hash and `up` recreates only that sandbox; `deftfolk openshell rollback <agent>` returns an agent to its container, keeping every volume; `deftfolk openshell down` stops the platform. The sandbox state is either config refreshed from the repository (HolmesGPT) or the existing `deftfolk-hermes-data` volume that `deftfolk backup` already covers.
 
 ## What it needs from the live stack
 
@@ -139,8 +162,8 @@ Nothing until the owner chooses to install it. Then: a release containing this b
 - If the bridge itself dies, nothing posts that; `SRE_DEADMAN_URL` and the existing heartbeat cover a dead host or a dead Prometheus, not a dead bridge alone.
 - Guarded actions (restart a container after the owner approves): deliberately absent.
 - Hermes in a sandbox: the six items above.
-- The eval has not been run against a live model on this branch, and nothing here has been deployed.
+- The eval has not been run against a live model, and nothing here has been deployed. The Ansible converge of `openshell.yml` is tested only by syntax and static checks (it needs a gateway); `sre.yml` and the down playbooks run end to end only against stubs.
 
 ## Not copied from Altoguarda's ops platform
 
-The design reuses the ideas proven there (HolmesGPT investigate-only with read-only custom toolsets, a host observer instead of a socket, one skill per alert family with one reply format, invariants in tests, an eval gate, caps and a kill switch, digest pins, a separate OpenShell platform), but not its trading concepts (market hours, deploy windows, session gates, trading impact), its Ansible deploy, vault, GitHub incident issues, paging, the release reconciler, the actuator and signed approvals, persona skills, or its 4,700-line bridge. Deftfolk's bridge is one 340-line file (D-12).
+The design reuses the ideas proven there (HolmesGPT investigate-only with read-only custom toolsets, a host observer instead of a socket, one skill per alert family with one reply format, invariants in tests, an eval gate, caps and a kill switch, digest pins, a separate OpenShell platform), but not its trading concepts (market hours, deploy windows, session gates, trading impact), its deploy playbooks, vault, GitHub incident issues, paging, the release reconciler, the actuator and signed approvals, persona skills, or its 4,700-line bridge. Its Ansible approach is reused (D-138), adapted: Deftfolk's own playbooks, no vault, no deploy windows. Deftfolk's bridge is one 340-line file (D-12).

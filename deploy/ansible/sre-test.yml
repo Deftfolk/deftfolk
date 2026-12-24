@@ -1,0 +1,17 @@
+# Health and isolation probes of the Deftfolk SRE agent (docs/SRE.md, D-138). Read-only: changes nothing, safe at any
+# time. Run through `deftfolk sre test`; `deftfolk sre up` does not run it (a fresh pod needs a minute to settle).
+#
+# Health      the pod and every container running; observer, Prometheus, Alertmanager and (in the pod) HolmesGPT
+#             healthy; Prometheus scrapes the bridge and the observer
+# Isolation   published ports on 127.0.0.1 only; no container mounts a container socket; the bridge never holds the
+#             model key and HolmesGPT never holds the chat token; the observer refuses a missing token and any write;
+#             when agents run in OpenShell sandboxes, the sandbox isolation probes (tasks/openshell_probe.yml)
+- name: Deftfolk SRE agent (test)
+  hosts: deftfolk
+  gather_facts: false
+  roles: [inputs]
+  tasks:
+    - name: Health and isolation probes
+      ansible.builtin.import_role:
+        name: sre
+        tasks_from: test

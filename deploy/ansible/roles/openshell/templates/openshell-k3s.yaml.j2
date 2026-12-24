@@ -1,26 +1,27 @@
-# Deftfolk's own k3s for OpenShell sandboxes (docs/SRE.md). Run by `deftfolk openshell up`, which fills ${...}
-# and plays it on the deftfolk-sandboxes network: separate from pod deftfolk, from the SRE pod, and from any
-# other project's k3s or gateway on this Mac (own pod, port, network and volume).
+{# Pod deftfolk-openshell: Deftfolk's own k3s for OpenShell sandboxes (docs/SRE.md). Rendered by the openshell role
+   (deploy/ansible/openshell.yml) and played on the deftfolk-sandboxes network. #}
+# Separate from pod deftfolk, from the SRE pod, and from any other project's k3s or gateway on this Mac (own pod,
+# port, network and volume).
 # One node, privileged (k3s runs containerd and kube-router's NetworkPolicy enforcement inside it). Inside it,
 # the Agent Sandbox controller and the OpenShell gateway are installed by k3s's own auto-deploy from files
-# rendered into ${OPENSHELL_MANIFESTS_DIR}. The gateway is published on the Mac loopback only.
+# rendered into {{ openshell_home ~ '/manifests' }}. The gateway is published on the Mac loopback only.
 apiVersion: v1
 kind: Pod
 metadata:
   name: deftfolk-openshell
   labels:
     app: deftfolk-openshell
-    deftfolk.dev/openshell-spec-sha256: "${OPENSHELL_SPEC_SHA}"
+    deftfolk.dev/openshell-spec-sha256: "{{ openshell_spec_sha | default('') }}"
 spec:
   restartPolicy: Always
   hostname: deftfolk-openshell
   containers:
     - name: k3s
-      image: ${OPENSHELL_K3S_IMAGE}
+      image: {{ openshell.k3s_image }}
       args: ["server", "--disable=traefik", "--disable=servicelb", "--disable=metrics-server",
              "--tls-san=127.0.0.1", "--write-kubeconfig-mode=600"]
       ports:
-        - {containerPort: ${OPENSHELL_GATEWAY_NODE_PORT}, hostPort: ${OPENSHELL_GATEWAY_PORT}, hostIP: 127.0.0.1}
+        - {containerPort: {{ openshell.gateway_node_port }}, hostPort: {{ openshell.gateway_port }}, hostIP: 127.0.0.1}
       securityContext:
         privileged: true
       resources:
@@ -30,35 +31,35 @@ spec:
         - {name: data, mountPath: /var/lib/rancher/k3s}
         - {name: manifests, mountPath: /var/lib/rancher/k3s/server/manifests/deftfolk, readOnly: true}
         # Served to sandboxes as admitted volumes (deploy/openshell/volumes.yaml). Host directories under
-        # ~/.deftfolk/openshell, updated in place by `deftfolk openshell up` (a bind mount follows the inode).
+        # ~/.deftfolk/openshell, refreshed by the openshell role (a bind mount follows the inode).
         - {name: holmes-config, mountPath: /var/lib/deftfolk/holmes-config, readOnly: true}
         - {name: holmes-skills, mountPath: /var/lib/deftfolk/holmes-skills, readOnly: true}
-        # begin:hermes (only when Hermes runs in a sandbox, experimental): the crew pack and the GitHub App keys,
+{% if os_where.hermes == 'sandbox' %}
         # read-only; the board and profile homes stay on the deftfolk-hermes-data volume that the Temporal
         # worker in pod deftfolk also uses.
         - {name: hermes-crew, mountPath: /var/lib/deftfolk/hermes-crew, readOnly: true}
         - {name: hermes-app-keys, mountPath: /var/lib/deftfolk/hermes-app-keys, readOnly: true}
         - {name: hermes-data, mountPath: /var/lib/deftfolk/hermes-data}
-        # end:hermes
+{% endif %}
         - {name: run, mountPath: /run}
         - {name: varrun, mountPath: /var/run}
   volumes:
     - name: data
       persistentVolumeClaim: {claimName: deftfolk-openshell-data}
     - name: manifests
-      hostPath: {path: "${OPENSHELL_MANIFESTS_DIR}", type: Directory}
+      hostPath: {path: "{{ openshell_home ~ '/manifests' }}", type: Directory}
     - name: holmes-config
-      hostPath: {path: "${OPENSHELL_DIR}/volumes/holmes-config", type: Directory}
+      hostPath: {path: "{{ openshell_home }}/volumes/holmes-config", type: Directory}
     - name: holmes-skills
-      hostPath: {path: "${OPENSHELL_DIR}/volumes/holmes-skills", type: Directory}
-    # begin:hermes
+      hostPath: {path: "{{ openshell_home }}/volumes/holmes-skills", type: Directory}
+{% if os_where.hermes == 'sandbox' %}
     - name: hermes-crew
-      hostPath: {path: "${OPENSHELL_DIR}/volumes/hermes-crew", type: Directory}
+      hostPath: {path: "{{ openshell_home }}/volumes/hermes-crew", type: Directory}
     - name: hermes-app-keys
-      hostPath: {path: "${APP_KEYS_DIR}", type: Directory}
+      hostPath: {path: "{{ secrets_dir ~ '/hermes-apps' }}", type: Directory}
     - name: hermes-data
       persistentVolumeClaim: {claimName: deftfolk-hermes-data}
-    # end:hermes
+{% endif %}
     - name: run
       emptyDir: {medium: Memory}
     - name: varrun

@@ -5,8 +5,6 @@ promtool check rules + unit tests (rules_test.yml), promtool check config, amtoo
 exporter's --config.check, each in a short-lived container with no network. Needs Podman; changes nothing in
 the stack. The scratch directory sits under ~/.cache because the Podman machine shares only the home folder.
 """
-import json
-import os
 import shutil
 import subprocess
 import sys
@@ -14,7 +12,8 @@ import tempfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE.parents[1] / "deploy" / "bin"))
+sys.path.insert(0, str(HERE))
+import render  # noqa: E402  (the same renderer as the Ansible deploy)
 
 
 def main() -> int:
@@ -22,15 +21,9 @@ def main() -> int:
     base.mkdir(exist_ok=True)
     scratch = Path(tempfile.mkdtemp(prefix="deftfolk-sre-lint-", dir=base))
     try:
-        (scratch / "config").mkdir()
-        (scratch / "secrets").mkdir()
-        (scratch / "config" / "models.json").write_text(json.dumps({"coordinator_model": "publishers/example/models/placeholder"}))
-        (scratch / "secrets" / "endpoint.env").write_text("DEFTFOLK_MODEL_BASE_URL=https://your-endpoint.example/v1\nDEFTFOLK_MODEL_API_KEY=placeholder\n")
-        os.environ["DEFTFOLK_DIR"] = str(scratch)
-        import deftfolk_sre as ds
-        ds.DIR, ds.SECRETS, ds.STATE = scratch, scratch / "secrets", scratch / "sre"
-        _, v, _ = ds.collect()
-        files, _ = ds.render(v)
+        endpoint = {"DEFTFOLK_MODEL_BASE_URL": "https://your-endpoint.example/v1", "DEFTFOLK_MODEL_API_KEY": "placeholder"}
+        generated = {k: "placeholder" for k in render.GENERATED}
+        files = render.config_files(render.values({}, generated, endpoint, holmes_sandboxed=False), "publishers/example/models/placeholder", "131072")
         out = scratch / "out"
         for rel, text in files.items():
             (out / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -41,7 +34,7 @@ def main() -> int:
         (sec / "webhook-token").write_text("placeholder")
         (sec / "deadman-url").write_text("https://example.org/ping")
         (sec / "model-key").write_text("placeholder")
-        img = ds.IMAGES
+        img = render.IMAGES
         checks = [
             ["--entrypoint", "promtool", "-v", f"{out / 'prometheus'}:/p:ro", "-w", "/p", img["SRE_PROMETHEUS_IMAGE"], "check", "rules", "rules.yml"],
             ["--entrypoint", "promtool", "-v", f"{out / 'prometheus'}:/p:ro", "-w", "/p", img["SRE_PROMETHEUS_IMAGE"], "test", "rules", "rules_test.yml"],

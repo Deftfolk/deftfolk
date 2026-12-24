@@ -12,6 +12,18 @@ ROOT = Path(__file__).resolve().parents[1]
 OSD = ROOT / "deploy" / "openshell"
 sys.path.insert(0, str(ROOT / "deploy" / "bin"))
 import deftfolk_openshell as dos  # noqa: E402
+import importlib.util  # noqa: E402
+
+ANSIBLE = ROOT / "deploy" / "ansible"
+ROLE = ANSIBLE / "roles" / "openshell"
+ROLE_TEXT = "\n".join(p.read_text() for p in sorted((ROLE / "tasks").glob("*.yml")))
+_spec = importlib.util.spec_from_file_location("deftfolk_filters", ANSIBLE / "filter_plugins" / "deftfolk.py")
+filters = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(filters)
+try:
+    import jinja2  # installed with the pinned Ansible (CI: .github/ci-requirements.txt)
+except ImportError:  # pragma: no cover
+    jinja2 = None
 
 CFG = json.loads((OSD / "openshell.json").read_text())
 DIGEST = re.compile(r"^[a-z0-9.-]+(:[0-9]+)?/[a-z0-9._/-]+(:[A-Za-z0-9._-]+)?@sha256:[0-9a-f]{64}$")
@@ -47,21 +59,21 @@ class Separation(unittest.TestCase):
         self.assertGreater(CFG["gateway_port"], 1024)
 
     def test_cli_config_is_scoped_to_the_command(self):
-        src = (ROOT / "deploy" / "bin" / "deftfolk_openshell.py").read_text()
+        src = ROLE_TEXT + (ROOT / "deploy" / "bin" / "deftfolk_openshell.py").read_text()
         self.assertIn('exec env XDG_CONFIG_HOME=', src)
         self.assertNotRegex(src, r'"\.config"|\.config/openshell"', "never the shared CLI config of other projects")
         self.assertNotRegex(src, r"os\.environ\[\"XDG_")
         self.assertIn("OPENSHELL_TELEMETRY_ENABLED=false", src)
 
     def test_k3s_publishes_the_gateway_on_loopback_only_and_mounts_no_socket(self):
-        text = (OSD / "k3s.yaml").read_text()
+        text = (ROLE / "templates" / "openshell-k3s.yaml.j2").read_text()
         self.assertEqual(re.findall(r"hostIP: ([0-9.]+)", text), ["127.0.0.1"])
         self.assertRegex(text, r"server/manifests/deftfolk, readOnly: true")
         self.assertNotRegex(text, r"podman\.sock|docker\.sock")
 
     def test_never_removes_a_volume_or_a_pod(self):
-        src = (ROOT / "deploy" / "bin" / "deftfolk_openshell.py").read_text()
-        self.assertNotRegex(src, r'"volume", "rm"|"pod", "rm"|volume rm|pod rm')
+        src = ROLE_TEXT + (ROOT / "deploy" / "bin" / "deftfolk_openshell.py").read_text()
+        self.assertNotRegex(src, r'"volume", "rm"|"pod", "rm"|volume rm|pod rm|\[podman, (pod|volume|network), rm')
 
 
 class Policies(unittest.TestCase):
@@ -103,76 +115,89 @@ class Policies(unittest.TestCase):
 
 
 class Converge(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        d = Path(self.tmp.name)
-        (d / "secrets").mkdir()
-        (d / "secrets" / "endpoint.env").write_text("DEFTFOLK_MODEL_BASE_URL=https://your-endpoint.example:8443/v1\nDEFTFOLK_MODEL_API_KEY=key-value-xyz\n")
-        (d / "secrets" / "sre.env").write_text("SRE_OBSERVER_TOKEN=observer-token-value\nSRE_HOLMES_API_KEY=holmes-api-key-value\n")
-        (d / "secrets" / "dashboard.env").write_text("HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=dash-pass-value\n")
-        for k, v in {"DIR": d, "SECRETS": d / "secrets", "HOME": d / "openshell", "CLI": d / "openshell" / "os",
-                     "AGENTS_FILE": d / "openshell" / "agents.json"}.items():
-            p = mock.patch.object(dos, k, v)
-            p.start()
-            self.addCleanup(p.stop)
+    """The openshell role (deploy/ansible/roles/openshell). End-to-end runs need a gateway; these check its text and
+    render its templates and profiles with the same filters."""
 
-    def test_create_argv_carries_names_never_values(self):
-        for agent in ("holmes", "hermes"):
-            with mock.patch.dict("os.environ", {"HERMES_IMAGE": "localhost/deftfolk-hermes:test"}):
-                spec = dos.sandbox_spec(agent)
-            argv = " ".join(dos.create_argv(spec, Path("/x/policy.yaml")))
-            for secret in ("key-value-xyz", "observer-token-value", "holmes-api-key-value", "dash-pass-value"):
-                self.assertNotIn(secret, argv, agent)
-            for k in spec["secret_env"]:
-                self.assertIn(f"--env-from {k}", argv)
+    def test_secrets_travel_as_environment_names_never_argv(self):
+        agents = (ROLE / "tasks" / "agents.yml").read_text()
+        create = agents[agents.index("- name: Create or update the providers"):agents.index("- name: Existing sandboxes")]
+        self.assertIn('environment: "{{ item.creds }}"', create)
+        self.assertIn("--credential {{ k }}", create)
+        self.assertNotRegex(create, r"--credential \{\{ k \}\}=|item\.creds\[k\]|\{\{ v \}\}")
+        sandbox = agents[agents.index("- name: Converge the agent sandboxes"):agents.index("- name: Sandboxes ready")]
+        self.assertIn('environment: "{{ item.secret_env }}"', sandbox)
+        self.assertIn("--env-from {{ k }}", sandbox)
+        self.assertNotRegex(sandbox, r"secret_env\[|secret_env\.values|--env-from \{\{ \(k")
+        for block in (create, sandbox):
+            self.assertIn("no_log: true", block)
 
-    def test_spec_hash_is_stable_and_follows_the_policy(self):
-        a, b = dos.sandbox_spec("holmes"), dos.sandbox_spec("holmes")
-        self.assertEqual(a["sha"], b["sha"])
-        with mock.patch.object(dos, "ports", return_value={**dos.ports(), "SRE_PROMETHEUS_PORT": "29702"}):
-            self.assertNotEqual(dos.sandbox_spec("holmes")["sha"], a["sha"])
+    def test_spec_hash_follows_image_policy_start_mounts_env_and_secrets(self):
+        agents = (ROLE / "tasks" / "agents.yml").read_text()
+        expr = agents[agents.index("spec_hash: >-"):agents.index("have_hash:")]
+        for part in ("item.image", "item.policy", "item.start", "item.cpu", "item.memory", "item.providers", "item.mounts", "item.env",
+                     "item.secret_env | to_json(sort_keys=true)) | hash('sha256')", "item.services"):
+            self.assertIn(part, expr)
 
     def test_llm_profile_comes_from_the_local_endpoint(self):
-        prof = dos.render_profiles()["deftfolk-llm-holmes"]
+        src = (OSD / "profiles" / "deftfolk-llm.yaml").read_text()
+        prof = filters.deftfolk_fill(src, {"PROFILE_ID": "deftfolk-llm-holmes", "LLM_ENV": "OPENAI_API_KEY", "LLM_HOST": "your-endpoint.example",
+                                           "LLM_PORT": "8443", "LLM_PATH": "/v1", "LLM_BINARIES": '["/venv/bin/python*"]'}, "profile")
         self.assertIn("host: your-endpoint.example", prof)
         self.assertIn("port: 8443", prof)
         self.assertIn('path: "/v1/chat/completions"', prof)
         self.assertIn("env_vars: [OPENAI_API_KEY]", prof)
-        self.assertNotIn("key-value-xyz", prof)
+        # Without Ansible the filter raises ValueError; with Ansible installed (CI) it wraps it in AnsibleFilterError.
+        with self.assertRaises(Exception) as missing:
+            filters.deftfolk_fill(src, {"PROFILE_ID": "x"}, "profile")
+        self.assertIn("unset values in profile", str(missing.exception))
+        agents = (ROLE / "tasks" / "agents.yml").read_text()
+        render_profiles = agents[agents.index("- name: Render the provider profiles"):agents.index("- name: Profiles the gateway has")]
+        self.assertNotIn("DEFTFOLK_MODEL_API_KEY }}", render_profiles, "a profile names the credential, never its value")
 
+    @unittest.skipUnless(jinja2, "jinja2 not installed (CI installs it)")
     def test_hermes_mounts_only_when_hermes_is_sandboxed(self):
-        manifests, pod = dos.render_platform({"holmes": "sandbox", "hermes": "pod"})
+        env = jinja2.Environment(trim_blocks=True, undefined=jinja2.StrictUndefined)
+        tpl = env.from_string((ROLE / "templates" / "openshell-k3s.yaml.j2").read_text())
+        values = {"openshell": CFG, "openshell_home": "/d/openshell", "secrets_dir": "/d/secrets", "openshell_spec_sha": "0" * 64}
+        pod = tpl.render(os_where={"holmes": "sandbox", "hermes": "pod"}, **values)
         self.assertNotIn("hermes-data", pod)
-        self.assertNotIn("volumes-hermes.yaml", manifests)
-        manifests, pod = dos.render_platform({"holmes": "sandbox", "hermes": "sandbox"})
+        pod = tpl.render(os_where={"holmes": "sandbox", "hermes": "sandbox"}, **values)
         self.assertIn("deftfolk-hermes-data", pod)
-        self.assertIn("volumes-hermes.yaml", manifests)
-        self.assertNotRegex(pod, r"\$\{[A-Z_]+\}")
+        self.assertIn(CFG["k3s_image"], pod)
+        self.assertIn("volumes-hermes.yaml", ROLE_TEXT)
+        self.assertRegex(ROLE_TEXT, r"volumes-hermes\.yaml\"\n    state: absent\n  when: os_where\.hermes != 'sandbox'")
 
     def test_hermes_is_experimental(self):
-        with self.assertRaises(SystemExit) as e:
-            dos.cmd_up("hermes")
+        with mock.patch.dict("os.environ", {"DEFTFOLK_OPENSHELL_HERMES": ""}), mock.patch.object(dos, "playbook") as play:
+            with self.assertRaises(SystemExit) as e:
+                dos.cmd_up("hermes")
         self.assertIn("experimental", str(e.exception))
+        play.assert_not_called()
+        self.assertIn("lookup('ansible.builtin.env', 'DEFTFOLK_OPENSHELL_HERMES') == 'experimental'", ROLE_TEXT, "the role refuses too")
 
     def test_isolation_probes_cover_refusals_and_allowed_paths(self):
-        t = dos.probe_targets("holmes")
-        self.assertEqual(t["unlisted_host"][0], "https://example.com/")
-        self.assertEqual({k for k, v in t.items() if v[2] == 200}, {"prometheus"})
-        self.assertIn("silence_write", t)
-        self.assertIn("mattermost", t)
-        h = dos.probe_targets("hermes")
-        self.assertEqual({k for k, v in h.items() if v[2] == 200}, {"mattermost"})
-        self.assertIn("observer", h)
+        probe = (ROLE / "tasks" / "probe.yml").read_text()
+        self.assertIn("https://example.com/", probe)
+        holmes = probe[probe.index("holmes: >-"):probe.index("hermes: >-")]
+        self.assertEqual(re.findall(r"'(\w+)': \[[^\]]*, 200\]", holmes), ["prometheus"])
+        for name in ("silence_write", "mattermost"):
+            self.assertIn(f"'{name}'", holmes)
+        hermes = probe[probe.index("hermes: >-"):probe.index("openshell_probe_python")]
+        self.assertEqual(re.findall(r"'(\w+)': \[[^\]]*, 200\]", hermes), ["mattermost"])
+        self.assertIn("'observer'", hermes)
 
     def test_rollback_keeps_volumes(self):
-        calls = []
-        with mock.patch.object(dos, "run", side_effect=lambda argv, **k: calls.append(argv) or mock.Mock(returncode=0, stdout="")):
+        calls, plays = [], []
+        with mock.patch.object(dos, "run", side_effect=lambda argv, **k: calls.append(argv) or mock.Mock(returncode=0, stdout="")), \
+                mock.patch.object(dos, "playbook", side_effect=lambda play, check=False, **extra: plays.append((play, extra))):
             dos.cmd_rollback("hermes")
+        self.assertEqual(plays, [("openshell-down.yml", {"rollback_agent": "hermes"})])
         flat = [" ".join(c) for c in calls]
         self.assertTrue(any("-type l -delete" in c for c in flat))
         self.assertFalse(any("volume rm" in c or "pod rm" in c for c in flat))
-        self.assertEqual(json.loads(dos.AGENTS_FILE.read_text())["hermes"], "pod")
+        down = (ROLE / "tasks" / "down.yml").read_text()
+        self.assertIn("combine({rollback_agent: 'pod'})", down)
+        self.assertNotRegex(down, r"volume rm|\[podman, volume")
 
 
 if __name__ == "__main__":

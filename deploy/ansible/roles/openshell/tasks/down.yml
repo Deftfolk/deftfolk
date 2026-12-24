@@ -1,0 +1,51 @@
+# Role openshell, down (openshell-down.yml). Volumes are always kept; no task removes a volume.
+#   default            pod deftfolk-openshell stopped (sandboxes stop with it and come back with `deftfolk openshell up`)
+#   -e rollback_agent  that agent's sandbox deleted and the agent marked `pod` in agents.json; its state volumes are
+#                      kept. `deftfolk openshell rollback` then brings the agent back in its container (the crew's
+#                      Hermes container is pod `deftfolk`'s, which this role never touches).
+- name: A known agent
+  ansible.builtin.assert:
+    that: rollback_agent in [''] + (openshell.agents.keys() | list)
+    fail_msg: "rollback_agent must be one of {{ openshell.agents.keys() | list }}"
+    quiet: true
+
+- name: The CLI
+  ansible.builtin.stat:
+    path: "{{ openshell_cli }}"
+  register: os_cli
+  when: rollback_agent | length > 0
+
+- name: The agent's sandbox
+  ansible.builtin.command:
+    argv: ["{{ openshell_cli }}", sandbox, get, "{{ rollback_agent }}"]
+  register: os_rollback_have
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: rollback_agent | length > 0 and os_cli.stat.exists
+
+- name: Delete the agent's sandbox (its state volumes are kept)
+  ansible.builtin.command:
+    argv: ["{{ openshell_cli }}", sandbox, delete, "{{ rollback_agent }}"]
+  when: rollback_agent | length > 0 and os_cli.stat.exists and os_rollback_have.rc == 0
+
+- name: The agent runs in its container again (agents.json)
+  ansible.builtin.copy:
+    dest: "{{ openshell_agents_file }}"
+    content: "{{ agents_where | combine({rollback_agent: 'pod'}) | to_nice_json(indent=1, sort_keys=true) }}\n"
+    mode: "0644"
+  when: rollback_agent | length > 0
+
+- name: The k3s pod
+  ansible.builtin.command:
+    argv: [podman, pod, inspect, "{{ openshell.pod }}", --format, "{{ '{{.State}}' }}"]
+  register: os_pod_inspect
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: rollback_agent | length == 0
+
+- name: Stop pod deftfolk-openshell (volumes kept)
+  ansible.builtin.command:
+    argv: [podman, pod, stop, "{{ openshell.pod }}"]
+  when: rollback_agent | length == 0 and os_pod_inspect.rc == 0 and os_pod_inspect.stdout | trim not in ['Exited', 'Stopped', 'Created']
