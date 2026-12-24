@@ -647,7 +647,7 @@ class RiskRouting(unittest.TestCase):
         self.assertIn("is a `Design:` card, even when it sounds small, if it brings any of these:", rule)
         self.assertIn("With none of them, a bug fix with an obvious fix, a routine change (a typo, docs,", rule)
         self.assertIn("is a `Spec:` card, never a `Design:` card", rule)
-        self.assertIn("When unsure between `Spec:` and `Design:`, use `Design:`", rule)
+        self.assertIn("With a clear goal, when unsure between `Spec:` and `Design:`, use `Design:`", rule)
         self.assertIn('| something to build or fix ("add X", "fix Y") with no risk signal (below) | `Spec: <short title>` |',
                       self.conversation)
         self.assertIn("or something to build or fix with a risk signal (below) | `Design: <short title>` |", self.conversation)
@@ -707,6 +707,42 @@ class RiskRouting(unittest.TestCase):
         for provider in re.findall(r"openai:chat:\S+", suite):
             self.assertTrue(provider.startswith("openai:chat:{{model_prefix}}"), provider)
         self.assertRegex((ROOT / "Makefile").read_text(), r"(?m)^EVAL_SUITES \?=.*\brouting\b")
+
+
+class ChiefFacts(unittest.TestCase):
+    """D-151, live B2 findings: a request with no goal gets a question, not a Design card (S-006); delivery status comes
+    from the Deliver card's situation and GitHub, never memory (S-009); only connected repositories are reported, and
+    no permission limit is claimed beyond the App's real permissions."""
+
+    def setUp(self):
+        self.conversation = (CREW / "skills" / "chief-of-staff" / "conversation" / "SKILL.md").read_text(encoding="utf-8")
+
+    def test_no_clear_goal_no_card(self):
+        rule = self.conversation.split("**Risk signals.**", 1)[1].split("3. **Break it down.**", 1)[0]
+        self.assertIn("**No clear goal, no card** (D-151)", rule)
+        self.assertIn("gets one question in chat with two or three concrete options for the goal", rule)
+        self.assertNotIn("leaves its goal unclear", self.conversation, "an unclear goal is no longer a Design card")
+        self.assertIn('| "make it better" | no card: one question with two or three concrete goals |', self.conversation)
+        self.assertIn("No clear goal: asks with options, creates no card", (ROOT / "evals" / "routing.yaml").read_text())
+
+    def test_delivery_status_comes_from_the_card_and_github(self):
+        status = self.conversation.split("## Questions about status", 1)[1].split("## Requests for work", 1)[0]
+        self.assertIn("newest `Situation (written by the delivery workflow):` comment", status)
+        self.assertIn("never from memory, earlier chat or the card's block reason", status)
+        self.assertIn("GitHub wins", status)
+        # the wording the skill reads is the wording the activity writes
+        self.assertIn('f"{kind} (written by the delivery workflow): "', (CREW / "process" / "activities.py").read_text())
+
+    def test_only_connected_repositories(self):
+        self.assertIn("**Only connected repositories** (D-151)", self.conversation)
+        self.assertIn("Never list a repository because your App can see it or you remember it", self.conversation)
+
+    def test_permissions_stated_match_the_app(self):
+        app = json.loads((CREW / "apps.json").read_text())["chief-of-staff"]
+        stated = dict(re.findall(r"`(\w+): (read|write)`", self.conversation.split("Never claim a permission limit", 1)[1].split("\n", 1)[0]))
+        self.assertEqual(stated, app, "the skill's permission facts follow crew/apps.json")
+        tools = json.loads((CREW / "hermes" / "profiles.json").read_text())["profiles"]["chief-of-staff"]["github_tools"]
+        self.assertFalse({"issue_write", "add_labels", "remove_labels"} & set(tools), "no label tool, as the skill says")
 
 
 class ChiefConversationRules(unittest.TestCase):

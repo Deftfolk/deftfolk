@@ -246,6 +246,25 @@ class Watchlist(unittest.TestCase):
     def test_no_watchlist(self):
         self.assertEqual(capture(_without("hq/upstreams.md")), "SCOUT none: no project in a merged hq/upstreams.md\n")
 
+    def test_the_weekly_job_wakes_only_when_product_has_work(self):  # D-151: the script gates the run, no monitor
+        def wake(world, argv=()):
+            with tempfile.TemporaryDirectory() as home, mock.patch.object(subprocess, "run", world), \
+                    mock.patch.dict("os.environ", {**ENV, "HERMES_HOME": home}), mock.patch.object(pf, "TOKEN", None), \
+                    redirect_stdout(io.StringIO()):
+                return uf.main(list(argv), now=NOW)
+        self.assertTrue(wake(World()), "a project to scout")
+        self.assertFalse(wake(_without("hq/upstreams.md")), "SCOUT none needs nobody")
+        declined = f"## {UP}\n- Fork: owner/proj\n- Why I use it: I run it\n- Profile: {upstream_path(UP)}\n"
+        self.assertFalse(wake(World(files={"hq/upstreams.md": declined, upstream_path(UP): "Recommendation: no"})),
+                         "a profile that does not recommend contributing needs nobody")
+        self.assertTrue(wake(chaos(KINDS[0])), "an unreadable watchlist is said")
+        self.assertIsNone(wake(World(), [UP]), "a manual run gates nothing")
+        out = io.StringIO()
+        with redirect_stdout(out):
+            uf.spend_gate(False)
+            uf.spend_gate(None)
+        self.assertEqual(out.getvalue(), '{"wakeAgent": false}\n')
+
     def test_assess_lists_only_triage_upstream_cards(self):
         board = [{"id": "c1", "title": f"Upstream: {UP}", "status": "triage", "assignee": "pm"},
                  {"id": "c2", "title": f"Upstream: {UP}", "status": "done", "assignee": "pm"},
@@ -381,8 +400,8 @@ class Wiring(unittest.TestCase):
 
     def test_jobs(self):
         scout, assess = self.jobs["upstream-scout"], self.jobs["upstream-assess"]
-        self.assertEqual((scout["schedule"], scout["monitor_script"], scout["script"], scout["skills"]),
-                         ("0 9 * * 1", "upstream_facts.py", "spend_gate.py", ["scout-issues"]))
+        self.assertEqual((scout["schedule"], scout.get("monitor_script"), scout["script"], scout["skills"]),
+                         ("0 9 * * 1", None, "upstream_facts.py", ["scout-issues"]), "D-151: the script gates the run")
         self.assertEqual((assess.get("monitor_script"), assess["script"], assess["skills"], assess.get("no_agent")),
                          (None, "upstream_assess.py", [], True), "D-145: the hand-over runs no model")
         for job in (scout, assess):

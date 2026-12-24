@@ -231,12 +231,14 @@ class Activities:
 
     @activity.defn(name="finish_card")
     def finish_card(self, card: str, url: str, reason: str) -> None:
+        """The delivery ended: merged (`url`), or closed for `reason` (closed without a merge, or proposed upstream,
+        D-132). D-151: a closed delivery's card is archived with the reason, never blocked: a parked card is already
+        blocked, and Hermes refuses to block a blocked, triage or todo card, so the close looped on "cannot block"
+        (live #43 to #45). Nothing on a closed delivery waits for the owner; GitHub records the close."""
         if url:
             self.board.complete(card, url)
-        elif reason == "proposed upstream":  # D-132: done, but no merge in the fork can satisfy the PR contract
-            self.board.archive(card, reason)
         else:
-            self.board.block(card, reason)
+            self.board.close(card, reason)
 
     @activity.defn(name="open_requests")
     def open_requests(self) -> list:
@@ -255,11 +257,14 @@ class Activities:
             f"- {r['step'][:80]} | {r['owner']} | {r['state']} | {' '.join(r['links']) or '-'}" for r in rows))
 
     @activity.defn(name="note_delivery")
-    def note_delivery(self, card: str, text: str) -> None:
-        """D-147: one line on a delivery's tracking card, the ordering ledger: why the issue waits for another, or
-        that it no longer does. Fixed wording from the rules; refs and validated paths only."""
+    def note_delivery(self, card: str, text: str, kind: str = "Order") -> None:
+        """One line on a delivery's tracking card. D-147 "Order": why the issue waits for another, or that it no longer
+        does. D-151 "Situation": the delivery's latest situation, noted on each change; the Chief of staff answers
+        status from the newest one. Fixed wording from the workflow; refs and validated paths only."""
         self.running()
-        self.board.comment(card, "Order (written by the delivery workflow): " + " ".join(text.split())[:300])
+        if kind not in ("Order", "Situation"):
+            raise refuse(f"unknown delivery note {kind!r}")
+        self.board.comment(card, f"{kind} (written by the delivery workflow): " + " ".join(text.split())[:300])
 
     @activity.defn(name="done_draft_cards")
     def done_draft_cards(self) -> list:
@@ -440,6 +445,9 @@ class HermesBoard:
             raise RuntimeError(f"board: {r.stderr.strip()[:200]}")
         return r.stdout
 
+    CLAIMABLE = ("ready", "running")  # statuses a Hermes worker can be spawned on
+    PARKED = "parked by the delivery workflow; its latest situation is in the comments"
+
     def ensure(self, repo, issue):
         """The one open `Deliver <repo>#<n>` card: the oldest open card with that exact title is adopted (the old loop
         created them without the idempotency key) and any others are completed as duplicates."""
@@ -453,15 +461,25 @@ class HermesBoard:
                     self.hermes("complete", str(extra["id"]), "--result", f"Duplicate of {card}; the delivery workflow tracks that card.")
                 except RuntimeError:  # its completion contract wants a merged pull request: archive it instead
                     self.hermes("archive", str(extra["id"]))
-        else:
+        else:  # D-151: created parked, so no worker is ever spawned on it (live: Chief runs 62, 64 and 65 between
+            # a `ready` create and the block after it)
             out = json.loads(self.hermes(
                 "create", title, "--assignee", "chief-of-staff",  # no completion contract: GitHub's merge decides (D-135)
-                "--idempotency-key", f"deliver-{repo}-{issue}", "--json",
-                "--body", f"Tracking card for {repo}#{issue}. The delivery workflow completes it when the pull request is merged."))
-            card, status = str(out.get("id") or out.get("task", {}).get("id")), None
-        if status != "blocked":
-            self.hermes("block", card, "waiting for the engineer pull request", "--kind", "dependency")
+                "--idempotency-key", f"deliver-{repo}-{issue}", "--initial-status", "blocked", "--json",
+                "--body", f"Tracking card for {repo}#{issue}. The delivery workflow completes it when the pull request is "
+                          "merged, and notes each change of the delivery's situation as a comment."))
+            card, status = str(out.get("id") or out.get("task", {}).get("id")), "blocked"
+        if status in self.CLAIMABLE:  # an adopted card a worker could claim; blocked, triage and todo stay as they are
+            try:
+                self.hermes("block", card, self.PARKED, "--kind", "dependency")
+            except RuntimeError:
+                if self.status(card) in self.CLAIMABLE:
+                    raise  # still claimable: a real failure, retried
         return card
+
+    def status(self, card):
+        shown = json.loads(self.hermes("show", card, "--json"))
+        return shown.get("task", shown).get("status", "")
 
     def create(self, title, assignee, skill, body, key):
         """A persona card, once per idempotency key (D-132). Returns its id."""
@@ -474,9 +492,23 @@ class HermesBoard:
         return any(t.get("title") == title and epoch_iso(t.get("created_at")) >= since
                    for t in json.loads(self.hermes("list", "--status", "done", "--json")))
 
-    def archive(self, card, reason):
-        self.hermes("comment", card, f"Finished: {reason}.")
-        self.hermes("archive", card)
+    def close(self, card, reason):
+        """D-151: a closed delivery's card, archived with its reason (Hermes archives from any state). A refusal is
+        never retried: an archived, done or deleted card is the end. Only the board being unreadable, or the card still
+        open after the archive, raises; the workflow tries again next poll."""
+        for args in (("comment", card, f"Finished: {reason}."), ("archive", card)):
+            try:
+                self.hermes(*args)
+            except RuntimeError:
+                pass  # already archived (no comment, no second archive) is checked below
+        try:
+            status = self.status(card)
+        except RuntimeError as e:
+            if "no such task" in str(e).lower():
+                return  # deleted: nothing left to finish
+            raise
+        if status not in ("archived", "done"):
+            raise RuntimeError(f"board: card {card} is still {status} after archiving")
 
     def complete(self, card, url):
         """GitHub is the authority on completion (D-135): the owner merged `url`. A card created with Hermes's PR
@@ -490,9 +522,6 @@ class HermesBoard:
                 self.hermes("archive", card)
             except RuntimeError:
                 pass  # already archived or gone: the merge on GitHub is what counts
-
-    def block(self, card, reason):
-        self.hermes("block", card, reason, "--kind", "needs_input")
 
     def done(self, prefixes):
         return [str(c["id"]) for c in json.loads(self.hermes("list", "--status", "done", "--json"))

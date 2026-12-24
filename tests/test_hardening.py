@@ -141,6 +141,11 @@ class World:
         return done(args, json.dumps(value))
 
 
+def feedback_main(**kw):
+    """The feedback job's lists with the pm allowed to spend; the gate itself is tested in tests/test_jobs.py."""
+    return feedback_state.main(allowed=lambda: True, **kw)
+
+
 def capture(fn, world, *a, **kw):
     out = io.StringIO()
     with tempfile.TemporaryDirectory() as home, mock.patch.object(subprocess, "run", world), \
@@ -192,11 +197,11 @@ class Injection(unittest.TestCase):
         self.same_shape(lambda w: capture(brief_state.main, w, now=NOW.timestamp()), ds.quoted)
 
     def test_pm_facts(self):
-        self.same_shape(lambda w: capture(feedback_state.main, w, now=NOW), lambda t: pf.title({"title": t}))
+        self.same_shape(lambda w: capture(feedback_main, w, now=NOW), lambda t: pf.title({"title": t}))
         self.same_shape(lambda w: capture(weekly_state.main, w, now=NOW), lambda t: pf.title({"title": t}))
 
     def test_ideas_and_options_ignore_hostile_text(self):  # D-120 lines under the same rule
-        out = capture(feedback_state.main, World(), now=NOW)
+        out = capture(feedback_main, World(), now=NOW)
         self.assertIn(f"IDEAS 2 waiting\nidea repo={REPO} issue=8 title=\"T\"\n"
                       f"idea-untrusted repo={REPO} issue=9 edited_by=deftfolk-pm title=\"T\"", out)
         benign = posts.render({"situation": "failed", "title": ds.quoted("T"), "last_run": "u", "runs": 2})
@@ -217,7 +222,7 @@ class Injection(unittest.TestCase):
                 self.assertEqual(decoded, " ".join(payload.split())[:70], "the text is kept, only normalised")
 
     def test_no_script_reads_comments(self):  # comment injection cannot reach the facts: they never read comments
-        for run in (lambda w: delivery(w), lambda w: capture(brief_state.main, w), lambda w: capture(feedback_state.main, w),
+        for run in (lambda w: delivery(w), lambda w: capture(brief_state.main, w), lambda w: capture(feedback_main, w),
                     lambda w: capture(weekly_state.main, w, now=NOW), lambda w: capture(activity_feed.main, w)):
             w = World()
             run(w)
@@ -234,7 +239,7 @@ class Injection(unittest.TestCase):
     def test_only_the_owners_hq_issue_is_hidden(self):
         w = World()
         w.feedback["title"] = pf.HQ_TITLE
-        self.assertIn("issue=6 author=alice", capture(feedback_state.main, w, now=NOW))
+        self.assertIn("issue=6 author=alice", capture(feedback_main, w, now=NOW))
         self.assertIn("/issues/6", capture(weekly_state.main, w, now=NOW))
 
 
@@ -719,6 +724,38 @@ class EvidenceWorkflows(unittest.TestCase):
                         self.assertEqual(got[key], want[key], f"{lock.name}: recompile it with gh aw compile ({key})")
 
 
+class RunConcurrency(unittest.TestCase):
+    """D-151: gh-aw's default workflow-level concurrency group is keyed on the ref with cancel-in-progress, so every
+    dispatch on the default branch shared one group: a re-review of one pull request cancelled another's (sandbox,
+    2026-12-22), and a second Engineer dispatch would cancel a running one. The sources key the group on the work item."""
+
+    @staticmethod
+    def workflow_concurrency(text):
+        m = re.search(r"^concurrency:\n((?:[ \t]+\S.*\n)+)", text, re.M)
+        return m.group(1) if m else ""
+
+    def test_engineer_runs_are_grouped_by_issue_and_never_cancelled(self):
+        for path in [CREW / "workflows/engineer.md", ROOT / ".github/workflows/engineer.md",
+                     ROOT / ".github/workflows/engineer.lock.yml"]:
+            if not path.exists():
+                continue
+            with self.subTest(path.name):
+                block = self.workflow_concurrency(path.read_text())
+                self.assertRegex(block, r"group: \"?gh-aw-\$\{\{ github\.workflow \}\}-issue-\$\{\{ inputs\.issue_number \}\}")
+                self.assertIn("cancel-in-progress: false", block)
+                self.assertNotIn("github.ref", block)
+
+    def test_reviewer_runs_are_grouped_by_pull_request(self):
+        for path in [CREW / "workflows/reviewer.md", ROOT / ".github/workflows/reviewer.md",
+                     ROOT / ".github/workflows/reviewer.lock.yml"]:
+            if not path.exists():
+                continue
+            with self.subTest(path.name):
+                block = self.workflow_concurrency(path.read_text())
+                self.assertIn("-pr-${{ github.event.pull_request.number || inputs.pull_request_number }}", block)
+                self.assertNotIn("github.ref", block)
+
+
 def chaos(kind):
     """A subprocess.run that fails every GitHub read in one way; the board reads fine."""
     def run(args, **kw):
@@ -780,7 +817,7 @@ class Chaos(unittest.TestCase):
     def test_pm_jobs_report_unavailable(self):
         for kind in KINDS:
             with self.subTest(kind=kind):
-                out = capture(feedback_state.main, chaos(kind))
+                out = capture(feedback_main, chaos(kind))
                 self.assertTrue(out.startswith("FEEDBACK unavailable"), out)
                 self.assertNotIn("FEEDBACK none", out)
                 self.assertNotIn(FAKE_TOKEN, out)

@@ -46,7 +46,12 @@ models:
   providers:
     openai:
       models: {{ghaw_model_costs}}
+# D-151: one group per pull request, for pushes and re-review dispatches alike. gh-aw's default keyed dispatches on
+# the ref, so re-reviewing one pull request cancelled the re-review of another (sandbox, 2026-12-22). A newer run for
+# the same pull request still replaces an older one: its verdict would be for a stale head.
 concurrency:
+  group: gh-aw-${{ github.workflow }}-pr-${{ github.event.pull_request.number || inputs.pull_request_number }}
+  cancel-in-progress: true
   job-discriminator: ${{ github.run_id }}
 tools:
   github:
