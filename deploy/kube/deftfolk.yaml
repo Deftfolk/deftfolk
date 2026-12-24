@@ -141,7 +141,9 @@ spec:
       resources: {limits: {memory: 512Mi}}
       volumeMounts:
         - {name: hermes-data, mountPath: /opt/data}
-        - {name: app-keys, mountPath: /run/deftfolk, readOnly: true}
+        # Only the Chief of staff's key: the worker dispatches as that App and needs no other (D-135; the Engineer and
+        # Release keys can write repository contents).
+        - {name: chief-key, mountPath: /run/deftfolk/chief-of-staff.pem, readOnly: true}
         - {name: app-ids, mountPath: /run/deftfolk-apps, readOnly: true}
         - {name: stop-switch, mountPath: /run/deftfolk-switch, readOnly: true}
         - {name: process, mountPath: /opt/deftfolk/process, readOnly: true}
@@ -169,6 +171,8 @@ spec:
       persistentVolumeClaim: {claimName: deftfolk-hermes-data}
     - name: app-keys
       hostPath: {path: ${APP_KEYS_DIR}, type: Directory}
+    - name: chief-key
+      hostPath: {path: ${APP_KEYS_DIR}/chief-of-staff.pem, type: File}
     - name: soul-chief-of-staff
       hostPath: {path: ${CREW_DIR}/personas/chief-of-staff/SOUL.md, type: File}
     - name: skills-chief-of-staff
