@@ -297,7 +297,9 @@ cmd_restore() {  # AT-16: restore the latest snapshot; Hermes restarts with mess
   fi
   podman restart "$POD-hermes" "$POD-mattermost" "$POD-worker" >/dev/null
   if stopped; then podman stop "$POD-hermes" "$POD-worker" >/dev/null; echo "deftfolk: stop switch is on; Hermes and the worker kept stopped"; fi
-  echo "deftfolk: restored. Messaging and routines are paused; run 'deftfolk configure' to reconnect the bots."
+  # D-140: 'configure' reconnects the bots and resumes every recurring job of the pinned crew pack (the import paused
+  # them, D-85); it refuses while the stop switch is on. Until then 'heartbeat' warns about each paused job.
+  echo "deftfolk: restored. Messaging and routines are paused; run 'deftfolk configure' to reconnect the bots and resume the crew's jobs."
 }
 
 cmd_expose() {  # D-88: private HTTPS for Mattermost on the owner's tailnet only. Never funnel.
@@ -312,13 +314,16 @@ cmd_heartbeat() {  # off-machine health check: ping only when the stack is healt
   load
   local ok=1
   [ -f "$CREW_DIR/hermes/profiles.json" ] || { echo "deftfolk: $NO_PIN" >&2; ok=0; }  # M3: nothing pinned is not healthy
-  local want="postgres mattermost temporal hermes worker" pod_ok="Running"
-  if stopped; then want="postgres mattermost temporal"; pod_ok="Degraded"; fi  # stopped on purpose (Hermes down) is not a failure
+  local want="postgres mattermost temporal temporal-ui hermes worker" pod_ok="Running"
+  if stopped; then want="postgres mattermost temporal temporal-ui"; pod_ok="Degraded"; fi  # stopped on purpose (Hermes down) is not a failure
   if hermes_sandboxed; then want="${want/hermes /}"; pod_ok="Degraded"; fi  # its container is stopped on purpose (docs/SRE.md)
   [ "$(podman pod ps --filter "name=^$POD\$" --format '{{.Status}}')" = "$pod_ok" ] || ok=0
   for c in $want; do podman ps --filter "name=^$POD-$c\$" --format '{{.Names}}' | grep -q . || ok=0; done
   curl -sf -o /dev/null "http://127.0.0.1:$MM_HOST_PORT/api/v4/system/ping" || ok=0
   if [ "$ok" = 1 ]; then
+    # D-140: a pack job left paused (after a restore, or by hand) is a warning, not ill health; skipped while stopped
+    # (only when the Hermes container is expected up: not stopped, not moved to a sandbox)
+    if ! stopped && [[ " $want " == *" hermes "* ]]; then CREW_DIR="$CREW_DIR" python3 "$REPO/deploy/bin/deftfolk_configure.py" check-jobs || true; fi
     [ -n "${HEARTBEAT_URL:-}" ] && curl -fsS -m 10 -o /dev/null "$HEARTBEAT_URL"
     if stopped; then echo "deftfolk: healthy (stop switch on since $(cat "$STOP_FILE"))"; else echo "deftfolk: healthy"; fi
   else

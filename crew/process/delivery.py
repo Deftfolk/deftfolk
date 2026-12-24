@@ -13,7 +13,7 @@ from datetime import datetime, timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
-from temporalio.exceptions import ActivityError, WorkflowAlreadyStartedError
+from temporalio.exceptions import ActivityError, ChildWorkflowError, WorkflowAlreadyStartedError
 
 with workflow.unsafe.imports_passed_through():
     from draft_path import Rejected, route
@@ -28,6 +28,7 @@ D129 = "d129-reminders-supervisor-daily-runs"
 D132 = "d132-upstream-contributions"  # explainer cards in forks, the office's contributions section
 D133 = "d133-draft-proposed-only-with-its-pull-request"  # the draft outbox waits for the run and checks the PR
 D135 = "d135-review-outcomes"  # passed, changes requested, insufficient evidence, unavailable and no spec told apart
+D140 = "d140-office-isolation"  # drafts beside the office, sections guarded and reported once, short office posts
 DAY = 288  # polls of 5 minutes: each long-lived run continues as new about once a day
 DRAFT_POLL = timedelta(seconds=30)  # D-133: how often the draft outbox looks at its propose-draft run
 DRAFT_WAIT = 40  # polls (20 minutes) for one propose-draft run to finish; the job itself times out after 5
@@ -39,6 +40,25 @@ ACT = dict(start_to_close_timeout=timedelta(minutes=3), schedule_to_close_timeou
            retry_policy=RetryPolicy(initial_interval=timedelta(seconds=10), maximum_interval=timedelta(minutes=5),
                                     non_retryable_error_types=["NotApproved"]))
 NUDGE = dict(ACT, schedule_to_close_timeout=timedelta(minutes=10))  # a reminder held by the stop switch is dropped
+# D-140: the office's own posts give up after two minutes and are tried again next poll, so chat being down or the stop
+# switch never holds back the sections after them (a new approval waits at most one poll).
+OFFICE_ACT = dict(ACT, schedule_to_close_timeout=timedelta(minutes=2))
+
+
+async def say(name: str, args: list, options: dict = ACT) -> bool:
+    """A post (`tell_owner`, `tell_crew`) whose lasting failure, chat down or the stop switch on, is reported to the
+    caller instead of failing the workflow (D-140, F-1). Returns whether it was posted."""
+    try:
+        await workflow.execute_activity(name, args=args, **options)
+        return True
+    except ActivityError:
+        return False
+
+
+def run_of(outcome) -> int | None:
+    """The GitHub run id a dispatch returned (`dispatched:<id>`, `already started:<id>`), when GitHub gave one (B-3)."""
+    tail = outcome.rpartition(":")[2] if isinstance(outcome, str) and ":" in outcome else ""
+    return int(tail) if tail.isdigit() else None
 
 
 def reminder_id(*parts) -> str:
@@ -189,8 +209,11 @@ class DeliveryWorkflow:
 
     async def dispatch(self, state, facts, args):
         at = iso(workflow.now())
+        # B-3: runs of the same name already visible now can never be this dispatch's run (a stale run, clock skew)
+        pool = facts.get("reviews", []) if args["mode"] == "review" else facts.get("runs", [])
+        seen = [r["id"] for r in pool if r.get("id") and r.get("mode", "review") == args["mode"] and r.get("pr") == args["pr"]]
         request = {"repo": facts["repo"], "issue": facts["issue"], "mode": args["mode"], "pr": args["pr"],
-                   "ref": facts["default_branch"], "approved_at": state["approved_at"], "at": at}
+                   "ref": facts["default_branch"], "approved_at": state["approved_at"], "at": at, "seen": seen}
         try:
             outcome = await workflow.execute_activity("dispatch", request, **ACT)
         except ActivityError as e:  # not approved any more, or the office is stopped: decide again next poll
@@ -211,6 +234,11 @@ class DeliveryWorkflow:
             state["fix"][n] = state["fix"].get(n, 0) + 1
         state["pending"] = {"mode": args["mode"], "pr": args["pr"], "at": at,
                             "head": facts["pr"]["head"] if args["mode"] in ("fix", "supersede") else None}
+        run = run_of(outcome)
+        if run:  # B-3: the run GitHub created for this dispatch, matched by id (rules.decide)
+            state["pending"]["run_id"] = run
+        elif seen:
+            state["pending"]["seen"] = seen
         self.status = f"dispatched {args['mode']}"
 
 
@@ -246,7 +274,7 @@ class DraftWorkflow:
             return "over-budget"
         if workflow.patched(D133):
             return await self.confirm(card_id, card, routed, first_at)
-        await workflow.execute_activity("tell_crew", args=[f"Draft proposed for {routed.path}", routed.title], **ACT)
+        await say("tell_crew", [f"Draft proposed for {routed.path}", routed.title])  # D-140: a lost feed line is not a failure
         return "proposed"
 
     async def confirm(self, card_id, card, routed, first_at) -> str:
@@ -263,7 +291,7 @@ class DraftWorkflow:
             except ActivityError:
                 return "unavailable"
             if seen["pr"]:
-                await workflow.execute_activity("tell_crew", args=[f"Draft proposed for {routed.path}", routed.title], **ACT)
+                await say("tell_crew", [f"Draft proposed for {routed.path}", routed.title])  # D-140: never fails the draft
                 return "proposed"
             polls += 1
             current = seen["runs"][skip:]
@@ -279,11 +307,12 @@ class DraftWorkflow:
             if running or retried or len(seen["runs"]) >= 2:  # never a run beside a live one, never a third run
                 why += "" if running else " twice"  # the one retry is spent
                 last = current[-1]["url"] if current else (seen["runs"][-1]["url"] if seen["runs"] else "")
-                await workflow.execute_activity("tell_owner", {
-                    "situation": "draft-failed", "title": json.dumps(card["title"]), "path": routed.path, "why": why,
-                    "last_run": last, "key": card_id}, **ACT)
-                await workflow.execute_activity("tell_crew", args=[f"Draft not proposed (the propose-draft run {why})",
-                                                                   card["title"]], **ACT)
+                if not await say("tell_owner", [{
+                        "situation": "draft-failed", "title": json.dumps(card["title"]), "path": routed.path, "why": why,
+                        "last_run": last, "key": card_id}]):
+                    return "unavailable"  # D-140 (F-1): stopped or chat down; the office tries the draft again next
+                    # poll, and the runs since `first_at` on GitHub keep it from dispatching a third
+                await say("tell_crew", [f"Draft not proposed (the propose-draft run {why})", card["title"]])
                 return "failed"
             skip, polls, grace, retried = len(seen["runs"]), 0, False, True
             try:  # the one retry, idempotent by its own dispatch time
@@ -301,6 +330,7 @@ class RequestWorkflow:
 
     def __init__(self):
         self.rows: list = []
+        self.noted: list = []  # the rows last written to the parent card
 
     @workflow.query
     def ledger(self) -> list:
@@ -317,14 +347,17 @@ class RequestWorkflow:
             if request:
                 rows = [{"step": c["title"], "owner": c.get("assignee") or "", "state": c["status"], "links": c.get("links", [])}
                         for c in request["children"]]
-                if rows != self.rows:
+                if rows != self.noted:
                     self.rows = rows
-                    await workflow.execute_activity("note_card", args=[card_id, rows], **ACT)
+                    try:  # D-140: the board down for an hour is noted again next poll, never a failed ledger
+                        await workflow.execute_activity("note_card", args=[card_id, rows], **ACT)
+                        self.noted = rows
+                    except ActivityError:
+                        pass
                 if request["status"] in ("done", "archived"):
                     return "closed"
                 if rows and not told and all(r["state"] in ("done", "archived") for r in rows):
-                    await workflow.execute_activity("tell_crew", args=["Request ready: every step is done", request["title"]], **ACT)
-                    told = True
+                    told = await say("tell_crew", ["Request ready: every step is done", request["title"]])  # D-140
             await workflow.sleep(POLL)
         workflow.continue_as_new(card_id)
 
@@ -475,24 +508,60 @@ class ContributionWorkflow:
 @workflow.defn
 class OfficeWorkflow:
     """The starter: every poll, start a delivery for each newly labelled issue, announce new specs once (V2), and
-    turn newly completed draft cards into draft workflows. Its memory is carried across continue-as-new."""
+    turn newly completed draft cards into draft workflows. Its memory is carried across continue-as-new.
+
+    D-140 (B-1): nothing one section does can fail or hold the office. Drafts run beside it as abandoned child
+    workflows whose outcome is read on a later poll; every section is guarded, and a failing one is said once on #crew
+    and tried again every poll; the office's own posts give up after two minutes. Runs started on older code keep the
+    old path until they continue as new."""
+
+    def __init__(self):
+        self.isolated = False
+        self.drafting = {}  # card id: the handle of its running DraftWorkflow, started by this run (D-140)
 
     @workflow.run
     async def run(self, repos: list, owner: str, memory: dict | None = None) -> None:
         memory = memory or {"started": [], "announced": [], "drafted": [], "trying": {}, "requests": [], "primed": False}
-        for _ in range(200):
+        self.isolated = workflow.patched(D140)
+        polls = 0
+        while True:
             sections = [self.deliveries, self.specs, self.requests, self.drafts]
             if workflow.patched(D129):
                 sections += [self.draft_prs, self.cards]
             if workflow.patched(D132):
                 sections += [self.contributions]
-            for section in sections:
-                try:  # sections are independent: an outage in one never holds back the others
-                    await section(repos, owner, memory)
-                except ActivityError:
-                    pass  # the delivery workflows report GitHub outages; this section tries again next poll
+            if self.isolated:
+                await self.guarded(sections, repos, owner, memory)
+            else:
+                for section in sections:
+                    try:  # sections are independent: an outage in one never holds back the others
+                        await section(repos, owner, memory)
+                    except (ActivityError, ChildWorkflowError):
+                        pass  # the delivery workflows report GitHub outages; this section tries again next poll
             await workflow.sleep(POLL)
+            polls += 1
+            # Continue as new after 200 polls, once no draft this run started is still going (its outcome is read
+            # from its handle); a draft that outlives 100 more polls is looked at again by the next run.
+            if polls >= 200 and (not self.drafting or polls >= 300):
+                break
         workflow.continue_as_new(args=[repos, owner, memory])
+
+    async def guarded(self, sections, repos, owner, memory):
+        """D-140: run every section; one that raises anything (an outage, a failed child, a bug) is retried next poll
+        and named once on #crew until it works again. Nondeterminism is never swallowed: it must stop the task."""
+        failing = memory.setdefault("failing", {})  # section name: whether #crew was told
+        for section in sections:
+            try:
+                await section(repos, owner, memory)
+                failing.pop(section.__name__, None)
+            except workflow.NondeterminismError:
+                raise
+            except Exception:  # noqa: BLE001  isolation is the point: the other sections and the office go on
+                failing.setdefault(section.__name__, False)
+        untold = sorted(name for name, told in failing.items() if not told)
+        if untold and await say("tell_crew", ["Office: retrying every poll", "failing: " + ", ".join(untold)], OFFICE_ACT):
+            for name in untold:
+                failing[name] = True
 
     async def deliveries(self, repos, owner, memory):
         labelled = await workflow.execute_activity("labelled_issues", repos, **OFFICE_READ)
@@ -516,7 +585,7 @@ class OfficeWorkflow:
         for spec, key in zip(specs, keys):
             if key not in memory["announced"]:  # V2: a finished spec reaches the owner once, right away
                 message = {"situation": "spec-ready", **spec, "key": key}
-                await workflow.execute_activity("tell_owner", message, **ACT)
+                await workflow.execute_activity("tell_owner", message, **(OFFICE_ACT if self.isolated else ACT))
                 memory["announced"].append(key)
                 if workflow.patched(D129):
                     await remind(reminder_id("spec", key), message, iso(workflow.now()))
@@ -584,6 +653,8 @@ class OfficeWorkflow:
 
     async def drafts(self, repos, owner, memory):
         cards = await workflow.execute_activity("done_draft_cards", **OFFICE_READ)
+        if self.isolated:
+            return await self.draft_children(cards, memory)
         for card in cards:
             if card in memory["drafted"]:
                 continue
@@ -605,6 +676,46 @@ class OfficeWorkflow:
             memory["drafted"].append(card)
             memory["trying"].pop(card, None)
             memory["trying"].pop(card + " told", None)
+        memory["drafted"] = [c for c in memory["drafted"] if c in cards]
+        memory["primed"] = True
+
+    async def draft_children(self, cards, memory):
+        """D-140 (F-1, F-2): each new outbox card gets a DraftWorkflow beside the office (abandoned, so it outlives
+        continue-as-new), and the office goes on at once. A finished draft is read from its handle on a later poll:
+        "unavailable", "over-budget" or a failed draft workflow is reported once and started again (the card id and
+        the first attempt's time keep it idempotent, D-123, D-133); anything else marks the card handled."""
+        for card, handle in list(self.drafting.items()):
+            if not handle.done():
+                continue
+            del self.drafting[card]
+            try:
+                outcome = handle.result()
+            except Exception:  # noqa: BLE001  ChildWorkflowError: the draft workflow failed; tried again below
+                outcome = "unavailable"
+            if outcome in ("unavailable", "over-budget"):  # never marked proposed; reported once, retried every poll
+                if memory["trying"].get(card + " told") is None:
+                    told = await say("tell_crew", ["Draft waiting: GitHub or chat is unavailable, retrying", card], OFFICE_ACT) \
+                        if outcome == "unavailable" else \
+                        await say("tell_owner", [{"situation": "budget", "persona": "draft outbox", "key": card}], OFFICE_ACT)
+                    if told:
+                        memory["trying"][card + " told"] = memory["trying"].get(card, "")
+                continue
+            memory["drafted"].append(card)
+            memory["trying"].pop(card, None)
+            memory["trying"].pop(card + " told", None)
+        for card in cards:
+            if card in memory["drafted"] or card in self.drafting:
+                continue
+            if not memory["primed"]:  # the first tick records existing cards silently, like the #crew feed
+                memory["drafted"].append(card)
+                continue
+            first = memory["trying"].setdefault(card, iso(workflow.now()))
+            try:  # the card id is the idempotency key (D-123); recorded only once it has started (F-5)
+                self.drafting[card] = await workflow.start_child_workflow(
+                    DraftWorkflow.run, args=[card, first], id=f"draft-{card}", id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+                    parent_close_policy=workflow.ParentClosePolicy.ABANDON)
+            except WorkflowAlreadyStartedError:
+                pass  # a draft an earlier office run started is still going: looked at again next poll
         memory["drafted"] = [c for c in memory["drafted"] if c in cards]
         memory["primed"] = True
 

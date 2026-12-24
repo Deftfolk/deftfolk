@@ -86,6 +86,17 @@ def newest(runs):
     return max(runs, key=lambda r: r["created"]) if runs else None
 
 
+def dispatched_runs(pending: dict, pool: list) -> list:
+    """The runs of an outstanding dispatch. B-3 (F-4): by the run id GitHub returned for the dispatch when there is
+    one; otherwise by name and time (mode, pull request, created at or after the dispatch), never counting a run of the
+    same name that was already visible when it was dispatched (`seen`: a stale run, or the clocks disagreeing)."""
+    if pending.get("run_id"):
+        return [r for r in pool if r.get("id") == pending["run_id"]]
+    seen = set(pending.get("seen") or ())
+    return [r for r in pool if r.get("mode", "review") == pending["mode"] and r["pr"] in (pending["pr"], None)
+            and r["created"] >= pending["at"] and not (r.get("id") and r["id"] in seen)]
+
+
 def decide(state: dict, f: dict, now: str, outcomes: bool = False) -> list:
     """The next steps for one issue, as (kind, args) pairs. Mutates `state` only to reset on re-approval and to count
     attempts. `outcomes` (D-137, set by the workflow from its patch gate) tells the four review outcomes apart."""
@@ -116,8 +127,7 @@ def decide(state: dict, f: dict, now: str, outcomes: bool = False) -> list:
     runs = [r for r in f["runs"] if r["created"] >= f["approved_at"]]
     pending = state["pending"]
     if pending:  # a dispatch is outstanding: wait for its run, and say so once if none starts (stalled)
-        mine = [r for r in (f["reviews"] if pending["mode"] == "review" else runs)
-                if r.get("mode", "review") == pending["mode"] and r["pr"] in (pending["pr"], None) and r["created"] >= pending["at"]]
+        mine = dispatched_runs(pending, f["reviews"] if pending["mode"] == "review" else runs)
         if not mine:
             if now < iso(datetime.fromisoformat(pending["at"].replace("Z", "+00:00")) + STALL):
                 return steps + [("wait", {"why": f"waiting for the {pending['mode']} run to start"})]

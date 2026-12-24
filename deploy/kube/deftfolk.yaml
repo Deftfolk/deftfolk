@@ -117,17 +117,41 @@ spec:
         - {name: skills-marketing, mountPath: /opt/data/profiles/marketing/skills, readOnly: true}
     - name: temporal
       # Open-source Temporal (MIT, github.com/temporalio/temporal) through the official CLI image's dev server: one
-      # binary with SQLite persistence on a pod volume and the open-source Web UI, the first office view (D-124).
-      # Every port listens on 127.0.0.1; only the UI is published, on the host's loopback.
+      # binary with SQLite persistence on a pod volume (D-124). gRPC and HTTP listen on 127.0.0.1 only. Headless: the
+      # built-in UI of CLI 1.10.2 cannot turn write actions off (no flag, and it ignores TEMPORAL_DISABLE_WRITE_ACTIONS),
+      # so the office view is the read-only temporal-ui container below (D-140, F-7).
       image: docker.io/temporalio/temporal@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00
-      args: ["server", "start-dev", "--ip", "127.0.0.1", "--port", "7233", "--http-port", "7243", "--ui-ip", "0.0.0.0",
-             "--ui-port", "8233", "--ui-disable-news-fetch", "--db-filename", "/data/temporal.db"]
+      args: ["server", "start-dev", "--ip", "127.0.0.1", "--port", "7233", "--http-port", "7243", "--headless",
+             "--db-filename", "/data/temporal.db"]
       securityContext: {runAsUser: 1000, runAsGroup: 1000}
-      ports:
-        - {containerPort: 8233, hostPort: ${TEMPORAL_UI_PORT}, hostIP: 127.0.0.1}
       resources: {limits: {memory: 512Mi}}
       volumeMounts:
         - {name: temporal-data, mountPath: /data}
+    - name: temporal-ui
+      # The office view (D-124), read-only (D-140, F-7): the open-source Temporal UI 2.56.4 (the version CLI 1.10.2
+      # bundles) with every write action off. Its server refuses them, not just the buttons: terminate, cancel, signal,
+      # update, reset, pause, batch, start and activity commands answer 405. It has no login, so it stays on the host's
+      # loopback; it listens on the pod interface because Podman forwards the host port to the pod address.
+      image: docker.io/temporalio/ui@sha256:6cd528352cbb5cc298c8f308010f6e34dcd6fe3512c7ccab1d165133c9fc3de9
+      env:
+        - {name: TEMPORAL_ADDRESS, value: "127.0.0.1:7233"}
+        - {name: TEMPORAL_UI_PORT, value: "8233"}
+        - {name: TEMPORAL_DISABLE_WRITE_ACTIONS, value: "true"}
+        - {name: TEMPORAL_WORKFLOW_TERMINATE_DISABLED, value: "true"}
+        - {name: TEMPORAL_WORKFLOW_CANCEL_DISABLED, value: "true"}
+        - {name: TEMPORAL_WORKFLOW_SIGNAL_DISABLED, value: "true"}
+        - {name: TEMPORAL_WORKFLOW_UPDATE_DISABLED, value: "true"}
+        - {name: TEMPORAL_WORKFLOW_RESET_DISABLED, value: "true"}
+        - {name: TEMPORAL_WORKFLOW_PAUSE_DISABLED, value: "true"}
+        - {name: TEMPORAL_BATCH_ACTIONS_DISABLED, value: "true"}
+        - {name: TEMPORAL_START_WORKFLOW_DISABLED, value: "true"}
+        - {name: TEMPORAL_ACTIVITY_COMMANDS_DISABLED, value: "true"}
+        - {name: TEMPORAL_DISABLE_NEWS_FETCH, value: "true"}
+        - {name: TEMPORAL_CSRF_COOKIE_INSECURE, value: "true"}  # plain HTTP on loopback, as the CLI's own UI sets it
+      securityContext: {runAsUser: 1000, runAsGroup: 1000}
+      ports:
+        - {containerPort: 8233, hostPort: ${TEMPORAL_UI_PORT}, hostIP: 127.0.0.1}
+      resources: {limits: {memory: 128Mi}}
     - name: worker
       # The Temporal worker (D-124): delivery, office, request and draft workflows, from the pinned crew release.
       # The Python SDK lives in its own venv in the Hermes image, so activities can use the board CLI and gh.

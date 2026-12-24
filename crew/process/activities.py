@@ -6,6 +6,7 @@ dispatch (a retried activity never starts a second run), and one-shape owner pos
 The backends (`LiveGitHub`, `HermesBoard`, `Mattermost`) only move bytes.
 """
 import base64
+import hashlib
 import json
 import os
 import re
@@ -151,13 +152,15 @@ class Activities:
             raise refuse(f"{repo}#{issue}: the owner's approval changed (approver {who}, changed by {changed_by})")
         if pr is not None and pr not in self.github.open_agent_prs(repo, issue):
             raise refuse(f"{repo}#{issue}: #{pr} is not an open Engineer pull request that closes this issue")
-        if self.started(req):
-            return "already started"
+        found = self.started(req)
+        if found:
+            return f"already started:{found}" if found is not True else "already started"
         if activity.info().attempt > 1:  # a previous attempt may have dispatched just before a crash: let it show
             for _ in range(6):
                 time.sleep(self.github.settle)
-                if self.started(req):
-                    return "already started"
+                found = self.started(req)
+                if found:
+                    return f"already started:{found}" if found is not True else "already started"
         if check_budget("reviewer" if mode == "review" else "engineer", activity.info().current_attempt_scheduled_time) == "over":
             return "over-budget"
         inputs = {"pull_request_number": str(pr)} if mode == "review" else \
@@ -165,10 +168,10 @@ class Activities:
         with DISPATCH_LOCK:
             if mode != "review" and self.busy(req):
                 return "busy"
-            self.github.dispatch(repo, WORKFLOW_FILE[mode], req["ref"], inputs)
+            run = self.github.dispatch(repo, WORKFLOW_FILE[mode], req["ref"], inputs)
             if mode != "review":
                 self.recent.append(req)
-        return "dispatched"
+        return f"dispatched:{run}" if run else "dispatched"  # B-3: the workflow matches the run by this id
 
     def busy(self, req):
         """Bounded concurrency: one Engineer run per repository and MAX_ENGINEERS in all. Counts runs GitHub shows as
@@ -182,21 +185,35 @@ class Activities:
         return active[req["repo"]] >= 1 or sum(active.values()) >= MAX_ENGINEERS
 
     def started(self, req):
+        """The run of this dispatch, if GitHub shows one: its id, or True for a run without one. A lost dispatch
+        response leaves only the name and time to go by (B-3, F-4), so a run of the same name that the workflow already
+        saw when it decided (`seen`, a stale run or a skewed clock) never counts as this dispatch's run."""
+        seen = set(req.get("seen") or ())
         if req["mode"] == "review":
-            return any(r["pr"] == req["pr"] and r["created"] >= req["at"] for r in self.github.review_runs(req["repo"]))
-        return any(r["mode"] == req["mode"] and r["pr"] == req["pr"] and r["created"] >= req["at"]
-                   for r in self.github.engineer_runs(req["repo"]).get(int(req["issue"]), []))
+            runs = [r for r in self.github.review_runs(req["repo"]) if r["pr"] == req["pr"]]
+        else:
+            runs = [r for r in self.github.engineer_runs(req["repo"]).get(int(req["issue"]), [])
+                    if r["mode"] == req["mode"] and r["pr"] == req["pr"]]
+        found = [r for r in runs if r["created"] >= req["at"] and not (r.get("id") and r["id"] in seen)]
+        return (found[0].get("id") or True) if found else None
 
     @activity.defn(name="tell_owner")
     def tell_owner(self, message: dict) -> None:
         self.running()  # bots are silent while the office is stopped (AT-15)
-        self.chat.post(render(message), "decisions")
+        self.post(render(message), "decisions", message.get("key", ""))
 
     @activity.defn(name="tell_crew")
     def tell_crew(self, what: str, title: str) -> None:
         """One line to the #crew activity feed (D-114), the title neutralised like every feed line."""
         self.running()
-        self.chat.post(f"{what}: {activity_feed.shown(title)}", "crew")
+        self.post(f"{what}: {activity_feed.shown(title)}", "crew", what)
+
+    def post(self, text, channel, key):
+        """B-2 (F-3): every post carries a stable dedupe key from the workflow, the post's own key and its text, and
+        the activity's first scheduled time, so a retry after a lost response finds the post instead of repeating it."""
+        info = activity.info()
+        dedupe = hashlib.sha256("\n".join((info.workflow_id, channel, str(key), text)).encode()).hexdigest()[:26]
+        self.chat.post(text, channel, key=dedupe, since=info.scheduled_time)
 
     @activity.defn(name="remove_label")
     def remove_label(self, repo: str, issue: int, label: str, approved_at: str) -> None:
@@ -396,8 +413,12 @@ class LiveGitHub:
         return json.loads(data) if data else {}
 
     def dispatch(self, repo, workflow_file, ref, inputs):
-        self.api("POST", f"repos/{repo}/actions/workflows/{workflow_file}/dispatches", self.token(repo),
-                 {"ref": ref, "inputs": inputs})
+        """Returns the run id GitHub created, when it says (B-3): `return_run_details` turns the 204 into a 200 with
+        `workflow_run_id` (GitHub changelog 2026-02-19). None when it does not, and the caller falls back to the name."""
+        data = self.api("POST", f"repos/{repo}/actions/workflows/{workflow_file}/dispatches", self.token(repo),
+                        {"ref": ref, "inputs": inputs, "return_run_details": True})
+        run = data.get("workflow_run_id") if isinstance(data, dict) else None
+        return int(run) if isinstance(run, int) or (isinstance(run, str) and run.isdigit()) else None
 
     def remove_label(self, repo, issue, label):
         self.api("DELETE", f"repos/{repo}/issues/{issue}/labels/{urllib.request.quote(label)}", self.token(repo))
@@ -508,16 +529,45 @@ class HermesBoard:
 
 
 class Mattermost:
-    """Posts as the Chief of staff bot: decisions to #decisions, activity to #crew (D-114)."""
+    """Posts as the Chief of staff bot: decisions to #decisions, activity to #crew (D-114).
+
+    Idempotent by key (B-2, F-3). Mattermost deduplicates a `pending_post_id` only for 30 seconds, in one server's
+    memory, and does not store it (server `deduplicateCreatePost`, `pendingPostIDsCacheTTL`), which does not cover a
+    retry after 10 seconds to 5 minutes or a restart. So the key also goes into the post's props, which are stored, and
+    before posting the channel's posts since the activity was first scheduled are read back: a post by this bot with
+    the same key means an earlier attempt succeeded and only its response was lost. A failed read raises (retried),
+    never "not posted"."""
+    KEY = "deftfolk_key"
+    SKEW = 60  # seconds of clock difference allowed between the worker and Mattermost
 
     def __init__(self, url, token, channels):
         self.url, self.token, self.channels = url, token, channels
+        self.me = None
 
-    def post(self, text, channel):
-        req = urllib.request.Request(f"{self.url}/api/v4/posts", method="POST",
-                                     data=json.dumps({"channel_id": self.channels[channel], "message": text}).encode(),
+    def call(self, method, path, body=None):
+        req = urllib.request.Request(f"{self.url}/api/v4/{path}", method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
                                      headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
-        urllib.request.urlopen(req, timeout=30).close()
+        with urllib.request.urlopen(req, timeout=30) as r:
+            data = r.read()
+        return json.loads(data) if data else {}
+
+    def posted(self, channel_id, key, since):
+        """Has this bot already posted `key` in the channel since `since` (a datetime, or None for the last day)?"""
+        if self.me is None:
+            self.me = self.call("GET", "users/me")["id"]
+        start = since.timestamp() if since else time.time() - 86400
+        data = self.call("GET", f"channels/{channel_id}/posts?since={int((start - self.SKEW) * 1000)}")
+        return any(p.get("user_id") == self.me and (p.get("props") or {}).get(self.KEY) == key
+                   for p in (data.get("posts") or {}).values())
+
+    def post(self, text, channel, key=None, since=None):
+        body = {"channel_id": self.channels[channel], "message": text}
+        if key:
+            if self.posted(body["channel_id"], key, since):
+                return  # an earlier attempt posted it; its response was lost
+            body.update(pending_post_id=key, props={self.KEY: key})
+        self.call("POST", "posts", body)
 
 
 def profile_env(home):

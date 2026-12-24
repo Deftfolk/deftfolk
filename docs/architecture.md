@@ -42,7 +42,7 @@ Open-ended work stays agentic: for a launch or a research question an agent writ
 
 ### The process layer as built (D-124)
 
-Open-source Temporal runs in the pod. `temporal server start-dev` from the official CLI image uses SQLite on the `deftfolk-temporal-data` volume, listens on loopback only, and serves the Web UI as the first office view on `127.0.0.1:8233`. A `worker` container runs `crew/process/` from the pinned release:
+Open-source Temporal runs in the pod. `temporal server start-dev` from the official CLI image uses SQLite on the `deftfolk-temporal-data` volume and listens on loopback only. The office view on `127.0.0.1:8233` is a separate, pinned Temporal UI container with every write action off (D-140). A `worker` container runs `crew/process/` from the pinned release:
 
 | Workflow | Started by | Does |
 |---|---|---|

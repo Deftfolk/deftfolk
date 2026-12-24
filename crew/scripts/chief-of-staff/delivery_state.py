@@ -104,7 +104,7 @@ def runs_by_issue(repo):
                         "workflow_runs"):
         m = RUN_NAME.fullmatch(run.get("display_title") or run.get("name") or "")
         if m:
-            out.setdefault(int(m[1]), []).append({"mode": m[2], "pr": int(m[3]) if m[3] else None, "status": run["status"],
+            out.setdefault(int(m[1]), []).append({"id": run.get("id"), "mode": m[2], "pr": int(m[3]) if m[3] else None, "status": run["status"],
                                                   "conclusion": run.get("conclusion"), "created": run["created_at"],
                                                   "url": run["html_url"]})
     return out
@@ -116,7 +116,7 @@ def review_runs(repo):
     for run in gh_pages(f"repos/{repo}/actions/workflows/{REVIEW_WORKFLOW}/runs?per_page=100&created=>={since(RUN_WINDOW_DAYS)}",
                         "workflow_runs"):
         m = re.fullmatch(r"Reviewer #(\d+)", run.get("display_title") or "")
-        out.append({"pr": int(m[1]) if m else None, "sha": run.get("head_sha", ""), "event": run.get("event"),
+        out.append({"id": run.get("id"), "pr": int(m[1]) if m else None, "sha": run.get("head_sha", ""), "event": run.get("event"),
                     "status": run["status"], "conclusion": run.get("conclusion"), "created": run["created_at"],
                     "url": run["html_url"]})
     return out
