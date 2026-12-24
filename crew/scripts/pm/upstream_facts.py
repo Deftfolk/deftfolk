@@ -170,11 +170,14 @@ def project(repo, now):
     """Every line for one project. Raises pf.READ_ERRORS on any failed read."""
     o, r = repo.split("/", 1)
     data = pf.graphql(PROJECT_QUERY, o=o, r=r)["repository"]
+    # GitHub follows a renamed or transferred repository for repository() but not for search: count pull requests under
+    # its current name, and say it was renamed, so a moved project never looks like it has no outside contributors.
+    current = data.get("nameWithOwner") or repo
     trees = [(prefix, (data[key] or {}).get("entries") or []) for key, prefix in (("root", ""), ("dotgithub", ".github/"), ("docs", "docs/"))]
     since = (now - timedelta(days=WINDOW_DAYS)).strftime("%Y-%m-%d")
     prs, cursor = [], None
     for _ in range(PR_PAGES):
-        fields = {"q": f"repo:{repo} is:pr created:>={since} sort:created-desc", **({"c": cursor} if cursor else {})}
+        fields = {"q": f"repo:{current} is:pr created:>={since} sort:created-desc", **({"c": cursor} if cursor else {})}
         page = pf.graphql(PR_QUERY, **fields)["search"]
         prs += page["nodes"]
         if not page["pageInfo"]["hasNextPage"]:
@@ -186,7 +189,8 @@ def project(repo, now):
         labelled = pf.graphql(LABELLED_QUERY % json.dumps(wanted), o=o, r=r)["repository"]["issues"]["nodes"]
         issues.update({i["number"]: i for i in labelled})
     stats = outsider_stats(prs)
-    lines = [f"project license={(data.get('licenseInfo') or {}).get('spdxId') or 'none'} archived={'yes' if data['isArchived'] else 'no'} "
+    renamed = f" renamed_to={current}" if current.lower() != repo.lower() else ""
+    lines = [f"project{renamed} license={(data.get('licenseInfo') or {}).get('spdxId') or 'none'} archived={'yes' if data['isArchived'] else 'no'} "
              f"pushed={(data.get('pushedAt') or 'unknown')[:10]} open_prs={data['pullRequests']['totalCount']}",
              "files " + " ".join(f"{k}={found(trees, k)}" for k in FILES),
              f"outsiders window={WINDOW_DAYS}d sampled_prs={len(prs)} " + " ".join(f"{k}={v}" for k, v in stats.items())]
