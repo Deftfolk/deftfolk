@@ -398,7 +398,10 @@ def apply_job(profile, job, mm=None):
         print(f"deftfolk: scheduled one-time job {job['name']} for {profile}")
         return
     if job_id:
-        hermes("-p", profile, "cron", "edit", job_id, "--schedule", job["schedule"], "--prompt", job["prompt"], *flags)
+        # D-145: an edit only adds, so a job that dropped its monitor, skills or agent says so explicitly
+        clear = ([] if job.get("monitor_script") else ["--monitor-script", ""]) + ([] if job.get("skills") else ["--clear-skills"]) \
+            + ([] if job.get("no_agent") else ["--agent"])
+        hermes("-p", profile, "cron", "edit", job_id, "--schedule", job["schedule"], "--prompt", job["prompt"], *clear, *flags)
         print(f"deftfolk: updated job {job['name']} for {profile}")
     else:
         hermes("-p", profile, "cron", "create", *flags, job["schedule"], job["prompt"])

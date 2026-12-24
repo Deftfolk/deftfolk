@@ -4,9 +4,9 @@ Three modes, each ending with the spend hold line (D-128):
 
 - `upstream_facts.py` (the weekly `upstream-scout` job): every project in the merged `hq/upstreams.md` whose
   owner-written user story is filled in and whose merged profile recommends `contribute`, at most MAX_PROJECTS;
-- `upstream_facts.py --assess` (the `upstream-assess` job, through upstream_assess.py): the `Upstream: owner/repo`
-  cards waiting in triage for Product, at most MAX_ASSESS, each with its project's facts, and the scout's facts when a
-  `Scout: upstream issues` card waits (the owner asked for a shortlist now);
+- `upstream_facts.py --assess`: a read-only preview of the `Upstream: owner/repo` cards waiting in triage, at most
+  MAX_ASSESS, each with its project's facts, and the scout's facts when a `Scout: upstream issues` card waits. The
+  `upstream-assess` job itself runs upstream_assess.py, which hands each such card to Product with these facts (D-145);
 - `upstream_facts.py owner/repo`: one project, for the owner.
 
 For each project it prints the project facts (license, contribution files, outsider merge rate and median time to a

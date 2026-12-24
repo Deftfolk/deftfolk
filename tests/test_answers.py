@@ -21,7 +21,8 @@ CREW = ROOT / "crew"
 sys.path.insert(0, str(CREW / "scripts/pm"))
 sys.path.insert(0, str(CREW / "scripts/common"))
 import pm_facts as pf  # noqa: E402
-import research_answers as ra  # noqa: E402
+import answers as ra  # noqa: E402
+import upstream_assess as ua  # noqa: E402
 import upstream_facts as uf  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("deftfolk_configure", ROOT / "deploy/bin/deftfolk_configure.py")
@@ -180,7 +181,7 @@ class AnswerJob(unittest.TestCase):
         self.assertNotIn("\x1b", ra.clean("a\x1b[31mred"))
 
     def test_the_script_never_writes(self):
-        text = (CREW / "scripts/pm/research_answers.py").read_text()
+        text = (CREW / "scripts/pm/answers.py").read_text()
         self.assertNotRegex(text, r"kanban\", \"(create|complete|comment|block|archive|specify)|-X\b|--method|\bPOST\b|\bPATCH\b")
 
 
@@ -192,9 +193,9 @@ class Wiring(unittest.TestCase):
         self.chief = (CREW / "skills/chief-of-staff/conversation/SKILL.md").read_text()
 
     def test_answer_job_is_script_only_and_goes_to_decisions(self):
-        job = next(j for j in self.pm["jobs"] if j["name"] == "research-answers")
+        job = next(j for j in self.pm["jobs"] if j["name"] == "answers")
         self.assertEqual((job["script"], job.get("no_agent"), job["deliver"], job["skills"]),
-                         ("research_answers.py", True, "mattermost:decisions", []))
+                         ("answers.py", True, "mattermost:decisions", []))
 
     def test_product_writes_the_answer_into_the_result(self):
         for need in ("`result` set to the **whole answer**", "`Candidates: <owner/repo>, <owner/repo>, …`", "#decisions",
@@ -295,6 +296,177 @@ class PageExtraction(unittest.TestCase):
         for need in ("**Page reading for the Researcher (optional, D-145).**", "FIRECRAWL_API_URL", "secrets/web.env",
                      "Run it outside the Deftfolk pod"):
             self.assertIn(need, guide)
+
+
+class FakeCli:
+    """`hermes kanban` as the hand-over sees it: list, show, create (idempotent by key), comment, unblock, archive."""
+
+    def __init__(self, cards, fail_board=False):
+        self.cards = {c["id"]: {"comments": [], **c} for c in cards}
+        self.keys, self.writes, self.fail_board, self.n = {}, [], fail_board, 0
+
+    def read(self, args, what, raw=False):
+        verb = args[2]
+        if verb == "list":
+            if self.fail_board:
+                raise RuntimeError("board read failed: down")
+            return [{k: v for k, v in c.items() if k != "comments"} for c in self.cards.values() if c["status"] != "archived"]
+        if verb == "show":
+            c = self.cards[args[4]]
+            return {"task": {k: v for k, v in c.items() if k != "comments"}, "comments": c["comments"]}
+        self.writes.append(tuple(args[2:]))
+        if verb == "create":
+            key = args[args.index("--idempotency-key") + 1]
+            if key not in self.keys:
+                self.n += 1
+                cid = f"t_new{self.n}"
+                self.cards[cid] = {"id": cid, "title": args[3], "assignee": args[args.index("--assignee") + 1],
+                                   "skills": [args[args.index("--skill") + 1]], "status": "blocked", "comments": []}
+                self.keys[key] = cid
+            out = json.dumps(self.cards[self.keys[key]] | {"comments": None})
+        elif verb == "comment":
+            self.cards[args[-2]]["comments"].append({"body": args[-1]})
+            out = "Comment added"
+        elif verb == "unblock":
+            self.cards[args[3]]["status"] = "ready"
+            out = "Unblocked"
+        elif verb == "archive":
+            self.cards[args[3]]["status"] = "archived"
+            out = "Archived"
+        else:
+            raise AssertionError(args)
+        return mock.Mock(returncode=0, stdout=out, stderr="")
+
+
+UP_CARD = {"id": "t_tri", "title": "Upstream: kubernetes-sigs/agent-sandbox", "assignee": "pm", "status": "triage",
+           "body": "Owner's words: \"should I contribute to kubernetes-sigs/agent-sandbox?\""}
+
+
+def hand(cli, home, project=lambda repo, now: FACTS, scout=None):
+    with mock.patch.dict(os.environ, {"HERMES_HOME": home}), mock.patch.object(pf, "read", cli.read), \
+            mock.patch.object(uf, "project", project), mock.patch.object(uf, "scout", scout or (lambda now: print("SCOUT 1 watched hq=Org/hq"))), \
+            redirect_stdout(io.StringIO()) as out:
+        ua.main(now=NOW)
+    return out.getvalue()
+
+
+class HandOver(unittest.TestCase):  # D-145: triage cards cannot be completed, so the job hands them over with facts
+    def test_triage_card_becomes_a_ready_card_with_one_facts_comment(self):
+        with tempfile.TemporaryDirectory() as home:
+            cli = FakeCli([UP_CARD])
+            self.assertEqual(hand(cli, home), "")
+            new = cli.cards["t_new1"]
+            self.assertEqual((new["title"], new["assignee"], new["skills"], new["status"]),
+                             (UP_CARD["title"], "pm", ["assess-upstream"], "ready"), "same title: the outbox path comes from it")
+            self.assertEqual(len(new["comments"]), 1)
+            self.assertTrue(new["comments"][0]["body"].startswith(ua.FACTS_MARK))
+            self.assertIn("UPSTREAM kubernetes-sigs/agent-sandbox card=t_tri profile=hq/upstreams/kubernetes-sigs-agent-sandbox.md",
+                          new["comments"][0]["body"])
+            self.assertIn(FACTS[0], new["comments"][0]["body"])
+            self.assertEqual(cli.cards["t_tri"]["status"], "archived")
+            self.assertIn("--initial-status", cli.writes[0])
+            self.assertEqual([w[0] for w in cli.writes], ["create", "comment", "unblock", "comment", "archive"])
+            self.assertEqual(hand(cli, home), "")
+            self.assertEqual(len(cli.writes), 5, "nothing left to do on the next run")
+
+    def test_a_run_cut_short_is_finished_without_a_second_comment(self):
+        with tempfile.TemporaryDirectory() as home:
+            cli = FakeCli([UP_CARD])
+            real = cli.read
+
+            def stop_at_unblock(args, what, raw=False):
+                if args[2] == "unblock":
+                    raise RuntimeError("board write failed (unblock): locked")
+                return real(args, what, raw)
+            cli.read = stop_at_unblock
+            self.assertIn("the board refused the hand-over", hand(cli, home))
+            self.assertEqual((cli.cards["t_new1"]["status"], cli.cards["t_tri"]["status"]), ("blocked", "triage"))
+            cli.read = real
+            self.assertEqual(hand(cli, home), "")
+            self.assertEqual(len(cli.cards["t_new1"]["comments"]), 1, "never double-comment")
+            self.assertEqual((cli.cards["t_new1"]["status"], cli.cards["t_tri"]["status"]), ("ready", "archived"))
+            self.assertEqual(cli.n, 1, "the idempotency key finds the card made before")
+
+    def test_a_card_already_moved_is_not_commented_or_unblocked_again(self):
+        with tempfile.TemporaryDirectory() as home:
+            cli = FakeCli([UP_CARD])
+            cli.keys["handover-t_tri"] = "t_w"
+            cli.cards["t_w"] = {"id": "t_w", "title": UP_CARD["title"], "assignee": "pm", "status": "running", "comments": []}
+            hand(cli, home)
+            self.assertEqual([w[0] for w in cli.writes], ["create", "comment", "archive"])
+            self.assertEqual(cli.cards["t_w"]["comments"], [])
+
+    def test_a_failed_read_keeps_triage_and_is_told_once(self):
+        with tempfile.TemporaryDirectory() as home:
+            cli = FakeCli([UP_CARD])
+            down = lambda repo, now: (_ for _ in ()).throw(RuntimeError("GitHub GraphQL read failed: timeout"))
+            out = hand(cli, home, project=down)
+            self.assertIn("Card t_tri \"Upstream: kubernetes-sigs/agent-sandbox\" waits in triage: GitHub cannot be read", out)
+            self.assertEqual(cli.writes, [], "never a card without its facts")
+            self.assertEqual(hand(cli, home, project=down), "", "told once")
+            self.assertEqual(hand(cli, home), "")
+            self.assertEqual(cli.cards["t_tri"]["status"], "archived")
+
+    def test_invalid_title_and_board_failure(self):
+        with tempfile.TemporaryDirectory() as home:
+            cli = FakeCli([dict(UP_CARD, title="Upstream: the sandbox one")])
+            self.assertIn("Ask again with the project as owner/repo", hand(cli, home))
+            self.assertEqual(cli.writes, [])
+        with tempfile.TemporaryDirectory() as home:
+            self.assertIn("the board cannot be read", hand(FakeCli([], fail_board=True), home))
+
+    def test_scout_card_goes_to_scout_issues_with_its_facts(self):
+        with tempfile.TemporaryDirectory() as home:
+            cli = FakeCli([dict(UP_CARD, id="t_sc", title="Scout: upstream issues")])
+            hand(cli, home)
+            new = cli.cards["t_new1"]
+            self.assertEqual(new["skills"], ["scout-issues"])
+            self.assertIn("SCOUT card=t_sc\nSCOUT 1 watched hq=Org/hq", new["comments"][0]["body"])
+        with tempfile.TemporaryDirectory() as home:
+            cli = FakeCli([dict(UP_CARD, id="t_sc", title="Scout: upstream issues")])
+            out = hand(cli, home, scout=lambda now: print("SCOUT unavailable: DEFTFOLK_REPOS is not set"))
+            self.assertIn("waits in triage", out)
+            self.assertEqual(cli.writes, [])
+
+    def test_only_these_board_verbs_and_no_model(self):
+        text = (CREW / "scripts/pm/upstream_assess.py").read_text()
+        self.assertEqual(set(re.findall(r'cli\(\["([a-z]+)"', text)), {"create", "comment", "unblock", "archive"})
+        self.assertNotIn('"specify"', text, "specify asks a model to rewrite the title, which names the outbox file")
+
+    def test_product_never_creates_an_upstream_card_itself(self):  # live t_8cfbc712, PRs #109 and #113
+        for skill in (CREW / "skills/pm").glob("*/SKILL.md"):
+            text = skill.read_text()
+            self.assertNotRegex(text, r"kanban_create`?[^.\n]*title `Upstream:", skill.parent.name)
+        assess = (CREW / "skills/pm/assess-upstream/SKILL.md").read_text()
+        self.assertIn("Never create another card to carry a profile", assess)
+        self.assertNotIn("`task_id` set to the block's `card=` id", assess, "the worker completes its own card")
+        scout = (CREW / "skills/pm/scout-issues/SKILL.md").read_text()
+        self.assertIn("Finish your card with `kanban_complete`", scout)
+
+
+class ProfileAndScoutAnswers(unittest.TestCase):
+    def test_finished_profile_and_scout_cards_are_posted_once(self):
+        prof = card("t_p", "Upstream: up/proj", done_ago=300,
+                    result="# Contribution profile: up/proj\n\nRecommendation: contribute\nWelcoming.\n")
+        scout = card("t_s", "Scout: upstream issues", done_ago=300, result="**Upstream issues this week**\n- up/proj#3")
+        pr = dict(PR, title="[draft] Upstream: up/proj", head={"ref": "draft/product/9"}, html_url=f"https://github.com/{HQ}/pull/9")
+        with tempfile.TemporaryDirectory() as home:
+            seed(home)
+            out = run(Board([prof, scout], prs=[pr]), home)
+            self.assertIn("**Contribution profile for up/proj:** contribute. Welcoming.", out)
+            self.assertIn(f"The profile: https://github.com/{HQ}/pull/9 (open).", out)
+            self.assertIn("add the project's section to hq/upstreams.md", out)
+            self.assertIn("**Upstream issues you asked for:**", out)
+            self.assertIn("up/proj#3", out)
+            self.assertEqual(run(Board([prof, scout], prs=[pr]), home), "")
+
+    def test_profile_waits_for_its_pull_request_and_blocked_is_told(self):
+        prof = card("t_p", "Upstream: up/proj", done_ago=300, result="Recommendation: no\nThey forbid AI.")
+        with tempfile.TemporaryDirectory() as home:
+            seed(home)
+            self.assertEqual(run(Board([prof], prs=[]), home), "")
+            blocked = dict(prof, result="Blocked: the facts are missing")
+            self.assertIn("not written. Blocked: the facts are missing", run(Board([blocked], prs=[]), home))
 
 
 class DraftBody(unittest.TestCase):

@@ -1,14 +1,16 @@
-"""The answer to a research question the owner asked, posted to #decisions once Product has reviewed the brief (D-145).
+"""Answers to what the owner asked, posted to #decisions once Product finished the card (D-145).
 
-A script-only job (no model): it reads the board, finds each `Review research: <question>` card Product finished,
-and prints one post per card with Product's own answer (the card's result), the brief's `[draft]` pull request and,
-for every public project Product named on its `Candidates:` line, the project's contribution facts read from GitHub
-just now (license, contribution files, sign-off files, outsider merge rate, first-review time, landable issues;
-upstream_facts.py). Every read is a GitHub GET, a GraphQL read query or `hermes kanban list|show`: it never writes
+A script-only job (no model): it reads the board and prints one post per card Product finished:
+- `Review research: <question>`: Product's own answer (the card's result), the brief's `[draft]` pull request and,
+  for every public project Product named on its `Candidates:` line, the project's contribution facts read from GitHub
+  just now (license, contribution files, sign-off files, outsider merge rate, first-review time, landable issues;
+  upstream_facts.py);
+- `Upstream: owner/repo`: the profile's recommendation and its `[draft]` pull request, and the owner's next step;
+- `Scout: upstream issues`: Product's shortlist (the card's result). Every read is a GitHub GET, a GraphQL read query or `hermes kanban list|show`: it never writes
 to GitHub or the board. Product's answer is model text that rests on web pages: it is posted as Product's reply,
 with @-mentions broken, control characters dropped and its length capped.
 
-Each card is answered once: the ids are kept in $HERMES_HOME/research_answered.json. The first run records the cards
+Each card is answered once: the ids are kept in $HERMES_HOME/answers_posted.json. The first run records the cards
 already done and posts nothing. A card waits up to PR_WAIT for the brief's pull request (the draft outbox opens it a
 few minutes after the brief); after that it is posted without the link, and the office reports a failed draft on its
 own. A board read failure prints nothing and records nothing; a failed GitHub read is named in the post.
@@ -27,8 +29,9 @@ import upstream_facts as uf  # noqa: E402
 from draft_path import MAX_TITLE, one_line, upstream_repo  # noqa: E402
 
 REVIEW_PREFIX = "Review research: "
+UPSTREAM_PREFIX = "Upstream: "
 RESEARCH_PREFIX = "Research: "
-STATE = "research_answered.json"
+STATE = "answers_posted.json"
 PR_WAIT = 30 * 60  # seconds after the review a card waits for the brief's pull request
 MAX_AGE = 2 * 24 * 3600  # older finished reviews are never posted (an upgrade must not replay history)
 MAX_POSTS = 3  # per run; the rest follow on the next run
@@ -83,11 +86,11 @@ def facts_line(repo, now):
             f"issue)")
 
 
-def brief_pr(hq, research_title):
-    """(url, state) of the newest `[draft] Research: …` pull request the draft outbox opened for this brief, or None."""
-    want = "[draft] " + one_line(research_title, MAX_TITLE)
+def brief_pr(hq, card_title, persona="researcher"):
+    """(url, state) of the newest `[draft] <card title>` pull request the draft outbox opened for this card, or None."""
+    want = "[draft] " + one_line(card_title, MAX_TITLE)
     for p in pf.gh_list(f"repos/{hq}/pulls?state=all&sort=created&direction=desc&per_page=50"):
-        if p.get("title") == want and str((p.get("head") or {}).get("ref", "")).startswith("draft/researcher/"):
+        if p.get("title") == want and str((p.get("head") or {}).get("ref", "")).startswith(f"draft/{persona}/"):
             state = "merged" if p.get("merged_at") else p.get("state", "?")
             return p["html_url"], state
     return None
@@ -121,6 +124,26 @@ def post(card, shown, research, hq, now):
     return "\n".join(lines)
 
 
+def profile_post(card, hq, now):
+    """An `Upstream:` card's profile: its recommendation line, the draft pull request and the next step."""
+    result = (card.get("result") or "").strip()
+    name = one_line(card["title"][len(UPSTREAM_PREFIX):], 100).replace("@", "@\u200b")
+    if result.startswith("Blocked:"):
+        return f"**Contribution profile for {name}:** not written. {clean(one_line(result, 300))}"
+    pr = brief_pr(hq, card["title"], "product")
+    if not pr and now.timestamp() - float(card.get("completed_at") or 0) < PR_WAIT:
+        return None
+    m = re.search(r"(?mi)^\**Recommendation:?\**:?\s*(.+)$", result)
+    why = result[m.end():].strip().splitlines()[:1] if m else []
+    lines = [f"**Contribution profile for {name}:** " + (clean(f"{m.group(1).strip()}. {why[0] if why else ''}").strip()
+                                                          if m else "no recommendation line; read the profile."),
+             (f"The profile: {pr[0]} ({pr[1]})." if pr else "Its draft pull request was not found; if proposing it "
+                                                            "failed, you are told separately."),
+             "Your next step, if you want to contribute: merge it, then add the project's section to hq/upstreams.md with "
+             "your fork and, in your own words, why you use it. Nothing is written upstream."]
+    return "\n".join(lines)
+
+
 def load(path):
     try:
         with open(path, encoding="utf-8") as f:
@@ -147,7 +170,7 @@ def main(now=None):
         return  # the board is unreadable: post nothing, record nothing, try again next run
     cards = {str(c.get("id")): c for c in board if isinstance(c, dict)}
     done = sorted((c for c in cards.values() if c.get("assignee") == "pm" and c.get("status") == "done"
-                   and str(c.get("title", "")).startswith(REVIEW_PREFIX)
+                   and (str(c.get("title", "")).startswith((REVIEW_PREFIX, UPSTREAM_PREFIX)) or c.get("title") == uf.SCOUT_TITLE)
                    and now.timestamp() - float(c.get("completed_at") or 0) < MAX_AGE),
                   key=lambda c: (float(c.get("completed_at") or 0), str(c["id"])))
     path = os.path.join(os.environ.get("HERMES_HOME") or "/tmp", STATE)
@@ -158,6 +181,17 @@ def main(now=None):
     posts = []
     for card in [c for c in done if str(c["id"]) not in seen][:MAX_POSTS]:
         try:
+            if str(card["title"]).startswith(UPSTREAM_PREFIX):
+                text = profile_post(card, repos[0], now)
+            elif card["title"] == uf.SCOUT_TITLE:
+                text = "**Upstream issues you asked for:**\n\n" + (clean(card.get("result")) or "Product found none.")
+            else:
+                text = None
+            if text is not None or not str(card["title"]).startswith(REVIEW_PREFIX):
+                if text:
+                    posts.append(text)
+                    seen.add(str(card["id"]))
+                continue
             shown = pf.read(["hermes", "kanban", "show", "--json", str(card["id"])], "board read failed")
             parents = shown.get("parents") or []
             research = next((cards[p] for p in parents if p in cards and cards[p].get("assignee") == "researcher"

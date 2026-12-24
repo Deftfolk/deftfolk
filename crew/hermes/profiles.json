@@ -182,16 +182,13 @@
         },
         {
           "name": "upstream-assess",
-          "schedule": "every 15m",
-          "skills": [
-            "assess-upstream",
-            "scout-issues"
-          ],
-          "monitor_script": "upstream_assess.py",
-          "script": "spend_gate.py",
+          "schedule": "every 5m",
+          "skills": [],
+          "script": "upstream_assess.py",
+          "no_agent": true,
           "deliver": "mattermost:decisions",
           "catch_up": "off",
-          "prompt": "Write a contribution profile for each Upstream card listed, with the assess-upstream skill, and answer a listed Scout card with the scout-issues skill. Upstream projects are read-only. The facts follow."
+          "prompt": "Upstream hand-over: give each Upstream and Scout card waiting in triage to Product as an ordinary card with the facts read from GitHub, and say when one cannot be handed over."
         },
         {
           "name": "upstream-scout",
@@ -206,14 +203,14 @@
           "prompt": "Pick this week's upstream issues for the owner with the scout-issues skill. Upstream projects are read-only. The facts follow."
         },
         {
-          "name": "research-answers",
+          "name": "answers",
           "schedule": "every 5m",
           "skills": [],
-          "script": "research_answers.py",
+          "script": "answers.py",
           "no_agent": true,
           "deliver": "mattermost:decisions",
           "catch_up": "off",
-          "prompt": "Research answers: post Product's answer to each research question the owner asked, with the brief's pull request and GitHub facts for the projects it names."
+          "prompt": "Answers: post Product's finished answers the owner asked for (research briefs with GitHub facts for the projects named, contribution profiles, upstream issue shortlists), each once, with its pull request."
         }
       ],
       "scripts_dir": "crew/scripts/pm",
