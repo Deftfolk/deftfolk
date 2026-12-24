@@ -51,6 +51,14 @@ imports:  # Superpowers 7.1.0 skills (MIT, crew/vendor/superpowers), D-117
   - shared/superpowers-writing-good-tests.md
   - shared/superpowers-verification-before-completion.md
 timeout-minutes: 30
+# D-128: a per-run spend cap the api-proxy enforces (AI Credits, 1 AIC = 0.01 USD), from the owner's
+# config/spend.json, and the owner's model prices (USD per token) from config/models.json, so the cap counts real
+# tokens. A model without a price is left out here and its usage is not counted by the proxy.
+max-ai-credits: 400
+models:
+  providers:
+    openai:
+      models: {"openai/publishers/prelude-maas/models/gemma4": {"cost": {"cache_read": "0.0000002", "input": "0.000002", "output": "0.000011"}}, "openai/publishers/prelude-maas/models/glm-53-flash": {"cost": {"cache_read": "0.0000002", "input": "0.000002", "output": "0.000011"}}, "openai/publishers/prelude-maas/models/nemotron-cascade-2-30b": {"cost": {"cache_read": "0.0000002", "input": "0.000002", "output": "0.000011"}}, "openai/publishers/prelude-maas/models/qwen38-27b": {"cost": {"cache_read": "0.0000002", "input": "0.000002", "output": "0.000011"}}, "publishers/prelude-maas/models/gemma4": {"cost": {"cache_read": "0.0000002", "input": "0.000002", "output": "0.000011"}}, "publishers/prelude-maas/models/glm-53-flash": {"cost": {"cache_read": "0.0000002", "input": "0.000002", "output": "0.000011"}}, "publishers/prelude-maas/models/nemotron-cascade-2-30b": {"cost": {"cache_read": "0.0000002", "input": "0.000002", "output": "0.000011"}}, "publishers/prelude-maas/models/qwen38-27b": {"cost": {"cache_read": "0.0000002", "input": "0.000002", "output": "0.000011"}}}
 concurrency:
   job-discriminator: ${{ github.run_id }}
 checkout:
