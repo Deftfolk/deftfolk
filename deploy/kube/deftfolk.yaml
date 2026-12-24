@@ -86,7 +86,47 @@ spec:
         - {name: skills-researcher, mountPath: /opt/data/profiles/researcher/skills, readOnly: true}
         - {name: soul-marketing, mountPath: /opt/data/profiles/marketing/SOUL.md, readOnly: true}
         - {name: skills-marketing, mountPath: /opt/data/profiles/marketing/skills, readOnly: true}
+    - name: temporal
+      # Open-source Temporal (MIT, github.com/temporalio/temporal) through the official CLI image's dev server: one
+      # binary with SQLite persistence on a pod volume and the open-source Web UI, the first office view (D-124).
+      # Every port listens on 127.0.0.1; only the UI is published, on the host's loopback.
+      image: docker.io/temporalio/temporal@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00
+      args: ["server", "start-dev", "--ip", "127.0.0.1", "--port", "7233", "--http-port", "7243", "--ui-ip", "127.0.0.1",
+             "--ui-port", "8233", "--ui-disable-news-fetch", "--db-filename", "/data/temporal.db"]
+      securityContext: {runAsUser: 1000, runAsGroup: 1000}
+      ports:
+        - {containerPort: 8233, hostPort: ${TEMPORAL_UI_PORT}, hostIP: 127.0.0.1}
+      resources: {limits: {memory: 512Mi}}
+      volumeMounts:
+        - {name: temporal-data, mountPath: /data}
+    - name: worker
+      # The Temporal worker (D-124): delivery, office, request and draft workflows, from the pinned crew release.
+      # The Python SDK lives in its own venv in the Hermes image, so activities can use the board CLI and gh.
+      image: ${HERMES_IMAGE}
+      command: ["/opt/deftfolk-worker/bin/python", "/opt/deftfolk/process/worker.py"]
+      env:
+        - {name: HERMES_HOME, value: /opt/data}
+        - {name: TEMPORAL_ADDRESS, value: "127.0.0.1:7233"}
+      securityContext: {runAsUser: 10000, runAsGroup: 10000}
+      resources: {limits: {memory: 512Mi}}
+      volumeMounts:
+        - {name: hermes-data, mountPath: /opt/data}
+        - {name: app-keys, mountPath: /run/deftfolk, readOnly: true}
+        - {name: app-ids, mountPath: /run/deftfolk-apps, readOnly: true}
+        - {name: stop-switch, mountPath: /run/deftfolk-switch, readOnly: true}
+        - {name: process, mountPath: /opt/deftfolk/process, readOnly: true}
+        - {name: crew-scripts, mountPath: /opt/deftfolk/scripts, readOnly: true}
   volumes:
+    - name: temporal-data
+      persistentVolumeClaim: {claimName: deftfolk-temporal-data}
+    - name: app-ids
+      hostPath: {path: ${APP_IDS_DIR}, type: Directory}
+    - name: stop-switch
+      hostPath: {path: ${STOP_DIR}, type: Directory}
+    - name: process
+      hostPath: {path: ${CREW_DIR}/process, type: Directory}
+    - name: crew-scripts
+      hostPath: {path: ${CREW_DIR}/scripts, type: Directory}
     - name: mm-db
       persistentVolumeClaim: {claimName: deftfolk-mm-db}
     - name: mm-data

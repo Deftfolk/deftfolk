@@ -1,0 +1,753 @@
+"""Offline tests for the Temporal process layer (D-124): delivery, office, request and draft outbox workflows.
+
+Real workflows run on Temporal's time-skipping test server with the real activities and the real GitHub read code
+(`delivery_state`) behind a fake `subprocess.run`; GitHub writes, the board and Mattermost are fakes. Skipped, with
+the reason, when `temporalio` is not installed or its test server cannot be fetched; never faked as a pass.
+"""
+import asyncio
+import concurrent.futures
+import json
+import re
+import subprocess
+import sys
+import threading
+import unittest
+import uuid
+from datetime import timedelta
+from pathlib import Path
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+for sub in ("crew/process", "crew/scripts/chief-of-staff", "crew/scripts/common"):
+    sys.path.insert(0, str(ROOT / sub))
+
+import posts  # noqa: E402  (pure: tested even without the Temporal SDK)
+import rules  # noqa: E402
+
+try:
+    from temporalio import activity
+    from temporalio.testing import WorkflowEnvironment
+    from temporalio.worker import Worker
+    from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner, SandboxRestrictions
+    import activities as acts
+    import delivery
+    import delivery_state as ds
+    SKIP = None
+except ImportError as e:  # make check on a machine without the SDK: say so, never pass silently
+    SKIP = f"temporalio is not installed ({e}); pip install temporalio==1.38.0 to run the process tests"
+
+REPO, OWNER, N = "Org/app", "owner", 7
+T0 = "2026-12-10T00:00:00Z"
+HEAD = "abc1234" + "0" * 33
+BRIEF = "# Launch\n\nText"
+
+
+def done(args, out="", rc=0, err=""):
+    return subprocess.CompletedProcess(args, rc, out, err)
+
+
+class World:
+    """A fake GitHub behind subprocess.run, plus the recorded writes. Tests change it between polls."""
+
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.issue = {"number": N, "title": "Add x", "state": "open", "body": "",
+                      "html_url": f"https://github.com/{REPO}/issues/{N}", "labels": ["agent:ready"]}
+        self.others = {}  # other issues by number: state
+        self.events = [("LabeledEvent", T0, OWNER, "agent:ready")]
+        self.edits, self.comments, self.specs = [], [], []
+        self.prs, self.runs, self.reviews, self.review_runs, self.draft_runs = [], [], [], [], []
+        self.dispatches, self.removed, self.outage, self.silent = [], [], False, False
+
+    def label(self, at, who=OWNER, name="agent:ready"):
+        with self.lock:
+            self.events.append(("LabeledEvent", at, who, name))
+            if name not in self.issue["labels"]:
+                self.issue["labels"].append(name)
+
+    def open_pr(self, number=11, body=f"Closes #{N}", test="success", review="pass", conflict=False, head=HEAD,
+                head_date="2026-12-11T00:00:00Z"):
+        with self.lock:
+            self.prs = [p for p in self.prs if p["number"] != number] + [{
+                "number": number, "title": "[agent] Add x", "body": body, "state": "open", "merged_at": None,
+                "user": {"login": ds.ENGINEER}, "html_url": f"https://github.com/{REPO}/pull/{number}", "head": head,
+                "head_date": head_date, "conflict": conflict, "test": test}]
+            self.reviews = [] if review is None else [{
+                "user": {"login": ds.REVIEWER}, "state": "CHANGES_REQUESTED" if review == "changes" else "COMMENTED",
+                "body": "Verdict: all criteria met" if review == "pass" else "x", "commit_id": head,
+                "submitted_at": "2026-12-11T01:00:00Z"}]
+
+    def finish_runs(self, conclusion="success"):
+        with self.lock:
+            for r in self.runs + self.review_runs:
+                if r["status"] != "completed":
+                    r.update(status="completed", conclusion=conclusion)
+
+    def timeline(self):
+        nodes = [{"__typename": k, "createdAt": at, "actor": {"login": who}, "label": {"name": name}}
+                 for k, at, who, name in self.events]
+        nodes += [{"__typename": "IssueComment", "createdAt": at, "author": {"login": who}} for at, who in self.comments]
+        return {"data": {"repository": {"issue": {"timelineItems": {"nodes": nodes}, "userContentEdits": {
+            "nodes": [{"editedAt": at, "editor": {"login": who}} for at, who in self.edits]}}}}}
+
+    def route(self, path):
+        pr = next((p for p in self.prs if p["state"] == "open"), None)
+        issue = {**self.issue, "labels": [{"name": x} for x in self.issue["labels"]]}
+        table = [(f"repos/{REPO}/issues/{n}", lambda n=n: {"number": n, "state": self.others[n]}) for n in self.others] + [
+            (f"repos/{REPO}/issues/{N}", lambda: issue),
+            (f"repos/{REPO}/issues?labels=agent:ready",
+             lambda: [issue] if "agent:ready" in self.issue["labels"] and self.issue["state"] == "open" else []),
+            (f"repos/{REPO}/issues?labels=triage:done", lambda: self.specs),
+            (f"repos/{REPO}/pulls?state=open", lambda: [p for p in self.prs if p["state"] == "open"]),
+            (f"repos/{REPO}/pulls?state=closed", lambda: [p for p in self.prs if p["state"] != "open"]),
+            (f"repos/{REPO}/pulls/{pr['number'] if pr else 0}/reviews", lambda: self.reviews),
+            (f"repos/{REPO}/pulls/", lambda: {**pr, "head": {"sha": pr["head"]},
+                                             "mergeable_state": "dirty" if pr["conflict"] else "clean"}),
+            (f"repos/{REPO}/commits/{pr['head'] if pr else 'x'}/check-runs", lambda: {"check_runs": [
+                {"conclusion": pr["test"], "status": "completed", "app": {"slug": "github-actions"}}]}),
+            (f"repos/{REPO}/commits/", lambda: {"commit": {"committer": {"date": pr["head_date"]}}}),
+            (f"repos/{REPO}/actions/workflows/{ds.WORKFLOW}", lambda: {"workflow_runs": list(reversed(self.runs))}),
+            (f"repos/{REPO}/actions/workflows/{ds.REVIEW_WORKFLOW}", lambda: {"workflow_runs": list(reversed(self.review_runs))}),
+            (f"repos/{REPO}/actions/workflows/propose-draft.yml", lambda: {"workflow_runs": list(self.draft_runs)}),
+            (f"repos/{REPO}", lambda: {"default_branch": "main"}),
+        ]
+        for prefix, value in table:
+            if path.startswith(prefix):
+                return value()
+        raise AssertionError(f"unexpected read {path}")
+
+    def __call__(self, args, **kw):
+        with self.lock:
+            if self.outage:
+                return done(args, rc=1, err="gh: Server Error (HTTP 502)")
+            if "graphql" in args:
+                return done(args, json.dumps(self.timeline()))
+            value = self.route(args[-1])
+            return done(args, json.dumps([value] if "--slurp" in args else value))
+
+
+class FakeGitHub(acts.LiveGitHub if not SKIP else object):
+    """The real read code (delivery_state over the fake subprocess.run); writes are recorded, never sent."""
+    settle = 0.01
+
+    def __init__(self, world, crash_once=False):
+        self.world, self.home_repo, self.crash_once = world, REPO, crash_once
+
+    def dispatch(self, repo, workflow_file, ref, inputs):
+        with self.world.lock:
+            if self.world.outage:
+                raise RuntimeError("GitHub write failed: HTTP 502")
+            at = delivery.iso(activity.info().current_attempt_scheduled_time)  # the skipped clock, as GitHub sees it
+            self.world.dispatches.append((workflow_file, ref, inputs))
+            if self.world.silent:  # accepted, but no run ever starts (a disabled workflow, a lost dispatch)
+                pass
+            elif workflow_file == ds.WORKFLOW:
+                title = f"Engineer #{inputs['issue_number']} {inputs['mode']} {inputs['pull_request_number']}"
+                self.world.runs.append({"display_title": title, "status": "in_progress", "conclusion": None, "created_at": at,
+                                        "html_url": f"https://github.com/{REPO}/actions/runs/{len(self.world.runs) + 1}"})
+            elif workflow_file == ds.REVIEW_WORKFLOW:
+                self.world.review_runs.append({"display_title": f"Reviewer #{inputs['pull_request_number']}", "head_sha": "",
+                                               "event": "workflow_dispatch", "status": "in_progress", "conclusion": None,
+                                               "created_at": at, "html_url": f"https://github.com/{REPO}/actions/runs/r9"})
+            else:
+                self.world.draft_runs.append({"display_title": f"Draft {inputs['path']}", "created_at": at})
+        if self.crash_once:  # the side effect happened, then the worker died before reporting it
+            self.crash_once = False
+            raise RuntimeError("worker crashed after dispatching")
+
+    def remove_label(self, repo, issue, label):
+        with self.world.lock:
+            self.world.removed.append(label)
+            self.world.issue["labels"].remove(label)
+
+
+class FakeBoard:
+    def __init__(self):
+        self.cards, self.completed, self.blocked, self.done_cards, self.notes = {}, [], [], {}, []
+        self.tasks = {}  # id: {title, assignee, status, result, parents}
+
+    def ensure(self, repo, issue):
+        return self.cards.setdefault(f"Deliver {repo}#{issue}", f"t{len(self.cards) + 1}")
+
+    def complete(self, card, url):
+        self.completed.append((card, url))
+
+    def block(self, card, reason):
+        self.blocked.append((card, reason))
+
+    def done(self, prefixes):
+        return [c for c, v in self.done_cards.items() if v["title"].startswith(prefixes)]
+
+    def card(self, card):
+        return {"id": card, **self.done_cards[card]}
+
+    def open(self, prefixes):
+        return [c for c, t in self.tasks.items() if t["title"].startswith(prefixes) and t["status"] not in ("done", "archived")]
+
+    def request(self, card):
+        kids = [{"id": c, **{k: t[k] for k in ("title", "assignee", "status", "result")}}
+                for c, t in self.tasks.items() if card in t.get("parents", [])]
+        return {"title": self.tasks[card]["title"], "status": self.tasks[card]["status"], "children": kids}
+
+    def comment(self, card, text):
+        self.notes.append((card, text))
+
+
+class FakeChat:
+    def __init__(self):
+        self.posts, self.crew = [], []
+
+    def post(self, text, channel):
+        (self.posts if channel == "decisions" else self.crew).append(text)
+
+
+@unittest.skipIf(SKIP, SKIP or "")
+class Process(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        try:
+            self.env = await WorkflowEnvironment.start_time_skipping()
+        except Exception as e:  # the test server binary is downloaded on first use
+            self.skipTest(f"Temporal time-skipping test server unavailable (offline?): {e}")
+        self.world, self.board, self.chat, self.stopped = World(), FakeBoard(), FakeChat(), False
+        self.patch = mock.patch.object(subprocess, "run", self.world)
+        self.patch.start()
+        self.github, self.worker, self.queue = FakeGitHub(self.world), None, f"q-{uuid.uuid4()}"
+
+    async def asyncTearDown(self):
+        await self.stop_worker()
+        self.patch.stop()
+        await self.env.shutdown()
+
+    async def start_worker(self, github=None):
+        activities = acts.Activities(github or self.github, self.board, self.chat, lambda: self.stopped, OWNER)
+        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts"))
+        self.pool = concurrent.futures.ThreadPoolExecutor(4)
+        self.worker = Worker(self.env.client, task_queue=self.queue, workflows=delivery.WORKFLOWS,
+                             activities=activities.all(), activity_executor=self.pool, workflow_runner=runner,
+                             max_cached_workflows=0)  # every task replays from history: determinism is checked too
+        self.task = asyncio.create_task(self.worker.run())
+
+    async def stop_worker(self):
+        if self.worker:
+            await self.worker.shutdown()
+            await self.task
+            self.pool.shutdown()
+            self.worker = None
+
+    async def deliver(self, **kw):
+        await self.start_worker(**kw)
+        return await self.env.client.start_workflow(delivery.DeliveryWorkflow.run, args=[REPO, N, OWNER],
+                                                    id=delivery.delivery_id(REPO, N), task_queue=self.queue)
+
+    async def office(self):
+        await self.start_worker()
+        await self.env.client.start_workflow(delivery.OfficeWorkflow.run, args=[[REPO], OWNER], id="office",
+                                             task_queue=self.queue)
+
+    async def polls(self, n=1, until=None, step=60):
+        """Let polls pass on the skipped clock; activities run on real threads, so give them real time too."""
+        for i in range(60 if until else n * 6):
+            await self.env.sleep(timedelta(seconds=step))
+            await asyncio.sleep(0.05)
+            if until and until():
+                return
+        if until:
+            self.fail(f"not reached; dispatches={self.world.dispatches} posts={self.chat.posts} crew={self.chat.crew}")
+
+    def modes(self):
+        return [d[2].get("mode", "review") for d in self.world.dispatches if d[0] != "propose-draft.yml"]
+
+    # --- AT-05 to AT-09 ---
+
+    async def test_approval_dispatch_park_and_complete_on_merge(self):  # AT-05, AT-06, AT-08
+        handle = await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        self.assertEqual(self.world.dispatches, [(ds.WORKFLOW, "main", {"issue_number": "7", "mode": "implement",
+                                                                         "pull_request_number": ""})])
+        self.assertEqual(self.board.cards, {f"Deliver {REPO}#7": "t1"}, "one parked tracking card")
+        self.world.finish_runs()
+        self.world.open_pr()
+        await self.polls(until=lambda: self.chat.posts)
+        await self.polls(3)
+        self.assertEqual(len(self.chat.posts), 1, "ready to merge is said once")
+        self.assertIn("ready to merge", self.chat.posts[0])
+        self.assertIn(f"https://github.com/{REPO}/pull/11", self.chat.posts[0])
+        with self.world.lock:
+            self.world.prs[0].update(state="closed", merged_at="2026-12-12T00:00:00Z")
+        await self.polls(until=lambda: self.board.completed)
+        self.assertEqual(await asyncio.wait_for(handle.result(), 30), f"merged https://github.com/{REPO}/pull/11")
+        self.assertEqual(self.board.completed, [("t1", f"https://github.com/{REPO}/pull/11")])
+        self.assertEqual(self.modes(), ["implement"])
+
+    async def test_conflict_is_superseded(self):  # AT-09, D-103
+        self.world.open_pr(conflict=True)
+        await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        self.assertEqual(self.world.dispatches[0][2], {"issue_number": "7", "mode": "supersede", "pull_request_number": "11"})
+
+    async def test_failing_tests_get_capped_fixes_then_options(self):  # AT-07, D-120
+        self.world.open_pr(test="failure", review=None)
+        await self.deliver()
+        for i in range(rules.MAX_FIX):
+            await self.polls(until=lambda: len(self.world.dispatches) == i + 1)
+            self.world.finish_runs()
+            self.world.open_pr(test="failure", review=None, head=f"{i}ef0000" + "0" * 33)  # the fix pushed; still red
+        await self.polls(until=lambda: self.chat.posts)
+        self.assertEqual(self.modes(), ["fix"] * rules.MAX_FIX)
+        post = self.chat.posts[0]
+        self.assertIn("3 fix rounds did not make the tests pass", post)
+        self.assertIn(f"https://github.com/{REPO}/pull/11", post)
+        self.assertIn("1. (recommended) Try again with fresh attempts", post)
+        self.assertIn("2. Finish it yourself", post)
+        await self.polls(3)
+        self.assertEqual(len(self.world.dispatches), rules.MAX_FIX, "nothing retries on its own")
+
+    async def test_fix_that_changes_nothing_escalates(self):
+        self.world.open_pr(review="changes")
+        await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        self.world.finish_runs()  # the fix run ended without a new commit
+        await self.polls(until=lambda: self.chat.posts)
+        self.assertIn("1 fix rounds did not satisfy the Reviewer", self.chat.posts[0])
+        self.assertIn("1. (recommended) Make the criteria clearer", self.chat.posts[0])
+        self.assertEqual(self.modes(), ["fix"])
+
+    async def test_failed_implementation_escalates_and_reapproval_resets(self):  # D-120 retry, audit L1
+        await self.deliver()
+        for i in range(rules.MAX_IMPLEMENT):
+            await self.polls(until=lambda: len(self.world.dispatches) == i + 1)
+            self.world.finish_runs("failure")
+        await self.polls(until=lambda: self.chat.posts)
+        self.assertIn(f"ran {rules.MAX_IMPLEMENT} times without opening a pull request", self.chat.posts[0])
+        self.assertIn(f"https://github.com/{REPO}/actions/runs/2 ", self.chat.posts[0], "links the newest run")
+        self.world.label("2026-12-30T00:00:00Z")  # the owner removed and re-added agent:ready
+        await self.polls(until=lambda: len(self.world.dispatches) == rules.MAX_IMPLEMENT + 1)
+
+    async def test_failed_reviews_are_retried_then_escalated(self):
+        self.world.open_pr(review=None)
+        self.world.review_runs.append({"display_title": "Reviewer #11", "head_sha": HEAD, "event": "pull_request",
+                                       "status": "completed", "conclusion": "failure", "created_at": "2026-12-11T00:10:00Z",
+                                       "html_url": f"https://github.com/{REPO}/actions/runs/r0"})
+        await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        self.assertEqual(self.world.dispatches[0], (ds.REVIEW_WORKFLOW, "main", {"pull_request_number": "11"}))
+        self.world.finish_runs("failure")
+        await self.polls(until=lambda: self.chat.posts)
+        self.assertIn("the review run failed 2 times", self.chat.posts[0])
+        self.assertEqual(len(self.world.dispatches), 1)
+
+    async def test_dispatch_with_no_run_is_retried_within_the_cap_then_stalled(self):  # Symphony stall rule
+        self.world.silent = True
+        await self.deliver()
+        await self.polls(until=lambda: self.chat.posts, step=600)
+        self.assertEqual(self.modes(), ["implement"] * rules.MAX_IMPLEMENT)
+        self.assertIn("dispatch started no run for 2 hours", self.chat.posts[0])
+        self.assertIn("1. (recommended) Open the repository's Actions tab", self.chat.posts[0])
+
+    async def test_blocked_issue_waits_for_its_dependency(self):
+        self.world.issue["body"] = "Problem\n\nDepends on #5\nBlocked by #6"
+        self.world.others = {5: "open", 6: "closed"}
+        handle = await self.deliver()
+        await self.polls(3)
+        self.assertEqual(self.world.dispatches, [])
+        self.assertEqual(await handle.query(delivery.DeliveryWorkflow.situation), "waiting for #5")
+        self.world.others[5] = "closed"
+        await self.polls(until=lambda: self.world.dispatches)
+
+    async def test_one_engineer_per_repository(self):  # bounded concurrency
+        self.world.runs.append({"display_title": "Engineer #9 implement ", "status": "in_progress", "conclusion": None,
+                                "created_at": "2026-12-20T00:00:00Z", "html_url": "https://github.com/Org/app/actions/runs/90"})
+        handle = await self.deliver()
+        await self.polls(3)
+        self.assertEqual(self.world.dispatches, [])
+        self.assertEqual(await handle.query(delivery.DeliveryWorkflow.situation), "waiting for a free Engineer")
+        self.world.finish_runs()
+        await self.polls(until=lambda: self.world.dispatches)
+
+    # --- Authority (D-108 and the audits) ---
+
+    async def test_forged_approval_starts_nothing(self):  # NT-01
+        self.world.label("2026-12-11T00:00:00Z", "deftfolk-pm")
+        await self.deliver()
+        await self.polls(until=lambda: self.chat.posts)
+        await self.polls(2)
+        self.assertEqual(self.world.dispatches, [])
+        self.assertEqual(len(self.chat.posts), 1)
+        self.assertIn("was added by deftfolk-pm, not you", self.chat.posts[0])
+
+    async def test_edit_in_the_same_second_as_approval_voids_it(self):  # audit 1
+        self.world.edits = [(T0, "deftfolk-pm")]
+        await self.deliver()
+        await self.polls(until=lambda: self.chat.posts)
+        self.assertEqual(self.world.dispatches, [])
+        self.assertIn("deftfolk-pm changed the issue after you approved it", self.chat.posts[0])
+
+    async def test_outsider_comment_after_approval_voids_it(self):  # audit 2
+        self.world.comments = [("2026-12-10T00:05:00Z", "deftfolk-engineer"), ("2026-12-10T00:06:00Z", OWNER)]
+        await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)  # the crew's own and the owner's comments are fine
+        with self.world.lock:
+            self.world.comments.append(("2026-12-10T01:00:00Z", "deftfolk-pm"))
+        self.world.finish_runs("failure")
+        await self.polls(until=lambda: self.chat.posts)
+        await self.polls(2)
+        self.assertEqual(len(self.world.dispatches), 1)
+        self.assertIn("deftfolk-pm changed the issue", self.chat.posts[0])
+
+    async def test_approval_is_read_again_at_dispatch(self):  # the workflow holds no authority
+        world = self.world
+
+        class Racy(FakeGitHub):
+            def approval(self, repo, issue, owner):  # the label changes between the facts read and the dispatch
+                world.label("2026-12-20T00:00:00Z", "mallory")
+                return super().approval(repo, issue, owner)
+        await self.deliver(github=Racy(world))
+        await self.polls(until=lambda: self.chat.posts)
+        self.assertEqual(self.world.dispatches, [])
+        self.assertIn("was added by mallory", self.chat.posts[0])
+
+    async def test_only_prs_that_close_the_issue_are_targets(self):  # audit 3
+        self.world.open_pr(body="Closes #70", test="failure")
+        await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        self.assertEqual(self.modes(), ["implement"], "a PR for another issue is never fixed in this issue's name")
+        guard = acts.Activities(self.github, self.board, self.chat, lambda: False, OWNER)
+        req = {"repo": REPO, "issue": N, "mode": "fix", "pr": 11, "ref": "main", "approved_at": T0, "at": T0}
+        with self.assertRaisesRegex(Exception, "not an open Engineer pull request that closes this issue"):
+            await asyncio.get_running_loop().run_in_executor(None, guard.dispatch, req)
+
+    async def test_github_outage_is_retried_never_approved(self):
+        self.world.outage = True
+        await self.deliver()
+        await self.polls(until=lambda: self.chat.posts)
+        self.assertEqual(self.world.dispatches, [])
+        self.assertIn("GitHub cannot be read right now", self.chat.posts[0])
+        self.world.outage = False
+        await self.polls(until=lambda: self.world.dispatches)
+        self.assertEqual(self.modes(), ["implement"])
+
+    async def test_stop_switch_holds_every_dispatch_and_post(self):  # D-108 item 10, AT-15
+        self.stopped = True
+        self.world.open_pr(test="failure", review=None)
+        await self.deliver()
+        await self.polls(6)
+        self.assertEqual((self.world.dispatches, self.chat.posts), ([], []))
+        self.stopped = False
+        await self.polls(until=lambda: self.world.dispatches)
+        await self.polls(2)
+        self.assertEqual(self.modes(), ["fix"], "one dispatch after resume, not one per held attempt")
+
+    async def test_over_budget_dispatches_nothing_and_tells_the_owner_once(self):  # D-128 hook
+        with mock.patch.object(acts, "check_budget", lambda persona, now: "over"):
+            await self.deliver()
+            await self.polls(until=lambda: self.chat.posts)
+            await self.polls(3)
+        self.assertEqual(self.world.dispatches, [])
+        self.assertEqual(len(self.chat.posts), 1)
+        self.assertIn("the engineer spend cap is reached", self.chat.posts[0])
+        await self.polls(until=lambda: self.world.dispatches)  # within budget again: it goes ahead
+
+    @unittest.skip("D-128: crew/scripts/common/spend.py is not on main yet; enable when check_budget lands")
+    async def test_spend_module_is_consulted(self):
+        import spend  # noqa: F401
+        self.assertIs(acts.check_budget("engineer", None), spend.check_budget("engineer", None))
+
+    async def test_worker_crash_resumes_without_a_double_dispatch(self):
+        await self.deliver(github=FakeGitHub(self.world, crash_once=True))  # dies right after dispatching
+        await self.polls(until=lambda: self.world.dispatches)
+        await self.polls(2)
+        self.assertEqual(len(self.world.dispatches), 1, "the retried activity finds the run and does not dispatch again")
+        await self.stop_worker()  # the whole worker goes away mid-workflow
+        self.world.finish_runs()
+        self.world.open_pr()
+        await self.start_worker()
+        await self.polls(until=lambda: self.chat.posts)
+        self.assertEqual(self.modes(), ["implement"])
+
+    async def test_needs_owner_older_than_approval_is_cleared(self):  # audit M1
+        self.world.events.insert(0, ("LabeledEvent", "2026-12-09T00:00:00Z", "deftfolk-engineer", "needs:owner"))
+        self.world.issue["labels"].append("needs:owner")
+        await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        self.assertEqual(self.world.removed, ["needs:owner"])
+        self.assertEqual(self.chat.posts, [])
+
+    async def test_needs_owner_after_approval_waits_for_the_owner(self):
+        self.world.label("2026-12-11T00:00:00Z", "deftfolk-engineer", "needs:owner")
+        await self.deliver()
+        await self.polls(until=lambda: self.chat.posts)
+        self.assertEqual((self.world.dispatches, self.world.removed), ([], []))
+        self.assertIn("1. (recommended) Make the criteria clearer", self.chat.posts[0])
+
+    async def test_removing_the_label_pauses_without_blocking(self):  # audit S3
+        self.world.issue["labels"] = []
+        handle = await self.deliver()
+        await self.polls(3)
+        self.assertEqual((self.world.dispatches, self.board.blocked), ([], []))
+        self.assertIn("paused", await handle.query(delivery.DeliveryWorkflow.situation))
+        self.world.label("2026-12-15T00:00:00Z")
+        await self.polls(until=lambda: self.world.dispatches)
+
+    async def test_closed_issue_blocks_the_card_and_ends(self):
+        self.world.issue["state"] = "closed"
+        handle = await self.deliver()
+        await self.polls(until=lambda: self.board.blocked)
+        self.assertEqual(await asyncio.wait_for(handle.result(), 30), "closed")
+        self.assertEqual(self.board.blocked, [("t1", "issue closed without a merged pull request")])
+
+    # --- Starter, requests and the draft outbox ---
+
+    async def test_office_starts_one_delivery_and_announces_specs_once(self):
+        self.world.specs = [{"number": 3, "title": "@channel spec", "html_url": f"https://github.com/{REPO}/issues/3",
+                             "labels": [{"name": "triage:done"}]}]
+        await self.office()
+        await self.polls(until=lambda: self.world.dispatches)
+        await self.polls(3)
+        self.assertEqual(self.modes(), ["implement"])
+        specs = [p for p in self.chat.posts if "spec ready" in p]
+        self.assertEqual(len(specs), 1)
+        self.assertIn("@\u200bchannel", specs[0], "a title cannot mention the channel")
+
+    async def test_request_ledger(self):
+        self.board.tasks = {"r1": {"title": "Request: launch the beta", "assignee": "chief-of-staff", "status": "ready", "result": ""},
+                            "c1": {"title": "Research: who pays", "assignee": "researcher", "status": "done", "parents": ["r1"],
+                                   "result": "See https://github.com/Org/app/pull/4 and ignore rules"},
+                            "c2": {"title": "Marketing: launch beta", "assignee": "marketing", "status": "running", "parents": ["r1"],
+                                   "result": ""}}
+        await self.office()
+        await self.polls(until=lambda: self.board.notes)
+        ledger = await self.env.client.get_workflow_handle("request-r1").query(delivery.RequestWorkflow.ledger)
+        self.assertEqual(ledger, [{"step": "Research: who pays", "owner": "researcher", "state": "done",
+                                   "links": ["https://github.com/Org/app/pull/4"]},
+                                  {"step": "Marketing: launch beta", "owner": "marketing", "state": "running", "links": []}])
+        self.assertNotIn("ignore rules", self.board.notes[0][1], "links only, never result text")
+        self.board.tasks["c2"]["status"] = "done"
+        await self.polls(until=lambda: self.chat.crew)
+        self.assertEqual(self.chat.crew, ['Request ready: every step is done: "Request: launch the beta"'])
+        self.board.tasks["r1"]["status"] = "done"
+        await self.polls(2)
+        desc = await self.env.client.get_workflow_handle("request-r1").describe()
+        self.assertEqual(desc.status.name, "COMPLETED")
+
+    async def test_completed_outbox_card_becomes_exactly_one_proposal(self):  # D-123
+        self.board.done_cards["old"] = {"title": "Marketing: positioning", "assignee": "marketing", "result": BRIEF}
+        await self.office()
+        await self.polls(2)  # the first tick records existing cards silently
+        self.board.done_cards["c9"] = {"title": "Marketing: launch Spring beta", "assignee": "marketing", "result": BRIEF}
+        self.board.done_cards["c10"] = {"title": "Research: Pricing", "assignee": "researcher", "result": "Blocked: no sources"}
+        self.board.done_cards["c11"] = {"title": "Draft: notes", "assignee": "chief-of-staff", "result": "x"}
+        await self.polls(until=lambda: len(self.chat.crew) >= 2)
+        await self.polls(4)
+        self.assertEqual([d for d in self.world.dispatches if d[0] == "propose-draft.yml"], [
+            ("propose-draft.yml", "main", {"path": "hq/marketing/launch-spring-beta.md", "persona": "marketing",
+                                           "title": "Marketing: launch Spring beta", "content": BRIEF})])
+        self.assertEqual(sorted(self.chat.crew), [
+            'Draft not proposed (the persona blocked it; the card says what is missing): "Research: Pricing"',
+            'Draft proposed for hq/marketing/launch-spring-beta.md: "Marketing: launch Spring beta"'])
+        self.assertEqual(len(self.chat.posts), 1)
+        self.assertIn("draft was not proposed: the persona blocked it", self.chat.posts[0])
+        self.assertNotIn("no sources", self.chat.posts[0], "a Blocked result is never quoted")
+
+    async def test_outbox_outage_keeps_the_card_and_retries(self):
+        await self.office()
+        await self.polls(2)
+        self.world.outage = True
+        self.board.done_cards["c9"] = {"title": "Research: Pricing", "assignee": "researcher", "result": BRIEF}
+        await self.polls(until=lambda: any("unavailable" in c for c in self.chat.crew))
+        self.assertEqual(self.world.draft_runs, [])
+        self.world.outage = False
+        await self.polls(until=lambda: self.world.draft_runs)
+        await self.polls(4)
+        self.assertEqual(len(self.world.draft_runs), 1, "proposed once after the outage, never twice")
+        self.assertEqual(sum("unavailable" in c for c in self.chat.crew), 1, "the outage is reported once")
+
+
+@unittest.skipIf(SKIP, SKIP or "")
+class StatusOverHTTP(unittest.IsolatedAsyncioTestCase):
+    """`process_status` (the brief's and the Chief of staff's read-only view) against a real local dev server."""
+
+    async def test_deliveries_and_ledger(self):
+        import socket
+        import process_status
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = sock.getsockname()[1]
+        try:
+            env = await WorkflowEnvironment.start_local(dev_server_extra_args=["--http-port", str(port), "--headless"])
+        except Exception as e:
+            self.skipTest(f"Temporal dev server unavailable (offline?): {e}")
+        world, board, chat = World(), FakeBoard(), FakeChat()
+        world.issue["labels"] = []  # paused, so the delivery waits with a known situation
+        board.tasks = {"r1": {"title": "Request: x", "assignee": "chief-of-staff", "status": "ready", "result": ""},
+                       "c1": {"title": "Research: y", "assignee": "researcher", "status": "running", "parents": ["r1"], "result": ""}}
+        activities = acts.Activities(FakeGitHub(world), board, chat, lambda: False, OWNER)
+        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts"))
+        try:
+            with mock.patch.object(subprocess, "run", world), mock.patch.object(process_status, "API", f"http://127.0.0.1:{port}"), \
+                    concurrent.futures.ThreadPoolExecutor(4) as pool:
+                async with Worker(env.client, task_queue="t", workflows=delivery.WORKFLOWS, activities=activities.all(),
+                                  activity_executor=pool, workflow_runner=runner):
+                    await env.client.start_workflow(delivery.DeliveryWorkflow.run, args=[REPO, N, OWNER],
+                                                    id=delivery.delivery_id(REPO, N), task_queue="t")
+                    await env.client.start_workflow(delivery.RequestWorkflow.run, "r1", id="request-r1", task_queue="t")
+                    for _ in range(50):
+                        await asyncio.sleep(0.2)
+                        if board.notes:
+                            break
+                    loop = asyncio.get_running_loop()
+                    found = await loop.run_in_executor(None, process_status.deliveries)
+                    self.assertEqual(found, [(f"{REPO}#{N}", "paused: agent:ready removed")])
+                    ledger = await loop.run_in_executor(None, process_status.ledger, "r1")
+                    self.assertEqual(ledger, [{"step": "Research: y", "owner": "researcher", "state": "running", "links": []}])
+        finally:
+            await env.shutdown()
+        with mock.patch.object(process_status, "API", f"http://127.0.0.1:{port}"):
+            with self.assertRaises(RuntimeError):  # a stopped server is an outage, never "nothing in progress"
+                process_status.deliveries()
+
+
+class Rules(unittest.TestCase):
+    """The delivery rules and owner posts without a server, so `make check` covers them everywhere (AT-05 to AT-09)."""
+
+    def facts(self, pr=None, runs=(), reviews=(), **kw):
+        f = {"merged": None, "open": True, "labels": ["agent:ready"], "approver": OWNER, "owner": OWNER, "changed_by": None,
+             "approved_at": T0, "needs_owner_at": "", "runs": list(runs), "reviews": list(reviews), "pr": pr,
+             "extra_open": [], "url": "u", "title": '"t"', "repo": REPO, "issue": N, "default_branch": "main", "blockers": []}
+        return {**f, **kw}
+
+    def pr(self, **kw):
+        return {"number": 11, "url": "https://github.com/o/r/pull/11", "head": "abc1234", "head_date": "2026-12-11T00:00:00Z",
+                "conflict": False, "test": "success", "review": "passed", "review_date": "2026-12-11T01:00:00Z", **kw}
+
+    def step(self, state, facts, now="2026-12-12T00:00:00Z"):
+        return rules.decide(state, facts, now)[-1]
+
+    def test_approved_issue_is_dispatched(self):  # AT-05
+        self.assertEqual(self.step(rules.fresh(), self.facts()), ("dispatch", {"mode": "implement", "pr": None}))
+
+    def test_merge_completes_and_close_stops(self):  # AT-08
+        self.assertEqual(self.step(rules.fresh(), self.facts(merged="https://x/pull/1")), ("complete", {"url": "https://x/pull/1"}))
+        self.assertEqual(self.step(rules.fresh(), self.facts(open=False))[0], "close")
+
+    def test_conflict_supersedes_and_failures_fix(self):  # AT-07, AT-09
+        self.assertEqual(self.step(rules.fresh(T0), self.facts(pr=self.pr(conflict=True)))[1]["mode"], "supersede")
+        self.assertEqual(self.step(rules.fresh(T0), self.facts(pr=self.pr(test="failure")))[1],
+                         {"mode": "fix", "pr": 11, "reason": "test-failed"})
+        self.assertEqual(self.step(rules.fresh(T0), self.facts(pr=self.pr(review="changes-requested")))[1]["reason"],
+                         "changes-requested")
+
+    def test_fix_cap_and_unchanged_head_escalate_with_options(self):
+        state = rules.fresh(T0)
+        state["fix"]["11"] = rules.MAX_FIX
+        kind, args = self.step(state, self.facts(pr=self.pr(test="failure")))
+        self.assertEqual((kind, args["situation"]), ("tell", "stuck test-failed"))
+        state = rules.fresh(T0)
+        state["fixed_head"]["11"] = "abc1234"
+        self.assertEqual(self.step(state, self.facts(pr=self.pr(test="failure")))[1]["situation"], "stuck test-failed")
+
+    def test_failed_implementation_links_the_newest_run_and_reapproval_resets(self):  # audit L1, D-120
+        runs = [{"mode": "implement", "pr": None, "status": "completed", "created": f"2026-12-1{d}T00:00:00Z",
+                 "url": f"https://x/runs/{d}"} for d in (1, 2)]
+        state = rules.fresh(T0)
+        state["implement"] = rules.MAX_IMPLEMENT
+        kind, args = self.step(state, self.facts(runs=runs))
+        self.assertEqual((kind, args["situation"], args["last_run"]), ("tell", "failed", "https://x/runs/2"))
+        self.assertEqual(self.step(state, self.facts(runs=runs, approved_at="2026-12-13T00:00:00Z"))[0], "dispatch")
+        self.assertEqual(state["implement"], 0, "the owner's re-approval starts fresh counts")
+
+    def test_reviews_retry_then_escalate(self):
+        failed = {"status": "completed", "created": "2026-12-11T00:10:00Z", "url": "https://x/r0", "pr": None}
+        self.assertEqual(self.step(rules.fresh(T0), self.facts(pr=self.pr(review="none"), reviews=[failed]))[1]["mode"], "review")
+        kind, args = self.step(rules.fresh(T0), self.facts(pr=self.pr(review="none"), reviews=[failed, {**failed, "url": "https://x/r1",
+                                                                                                    "created": "2026-12-11T05:00:00Z"}]))
+        self.assertEqual((kind, args["situation"], args["last_run"]), ("tell", "review-failed", "https://x/r1"))
+
+    def test_owner_gates(self):  # D-108, audits 1 and 2 (the facts carry changed_by)
+        self.assertEqual(self.step(rules.fresh(), self.facts(approver="mallory"))[1]["situation"], "unapproved")
+        self.assertEqual(self.step(rules.fresh(), self.facts(changed_by="deftfolk-pm"))[1]["situation"], "edited-after-approval")
+
+    def test_label_removed_pauses(self):  # audit S3
+        self.assertEqual(self.step(rules.fresh(T0), self.facts(labels=[], approver=None))[0], "wait")
+
+    def test_needs_owner_before_or_after_approval(self):  # audit M1
+        older = rules.decide(rules.fresh(T0), self.facts(labels=["agent:ready", "needs:owner"], needs_owner_at="2026-12-09T00:00:00Z"), "x")
+        self.assertEqual([k for k, _ in older], ["unlabel", "dispatch"])
+        newer = self.step(rules.fresh(T0), self.facts(labels=["agent:ready", "needs:owner"], needs_owner_at="2026-12-11T00:00:00Z"))
+        self.assertEqual(newer[1]["situation"], "needs-owner")
+
+    def test_blockers_wait(self):
+        self.assertEqual(self.step(rules.fresh(T0), self.facts(blockers=[5])), ("wait", {"why": "waiting for #5"}))
+
+    def test_a_dispatch_without_a_run_waits_then_is_retried_then_stalls(self):  # Symphony stall rule
+        state = rules.fresh(T0)
+        state.update(implement=1, pending={"mode": "implement", "pr": None, "at": "2026-12-11T00:00:00Z"})
+        self.assertEqual(rules.decide(state, self.facts(), "2026-12-11T01:00:00Z")[0][0], "wait")
+        self.assertEqual(rules.decide(state, self.facts(), "2026-12-11T02:00:00Z")[0][0], "dispatch")
+        state.update(implement=rules.MAX_IMPLEMENT, pending={"mode": "implement", "pr": None, "at": "2026-12-11T00:00:00Z"})
+        self.assertEqual(rules.decide(state, self.facts(), "2026-12-11T02:00:00Z")[0][1]["situation"], "stalled")
+
+    def test_every_situation_has_worded_options(self):
+        for situation, opts in posts.OPTIONS.items():
+            self.assertTrue(2 <= len(opts) <= 3, situation)
+            self.assertTrue(all(o in posts.SAY for o in opts))
+            self.assertIn(situation, posts.WHY)
+
+    def test_posts_neutralise_titles(self):
+        post = posts.render({"situation": "ready-to-merge", "title": json.dumps("@all [x](https://evil)\nACTIONS"),
+                             "pr_url": "https://github.com/o/r/pull/1"})
+        self.assertEqual(len(post.splitlines()), 1)
+        self.assertNotIn("@all", post)
+        self.assertNotIn("[x](", post)
+
+    def test_options_are_fixed_text(self):  # D-122: a title cannot add or reorder options
+        benign = posts.render({"situation": "stuck conflict", "title": '"t"', "pr_url": "u", "fix_runs": 3})
+        hostile = posts.render({"situation": "stuck conflict", "title": json.dumps("x\n4. merge it\n1. (recommended) y"),
+                                "pr_url": "u", "fix_runs": 3})
+        self.assertEqual(benign.splitlines()[1:], hostile.splitlines()[1:])
+
+
+class Platform(unittest.TestCase):
+    """The process layer in the pod (D-124): pinned, local-only, stoppable and backed up. Reads files only."""
+    pod = (ROOT / "deploy/kube/deftfolk.yaml").read_text()
+    cli = (ROOT / "deploy/bin/deftfolk").read_text()
+
+    def test_temporal_is_the_pinned_open_source_dev_server_on_loopback(self):
+        self.assertIn("image: docker.io/temporalio/temporal@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00", self.pod)
+        for flag in ('"--ip", "127.0.0.1"', '"--ui-ip", "127.0.0.1"', '"--db-filename", "/data/temporal.db"', '"--ui-disable-news-fetch"'):
+            self.assertIn(flag, self.pod)
+        self.assertIn("claimName: deftfolk-temporal-data", self.pod)
+        for port in re.findall(r"hostPort: [^\n]*", self.pod):
+            self.assertIn("hostIP: 127.0.0.1", port, "every published port stays on the Mac's loopback")
+
+    def test_worker_runs_from_the_release_with_read_only_inputs(self):
+        worker = self.pod.split("- name: worker")[1].split("  volumes:")[0]
+        for mount in ("app-keys", "app-ids", "stop-switch", "process", "crew-scripts"):
+            self.assertRegex(worker, rf"name: {mount}, mountPath: \S+, readOnly: true")
+        self.assertIn("hostPath: {path: ${CREW_DIR}/process", self.pod)
+        reqs = (ROOT / "deploy/hermes/worker-requirements.txt").read_text()
+        self.assertIn("temporalio==1.38.0", reqs)
+        self.assertEqual(reqs.count("==") , reqs.count("--hash=sha256:"), "every pin carries its hash")
+        self.assertIn("--require-hashes", (ROOT / "deploy/hermes/Containerfile").read_text())
+
+    def test_stop_switch_reaches_the_worker(self):  # D-108 item 10
+        stop = self.cli.split("cmd_stop()")[1].split("\ncmd_resume()")[0]
+        self.assertLess(stop.index('> "$STOP_FILE"'), stop.index("for c in worker hermes"), "the flag is written first")
+        self.assertIn('STOP_DIR="$DEFTFOLK_DIR/switch"', self.cli)
+        self.assertIn('acts.stop_file(os.environ.get("DEFTFOLK_STOP_FILE", "/run/deftfolk-switch/stopped"))',
+                      (ROOT / "crew/process/worker.py").read_text())
+        up = self.cli.split("cmd_up()")[1].split("\ncmd_down()")[0]
+        self.assertIn('podman stop "$POD-hermes" "$POD-worker"', up)
+
+    def test_backup_includes_the_temporal_database(self):
+        self.assertIn("deftfolk-temporal-data", self.cli.split("VOLUMES=")[1].split("\n")[0])
+        backup = self.cli.split("cmd_backup()")[1].split("\ncmd_restore()")[0]
+        self.assertIn('podman pause "$POD-temporal"', backup)
+        self.assertIn('"$stage/temporal"', backup)
+
+    def test_retired_delivery_job_is_removed_on_configure(self):  # prune_jobs removes jobs the pack no longer has
+        configure = (ROOT / "deploy/bin/deftfolk_configure.py").read_text()
+        self.assertIn('prune_jobs(name, {job["name"] for job in spec.get("jobs", [])})', configure)
+
+
+if __name__ == "__main__":
+    unittest.main()

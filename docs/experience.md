@@ -80,11 +80,11 @@ Start: Mattermost DM ("we need X").
 1. The Chief of staff restates it and hands it to Product (`conversation` skill, Spec card).
 2. Product opens a spec issue (`write-spec`).
 3. **#decisions:** "Spec ready: X. Approve to build: [issue]". The owner adds `agent:ready` in GitHub.
-4. Engineer builds, Reviewer reviews, the Chief of staff follows up (`delivery-loop`). Progress goes to **#crew**.
+4. Engineer builds, Reviewer reviews, the delivery workflow follows up (D-124). Progress goes to **#crew**.
 5. **#decisions:** "Ready to merge: X, tests and review passed: [PR]". The owner merges in GitHub.
 6. **#crew:** "Shipped X".
 
-Support: `conversation`, `write-spec`, `delivery-loop`. **Gaps:** step 3 does not happen; a finished spec is mentioned only in the next daily brief or when asked. "Started" reports go to #decisions today, which makes the inbox noisy; they belong in #crew.
+Support: `conversation`, `write-spec`, the delivery workflow (D-124). **Gaps:** step 3 does not happen; a finished spec is mentioned only in the next daily brief or when asked. "Started" reports go to #decisions today, which makes the inbox noisy; they belong in #crew.
 
 ### J2b The owner writes the idea in GitHub
 
@@ -132,7 +132,7 @@ Start: #decisions ("Stuck: X, two fix rounds failed").
 
 1. The post offers two or three options with a recommendation, each with the one GitHub step that enacts it (for example "close the PR and re-approve", "edit the criteria", "take it over yourself").
 
-Support: `delivery_state.py` attaches a fixed set of 2 or 3 options to each stuck situation (stuck per reason, failed, review-failed, needs-owner, stalled), and the `delivery-loop` skill words each option with its one GitHub step (D-120). "Retry" means removing and re-adding `agent:ready`: attempts count only from the owner's latest approval. Live test pending.
+Support: the delivery workflow attaches a fixed set of 2 or 3 options to each stuck situation (stuck per reason, failed, review-failed, needs-owner, stalled), each worded with its one GitHub step in `crew/process/posts.py` (D-120, D-124). "Retry" means removing and re-adding `agent:ready`: attempts count only from the owner's latest approval. Live test pending.
 
 ### J8 Stop everything
 
@@ -189,14 +189,14 @@ Two things must change first:
 | J0 first run | Chief of staff | `onboarding` | Exists |
 | J1 direction | Chief of staff (routes), Product | `conversation`, `set-direction`, outbox contract (`draft_path.py`) to `propose-draft`; merging approves it | Skills and contract exist (D-123); the outbox workflow waits on Temporal (D-112). The earlier Chief-drafted path was proven live (Deftfolk #29) |
 | J2 request to spec | Chief of staff, Product | `conversation`, `write-spec` | Exists |
-| J2 spec ready → owner | Chief of staff | `delivery-loop` (spec-ready notice) | Exists (D-114) |
-| J2 build to merge | Chief of staff | `delivery-loop`, `activity_feed.py` (progress to #crew) | Exists (D-114) |
+| J2 spec ready → owner | Chief of staff | the office workflow (spec-ready notice, D-124) | Exists (D-114) |
+| J2 build to merge | Chief of staff | the delivery workflow, `activity_feed.py` (progress to #crew) | Exists (D-114) |
 | J2b owner issue to spec | Product | `write-spec` (from an issue, not only a card), via the feedback job's `IDEAS` | Exists (D-120); live test pending |
 | J3 status | Chief of staff | `conversation`, `needs-you-brief` | Exists |
 | J4 feedback | Product | `feedback-triage` | Exists; live test pending |
 | J5 release | Chief of staff | `conversation` | Exists |
 | J6 weekly | Product | `weekly-review` | Exists; the reply invitation is untested live |
-| J7 stuck | Chief of staff | `delivery-loop` (options per situation) | Exists (D-120); live test pending |
+| J7 stuck | Chief of staff | the delivery workflow (options per situation, D-124) | Exists (D-120); live test pending |
 | J8 stop | Owner | CLI | Exists; chat path open |
 | J9 research | Product, Researcher | `conversation`, `research`, `deep-research` (D-116), outbox contract | Exists offline (D-123); outbox workflow and live test pending |
 | J10 marketing | Marketing (low-trust profile, read-only GitHub, D-121, D-123) | `positioning`, `launch-plan`, `announce`; outbox contract to `propose-draft` | Exists offline; outbox workflow and live test pending |

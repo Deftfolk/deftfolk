@@ -1,4 +1,4 @@
-# Hermes v1.0.8 plus the GitHub CLI, needed by Kanban PR completion contracts (D-82).
+# Hermes v1.0.8 plus the GitHub CLI, needed by Kanban PR completion contracts (D-82), and the Temporal worker venv.
 FROM docker.io/nousresearch/hermes-agent@sha256:799b427a32ba53571d1d07eff3360b2d1ca904e5c9ea27a465dc9c6c4ce71df0
 ARG GH_VERSION=2.108.0
 ARG GH_SHA256=46bb1b078dc84ce817b6a14dc1eeb3e1d7c7e6c16f61a84b73ed8a2f4466df02
@@ -13,3 +13,9 @@ RUN curl -fsSL -o /tmp/mcp.tgz "https://github.com/github/github-mcp-server/rele
  && echo "${MCP_SHA256}  /tmp/mcp.tgz" | sha256sum -c - \
  && mkdir -p /tmp/mcp && tar -xzf /tmp/mcp.tgz -C /tmp/mcp && install -m 0755 /tmp/mcp/github-mcp-server /usr/local/bin/github-mcp-server \
  && rm -rf /tmp/mcp.tgz /tmp/mcp
+# Temporal worker (D-124): the Python SDK, pinned with hashes, in its own venv so Hermes's sealed environment stays
+# untouched. The worker container runs this image so it can use the board CLI and gh on the shared volume.
+COPY worker-requirements.txt /tmp/worker-requirements.txt
+RUN python3 -m venv /opt/deftfolk-worker \
+ && /opt/deftfolk-worker/bin/pip install --no-cache-dir --only-binary=:all: --require-hashes -r /tmp/worker-requirements.txt \
+ && rm /tmp/worker-requirements.txt

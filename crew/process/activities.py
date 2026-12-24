@@ -1,0 +1,331 @@
+"""Activities for the delivery, office and draft workflows (D-124). Temporal retries and times out each one.
+
+The logic that guards authority lives here and runs against fakes in the tests: the stop switch (D-108 item 10), the
+owner's approval read fresh from GitHub before every dispatch (D-108), the target check (audit 3), idempotent
+dispatch (a retried activity never starts a second run), and one-shape owner posts with fixed options (D-114, D-120).
+The backends (`LiveGitHub`, `HermesBoard`, `Mattermost`) only move bytes.
+"""
+import base64
+import json
+import os
+import re
+import threading
+import subprocess
+import sys
+import time
+import urllib.request
+from datetime import timedelta, timezone
+from pathlib import Path
+
+from temporalio import activity
+from temporalio.exceptions import ApplicationError
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/chief-of-staff"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/common"))
+import activity_feed  # noqa: E402
+import draft_path  # noqa: E402
+from posts import render  # noqa: E402
+import delivery_state as ds  # noqa: E402
+
+WORKFLOW_FILE = {"implement": ds.WORKFLOW, "fix": ds.WORKFLOW, "supersede": ds.WORKFLOW, "review": ds.REVIEW_WORKFLOW}
+DRAFT_WORKFLOW = "propose-draft.yml"
+MAX_ENGINEERS = 2  # Engineer runs at once across all repositories; at most one per repository (as in D-100)
+LINK = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/\d+")
+DISPATCH_LOCK = threading.Lock()  # one worker process: check-then-dispatch is atomic across workflows
+DRAFT_PREFIXES = tuple(prefix.strip() for prefix, _, _ in draft_path.OUTBOX.values())
+
+def delivery_iso(t, seconds=0):
+    return (t + timedelta(seconds=seconds)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def check_budget(persona, now):
+    """D-128 hook: spend caps. `spend.check_budget(persona, now)` returns ok, warn or over; until that module lands
+    on main every dispatch counts as within budget, and the test for it is skipped."""
+    try:
+        from spend import check_budget as spend_check
+    except ImportError:
+        return "ok"
+    return spend_check(persona, now)
+
+
+def refuse(message):
+    """Not approved, or not a valid target: never retried; the workflow reads the facts again and tells the owner."""
+    return ApplicationError(message, type="NotApproved", non_retryable=True)
+
+
+class Activities:
+    def __init__(self, github, board, chat, switch, owner, repos=list):
+        self.github, self.board, self.chat, self.switch, self.owner = github, board, chat, switch, owner
+        self.repos = repos  # read at each call, so a newly connected repository needs no restart
+        self.recent = []
+
+    def running(self):
+        if self.switch():  # the stop switch: retried with backoff, so work resumes only after `deftfolk resume`
+            raise ApplicationError("the office is stopped", type="OfficeStopped")
+
+    @activity.defn(name="issue_facts")
+    def issue_facts(self, repo: str, issue: int, owner: str) -> dict:
+        return self.github.facts(repo, issue, owner)
+
+    @activity.defn(name="labelled_issues")
+    def labelled_issues(self, repos: list) -> list:
+        return [{"repo": r, "issue": i["number"], "labelled_at": self.github.label_time(r, i["number"], "agent:ready")}
+                for r in repos or self.repos() for i in self.github.labelled(r, "agent:ready")]
+
+    @activity.defn(name="spec_ready")
+    def spec_ready(self, repos: list) -> list:
+        return [{"repo": r, "issue": i["number"], "url": i["html_url"], "title": ds.quoted(i["title"])}
+                for r in repos or self.repos() for i in self.github.labelled(r, "triage:done")
+                if not {l["name"] for l in i.get("labels", [])} & {"agent:ready", "needs:owner"}]
+
+    @activity.defn(name="dispatch")
+    def dispatch(self, req: dict) -> str:
+        self.running()
+        repo, issue, mode, pr = req["repo"], req["issue"], req["mode"], req["pr"]
+        who, changed_by, approved_at = self.github.approval(repo, issue, self.owner)  # fresh, every time (D-108)
+        if who != self.owner or changed_by or approved_at != req["approved_at"]:
+            raise refuse(f"{repo}#{issue}: the owner's approval changed (approver {who}, changed by {changed_by})")
+        if pr is not None and pr not in self.github.open_agent_prs(repo, issue):
+            raise refuse(f"{repo}#{issue}: #{pr} is not an open Engineer pull request that closes this issue")
+        if self.started(req):
+            return "already started"
+        if activity.info().attempt > 1:  # a previous attempt may have dispatched just before a crash: let it show
+            for _ in range(6):
+                time.sleep(self.github.settle)
+                if self.started(req):
+                    return "already started"
+        if check_budget("reviewer" if mode == "review" else "engineer", activity.info().current_attempt_scheduled_time) == "over":
+            return "over-budget"
+        inputs = {"pull_request_number": str(pr)} if mode == "review" else \
+            {"issue_number": str(issue), "mode": mode, "pull_request_number": "" if pr is None else str(pr)}
+        with DISPATCH_LOCK:
+            if mode != "review" and self.busy(req):
+                return "busy"
+            self.github.dispatch(repo, WORKFLOW_FILE[mode], req["ref"], inputs)
+            if mode != "review":
+                self.recent.append(req)
+        return "dispatched"
+
+    def busy(self, req):
+        """Bounded concurrency: one Engineer run per repository and MAX_ENGINEERS in all. Counts runs GitHub shows as
+        active, plus this worker's dispatches from the last two minutes whose run does not show yet."""
+        now = delivery_iso(activity.info().current_attempt_scheduled_time, -120)
+        self.recent = [r for r in self.recent if r["at"] >= now and not self.started(r)]
+        active = {r: sum(x["status"] in ds.ACTIVE for runs in self.github.engineer_runs(r).values() for x in runs)
+                  for r in set(self.repos()) | {req["repo"]}}
+        for r in self.recent:
+            active[r["repo"]] = active.get(r["repo"], 0) + 1
+        return active[req["repo"]] >= 1 or sum(active.values()) >= MAX_ENGINEERS
+
+    def started(self, req):
+        if req["mode"] == "review":
+            return any(r["pr"] == req["pr"] and r["created"] >= req["at"] for r in self.github.review_runs(req["repo"]))
+        return any(r["mode"] == req["mode"] and r["pr"] == req["pr"] and r["created"] >= req["at"]
+                   for r in self.github.engineer_runs(req["repo"]).get(int(req["issue"]), []))
+
+    @activity.defn(name="tell_owner")
+    def tell_owner(self, message: dict) -> None:
+        self.running()  # bots are silent while the office is stopped (AT-15)
+        self.chat.post(render(message), "decisions")
+
+    @activity.defn(name="tell_crew")
+    def tell_crew(self, what: str, title: str) -> None:
+        """One line to the #crew activity feed (D-114), the title neutralised like every feed line."""
+        self.running()
+        self.chat.post(f"{what}: {activity_feed.shown(title)}", "crew")
+
+    @activity.defn(name="remove_label")
+    def remove_label(self, repo: str, issue: int, label: str, approved_at: str) -> None:
+        self.running()
+        if label != "needs:owner":
+            raise refuse(f"only needs:owner is ever removed, not {label}")
+        if self.github.label_time(repo, issue, "agent:ready") != approved_at or \
+                not self.github.label_time(repo, issue, "needs:owner") < approved_at:
+            raise refuse("needs:owner is not older than the owner's latest approval")
+        self.github.remove_label(repo, issue, label)
+
+    @activity.defn(name="ensure_card")
+    def ensure_card(self, repo: str, issue: int) -> str:
+        return self.board.ensure(repo, issue)
+
+    @activity.defn(name="finish_card")
+    def finish_card(self, card: str, url: str, reason: str) -> None:
+        if url:
+            self.board.complete(card, url)
+        else:
+            self.board.block(card, reason)
+
+    @activity.defn(name="open_requests")
+    def open_requests(self) -> list:
+        return self.board.open(("Request:",))
+
+    @activity.defn(name="read_request")
+    def read_request(self, card: str) -> dict:
+        request = self.board.request(card)
+        for child in request["children"]:  # links only, never the result's text
+            child["links"] = sorted(set(LINK.findall(child.pop("result", "") or "")))[:5]
+        return request
+
+    @activity.defn(name="note_card")
+    def note_card(self, card: str, rows: list) -> None:
+        self.board.comment(card, "Ledger (written by the request workflow):\n" + "\n".join(
+            f"- {r['step'][:80]} | {r['owner']} | {r['state']} | {' '.join(r['links']) or '-'}" for r in rows))
+
+    @activity.defn(name="done_draft_cards")
+    def done_draft_cards(self) -> list:
+        return self.board.done(DRAFT_PREFIXES)
+
+    @activity.defn(name="read_card")
+    def read_card(self, card: str) -> dict:
+        return self.board.card(card)
+
+    @activity.defn(name="dispatch_draft")
+    def dispatch_draft(self, req: dict) -> str:
+        self.running()
+        repo = (self.repos() or [self.github.home_repo])[0]  # the HQ repository: the first connected one (D-115)
+        if any(r["name"] == f"Draft {req['path']}" and r["created"] >= req["at"] for r in self.github.runs(repo, DRAFT_WORKFLOW)):
+            return "already started"
+        if check_budget(req["persona"], activity.info().current_attempt_scheduled_time) == "over":
+            return "over-budget"
+        self.github.dispatch(repo, DRAFT_WORKFLOW, self.github.default_branch(repo),
+                             {"path": req["path"], "title": req["title"], "content": req["content"], "persona": req["persona"]})
+        return "dispatched"
+
+    def all(self):
+        return [self.issue_facts, self.labelled_issues, self.spec_ready, self.dispatch, self.tell_owner, self.tell_crew, self.remove_label,
+                self.ensure_card, self.finish_card, self.done_draft_cards, self.read_card, self.dispatch_draft,
+                self.open_requests, self.read_request, self.note_card]
+
+
+# --- Live backends. Not exercised offline; the live trial checks them (docs/decisions.md D-124). ---
+
+class LiveGitHub:
+    """Reads with the Chief of staff profile's read-only token (delivery_state); writes with a short-lived token of the
+    Chief of staff App, narrowed to `actions` and `issues` on the one repository (D-32)."""
+    settle = 10
+
+    def __init__(self, app_id, installation_id, key_path, repos):
+        self.app_id, self.installation_id, self.key_path = app_id, installation_id, key_path
+        self.home_repo = repos[0] if repos else ""
+        ds.TOKEN = ds.profile_token()
+
+    facts = staticmethod(ds.issue_facts)
+    engineer_runs = staticmethod(ds.runs_by_issue)
+    review_runs = staticmethod(ds.review_runs)
+    labelled = staticmethod(ds.labelled)
+
+    def approval(self, repo, issue, owner):
+        return ds.approval(repo, issue, owner)
+
+    def label_time(self, repo, issue, label):
+        return ds.labelled_at(ds.timeline(repo, issue)["timelineItems"]["nodes"], label)[0]
+
+    def open_agent_prs(self, repo, issue):
+        return [p["number"] for p in ds.agent_prs(repo, issue) if p["state"] == "open"]
+
+    def runs(self, repo, workflow_file):
+        return [{"name": r.get("display_title") or "", "created": r["created_at"]}
+                for r in ds.gh_pages(f"repos/{repo}/actions/workflows/{workflow_file}/runs?per_page=100&created=>={ds.since(2)}",
+                                     "workflow_runs")]
+
+    def default_branch(self, repo):
+        return ds.gh(f"repos/{repo}")["default_branch"]
+
+    def token(self, repo):
+        def b64(data):
+            return base64.urlsafe_b64encode(data).rstrip(b"=")
+        now = int(time.time())
+        body = b64(json.dumps({"alg": "RS256", "typ": "JWT"}).encode()) + b"." + \
+            b64(json.dumps({"iat": now - 60, "exp": now + 540, "iss": self.app_id}).encode())
+        sig = subprocess.run(["openssl", "dgst", "-sha256", "-sign", self.key_path], input=body, capture_output=True,
+                             timeout=30, check=True).stdout
+        jwt = (body + b"." + b64(sig)).decode()
+        return self.api("POST", f"app/installations/{self.installation_id}/access_tokens", jwt,
+                        {"repositories": [repo.split("/", 1)[1]], "permissions": {"actions": "write", "issues": "write"}})["token"]
+
+    def api(self, method, path, token, body=None):
+        req = urllib.request.Request(f"https://api.github.com/{path}", method=method,
+                                     data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            data = r.read()
+        return json.loads(data) if data else {}
+
+    def dispatch(self, repo, workflow_file, ref, inputs):
+        self.api("POST", f"repos/{repo}/actions/workflows/{workflow_file}/dispatches", self.token(repo),
+                 {"ref": ref, "inputs": inputs})
+
+    def remove_label(self, repo, issue, label):
+        self.api("DELETE", f"repos/{repo}/issues/{issue}/labels/{urllib.request.quote(label)}", self.token(repo))
+
+
+class HermesBoard:
+    """The Hermes board through its CLI, on the shared data volume (D-17 cards, D-65 completion contracts)."""
+
+    def hermes(self, *args):
+        r = subprocess.run(["hermes", "kanban", *args], capture_output=True, text=True, timeout=60)
+        if r.returncode != 0:
+            raise RuntimeError(f"board: {r.stderr.strip()[:200]}")
+        return r.stdout
+
+    def ensure(self, repo, issue):
+        out = json.loads(self.hermes(
+            "create", f"Deliver {repo}#{issue}", "--assignee", "chief-of-staff", "--completion-contract", repo,
+            "--idempotency-key", f"deliver-{repo}-{issue}", "--json",
+            "--body", f"Tracking card for {repo}#{issue}. The delivery workflow completes it when the pull request is merged."))
+        card = str(out.get("id") or out.get("task", {}).get("id"))
+        self.hermes("block", card, "waiting for the engineer pull request", "--kind", "dependency")
+        return card
+
+    def complete(self, card, url):
+        self.hermes("complete", card, "--summary", f"Merged by the owner: {url}", "--metadata", json.dumps({"published_pr": url}))
+
+    def block(self, card, reason):
+        self.hermes("block", card, reason, "--kind", "needs_input")
+
+    def done(self, prefixes):
+        return [str(c["id"]) for c in json.loads(self.hermes("list", "--status", "done", "--json"))
+                if str(c.get("title", "")).startswith(prefixes)]
+
+    def open(self, prefixes):
+        return [str(c["id"]) for c in json.loads(self.hermes("list", "--json"))
+                if str(c.get("title", "")).startswith(prefixes) and c.get("status") not in ("done", "archived")]
+
+    def request(self, card):
+        tasks = json.loads(self.hermes("list", "--json"))
+        parent = next(t for t in tasks if str(t["id"]) == card)
+        children = [{"id": str(t["id"]), "title": t.get("title", ""), "assignee": t.get("assignee"), "status": t.get("status", ""),
+                     "result": t.get("result") or ""} for t in tasks if card in [str(p) for p in t.get("parents") or []]]
+        return {"title": parent.get("title", ""), "status": parent.get("status", ""), "children": children}
+
+    def comment(self, card, text):
+        self.hermes("comment", card, text)
+
+    def card(self, card):
+        data = json.loads(self.hermes("show", card, "--json"))
+        task = data.get("task", data)
+        return {"id": card, "title": task.get("title", ""), "assignee": task.get("assignee"), "result": task.get("result") or ""}
+
+
+class Mattermost:
+    """Posts as the Chief of staff bot: decisions to #decisions, activity to #crew (D-114)."""
+
+    def __init__(self, url, token, channels):
+        self.url, self.token, self.channels = url, token, channels
+
+    def post(self, text, channel):
+        req = urllib.request.Request(f"{self.url}/api/v4/posts", method="POST",
+                                     data=json.dumps({"channel_id": self.channels[channel], "message": text}).encode(),
+                                     headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+        urllib.request.urlopen(req, timeout=30).close()
+
+
+def profile_env(home):
+    path = Path(home) / ".env"
+    pairs = (line.split("=", 1) for line in path.read_text().splitlines() if "=" in line) if path.exists() else ()
+    return {k.strip(): v.strip() for k, v in pairs}
+
+
+def stop_file(path):
+    return lambda: os.path.exists(path)

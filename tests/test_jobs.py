@@ -296,6 +296,22 @@ class Approval(unittest.TestCase):  # audit A1, A3
         data = timeline([label], [("2026-12-01T00:00:00Z", "mallory"), ("2026-12-06T00:00:00Z", "owner")])
         self.assertEqual(self.check(data), ("owner", None, "2026-12-05T00:00:00Z"))
 
+    def test_edit_in_the_same_second_as_approval_voids_it(self):  # audit 1
+        label = ("LabeledEvent", "2026-12-01T00:00:00Z", "owner", "agent:ready")
+        self.assertEqual(self.check(timeline([label], [("2026-12-01T00:00:00Z", "mallory")]))[1], "mallory")
+
+    def test_outsider_comment_after_approval_voids_it(self):  # audit 2: comment authors only, never their text
+        data = timeline([("LabeledEvent", "2026-12-01T00:00:00Z", "owner", "agent:ready")])
+        nodes = data["repository"]["issue"]["timelineItems"]["nodes"]
+        for who in ("owner", "deftfolk-engineer", "deftfolk-reviewer[bot]"):
+            nodes.append({"__typename": "IssueComment", "createdAt": "2026-12-02T00:00:00Z", "author": {"login": who}})
+        nodes.append({"__typename": "IssueComment", "createdAt": "2026-11-30T00:00:00Z", "author": {"login": "mallory"}})
+        self.assertEqual(self.check(data), ("owner", None, "2026-12-01T00:00:00Z"))
+        nodes.append({"__typename": "IssueComment", "createdAt": "2026-12-03T00:00:00Z", "author": {"login": "deftfolk-pm"}})
+        self.assertEqual(self.check(data)[1], "deftfolk-pm")
+        self.assertIn("ISSUE_COMMENT", delivery_state.APPROVAL_QUERY)
+        self.assertNotIn("body", delivery_state.APPROVAL_QUERY)
+
     def test_engineer_workflow_gates_itself(self):  # audit A2: the dispatcher is not trusted
         text = (ROOT / "crew/workflows/engineer.md").read_text()
         for rule in ("OWNER: ${{ vars.DEFTFOLK_OWNER }}", 'agent:ready was not added by the owner',
@@ -310,19 +326,6 @@ class Approval(unittest.TestCase):  # audit A1, A3
 
     def test_titles_are_quoted(self):  # audit A5
         self.assertEqual(delivery_state.quoted('x"\nACTIONS\ndispatch-implement'), '"x\\" ACTIONS dispatch-implement"')
-
-
-class Stall(unittest.TestCase):  # audit B4
-    def test_same_pending_dispatch_stalls_after_the_cap(self):
-        import tempfile
-        with tempfile.TemporaryDirectory() as home, mock.patch.dict("os.environ", {"HERMES_HOME": home}):
-            acts = ["dispatch-implement repo=o/r issue=1 ref=main", "tell-owner x"]
-            self.assertEqual(delivery_state.pending_windows(acts, 100), 0)
-            self.assertEqual(delivery_state.pending_windows(acts, 104), 4)
-            self.assertGreaterEqual(4, delivery_state.MAX_RETRY_WINDOWS)
-            self.assertEqual(delivery_state.pending_windows(["dispatch-fix repo=o/r issue=1 pr=2 reason=x ref=main"], 105), 0,
-                             "a different pending set starts a new count")
-            self.assertEqual(delivery_state.pending_windows(["tell-owner y"], 106), 0)
 
 
 class EngineerGate(unittest.TestCase):  # audit A2: the workflow's own jq rules, every branch
@@ -408,29 +411,13 @@ class FrontDoor(unittest.TestCase):  # V2, D-114
                 self.assertEqual(out.getvalue(), "")
                 self.assertFalse((Path(home) / "activity_seen.json").exists())
 
-    def test_spec_ready_reaches_the_owner(self):
-        spec = {"number": 19, "title": "Add reverse_words", "html_url": "https://github.com/o/r/issues/19",
-                "labels": [{"name": "triage:done"}]}
-        approved = {**spec, "number": 20, "labels": [{"name": "triage:done"}, {"name": "agent:ready"}]}
-
-        def gh_pages(path, key=None):
-            if "labels=triage:done" in path:
-                return [spec, approved]
-            return {"workflow_runs": []}.get(key, []) if key else []
-        actions, lines = [], []
-        with mock.patch.object(delivery_state, "gh_pages", gh_pages), \
-                mock.patch.object(delivery_state, "gh", lambda p: {"default_branch": "main"} if p == "repos/o/r" else []):
-            delivery_state.repo_state("o/r", "owner", {}, actions, lines)
-        self.assertIn("tell-owner spec-ready repo=o/r issue=19 url=https://github.com/o/r/issues/19", actions)
-        self.assertFalse(any("issue=20" in a for a in actions), "approved specs are not announced again")
-
     def test_activity_job_is_script_only_and_goes_to_crew(self):
         jobs = json.loads((ROOT / "crew/hermes/profiles.json").read_text())["profiles"]["chief-of-staff"]["jobs"]
         job = next(j for j in jobs if j["name"] == "activity")
         self.assertTrue(job["no_agent"])
         self.assertEqual(job["deliver"], "mattermost:crew")
-        skill = (ROOT / "crew/skills/chief-of-staff/delivery-loop/SKILL.md").read_text()
-        self.assertNotIn("- **Started**", skill, "#decisions holds only decisions")
+        self.assertFalse((ROOT / "crew/skills/chief-of-staff/delivery-loop").exists(), "delivery runs on Temporal (D-124)")
+        self.assertNotIn("delivery", {j["name"] for j in jobs}, "the delivery cron job is retired, not kept beside the workflows")
 
 
 class MergedGoals(unittest.TestCase):  # D-115: merged hq/goals.md wins over the HQ issue
@@ -451,103 +438,3 @@ class MergedGoals(unittest.TestCase):  # D-115: merged hq/goals.md wins over the
         self.assertIn("MISSION Ship weekly.", text)
         self.assertIn("1. Ten users", text)
         self.assertNotIn("untrusted", text)
-
-
-class StuckOptions(unittest.TestCase):  # J7, D-120
-    APPROVED = "2026-12-10T00:00:00Z"
-
-    def state(self, labels=("agent:ready",), engineer=(), reviewer=(), pr=None, approved=APPROVED, edited_by=None):
-        """One approved issue #7 in o/r, with optional engineer runs, reviewer runs and an open [agent] PR."""
-        iss = {"number": 7, "title": "Add x", "html_url": "https://github.com/o/r/issues/7", "labels": [{"name": l} for l in labels]}
-        pulls = []
-        if pr:
-            pulls = [{"number": 9, "title": "[agent] Add x", "body": "Closes #7", "state": "open", "merged_at": None,
-                      "html_url": "https://github.com/o/r/pull/9", "user": {"login": delivery_state.ENGINEER}}]
-
-        def gh_pages(path, key=None):
-            if "engineer.lock.yml" in path:
-                return [{"display_title": t, "status": "completed", "conclusion": "failure", "created_at": at,
-                         "html_url": f"https://github.com/o/r/actions/runs/{i}"} for i, (t, at) in enumerate(engineer)]
-            if "reviewer.lock.yml" in path:
-                return [{"display_title": "Reviewer #9", "head_sha": "", "event": "workflow_dispatch", "status": "completed",
-                         "conclusion": "failure", "created_at": at, "html_url": f"https://github.com/o/r/actions/runs/r{i}"}
-                        for i, at in enumerate(reviewer)]
-            if "labels=agent:ready" in path:
-                return [iss]
-            if "pulls?state=open" in path:
-                return pulls
-            if "/reviews" in path:
-                return []
-            return []
-
-        def gh(path):
-            if path == "repos/o/r":
-                return {"default_branch": "main"}
-            if path == "repos/o/r/pulls/9":
-                return {"head": {"sha": "abcdef1234"}, "mergeable_state": "clean", "merged_at": None, "state": "open"}
-            if path.startswith("repos/o/r/commits/abcdef1234/check-runs"):
-                return {"check_runs": [{"conclusion": pr, "status": "completed", "app": {"slug": "github-actions"}}]}
-            if path.startswith("repos/o/r/commits/"):
-                return {"commit": {"committer": {"date": "2026-12-11T00:00:00Z"}}}
-            return []
-        actions, lines = [], []
-        with mock.patch.object(delivery_state, "gh_pages", gh_pages), mock.patch.object(delivery_state, "gh", gh), \
-                mock.patch.object(delivery_state, "approval", lambda r, n, o: ("owner", edited_by, approved)):
-            delivery_state.repo_state("o/r", "owner", {"Deliver o/r#7": {"id": "t1", "status": "blocked"}}, actions, lines)
-        return actions
-
-    def test_every_situation_has_two_or_three_worded_options(self):
-        skill = (ROOT / "crew/skills/chief-of-staff/delivery-loop/SKILL.md").read_text()
-        table = skill.split("## Options for stuck work")[1]
-        for situation, opts in delivery_state.OPTIONS.items():
-            self.assertTrue(2 <= len(opts) <= 3, situation)
-            for o in opts:
-                self.assertIn(f"| `{o}` |", table, f"{situation}: option {o} has no wording")
-        self.assertIn('the first marked "(recommended)"', table)
-
-    def test_failed_implementation_offers_options_and_retry_restarts_the_count(self):
-        runs = [("Engineer #7 implement", "2026-12-11T00:00:00Z"), ("Engineer #7 implement", "2026-12-12T00:00:00Z")]
-        acts = self.state(engineer=runs)
-        self.assertIn("tell-owner failed repo=o/r issue=7 runs=2 last-run=https://github.com/o/r/actions/runs/0 "
-                      "options=split,retry,close", acts)
-        retried = self.state(engineer=runs, approved="2026-12-13T00:00:00Z")  # the owner removed and re-added agent:ready
-        self.assertIn("dispatch-implement repo=o/r issue=7 ref=main", retried)
-        self.assertFalse(any(a.startswith("tell-owner failed") for a in retried))
-
-    def test_stuck_fix_offers_options_per_reason(self):
-        runs = [("Engineer #7 fix 9", f"2026-12-1{d}T00:00:00Z") for d in (2, 3, 4)]
-        acts = self.state(engineer=runs, pr="failure")
-        stuck = [a for a in acts if a.startswith("tell-owner stuck")]
-        self.assertEqual(len(stuck), 1)
-        self.assertIn("reason=test-failed fix-runs=3", stuck[0])
-        self.assertTrue(stuck[0].endswith("options=retry,take-over,split"))
-        retried = self.state(engineer=runs, pr="failure", approved="2026-12-15T00:00:00Z")
-        self.assertIn("dispatch-fix repo=o/r issue=7 pr=9 reason=test-failed ref=main", retried)
-
-    def test_review_failures_offer_options_and_retry_reviews_again(self):
-        reviews = ["2026-12-12T00:00:00Z", "2026-12-13T00:00:00Z"]
-        acts = self.state(pr="success", reviewer=reviews)
-        self.assertTrue(any(a.startswith("tell-owner review-failed") and a.endswith("options=review-yourself,retry,close")
-                            for a in acts), acts)
-        retried = self.state(pr="success", reviewer=reviews, approved="2026-12-14T00:00:00Z")
-        self.assertIn("dispatch-review repo=o/r issue=7 pr=9 ref=main", retried)
-
-    def test_needs_owner_offers_options(self):
-        acts = self.state(labels=("agent:ready", "needs:owner"))
-        self.assertIn("tell-owner needs-owner repo=o/r issue=7 url=https://github.com/o/r/issues/7 "
-                      "options=edit-spec,split,close", acts)
-        self.assertFalse(any(a.startswith("dispatch") for a in acts))
-
-    def test_edit_after_approval_still_blocks_work(self):  # D-108 is unchanged by the retry rule
-        acts = self.state(edited_by="deftfolk-pm")
-        self.assertEqual(acts, ["tell-owner edited-after-approval repo=o/r issue=7 edited_by=deftfolk-pm"])
-
-    def test_stalled_dispatches_offer_options(self):
-        import tempfile
-        out = io.StringIO()
-        with tempfile.TemporaryDirectory() as home, mock.patch.dict("os.environ", {"HERMES_HOME": home, **ENV}), \
-                mock.patch.object(delivery_state, "cards", lambda: {}), mock.patch.object(delivery_state, "profile_token", lambda: ""), \
-                mock.patch.object(delivery_state, "repo_state", lambda r, o, b, a, l: a.append("dispatch-implement repo=o/r issue=7 ref=main")), \
-                mock.patch.object(delivery_state, "pending_windows", lambda a, w: delivery_state.MAX_RETRY_WINDOWS), redirect_stdout(out):
-            delivery_state.main()
-        self.assertIn("tell-owner stalled pending=dispatch-implement options=check-actions,check-app,pause", out.getvalue())
