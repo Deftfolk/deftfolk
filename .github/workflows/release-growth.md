@@ -18,6 +18,17 @@ engine:
   id: pi
   model: openai/publishers/prelude-maas/models/glm-53-flash
   model-provider: openai
+  # D-125: the api-proxy resends a failed request to the fallback (5xx, timeouts, unknown-model 404s); never the
+  # Reviewer's model family. The harness retries a run that failed before producing any output; config sets the
+  # output limit pi would otherwise default to 16384 for a model it does not know.
+  fallback-models: ["publishers/prelude-maas/models/nemotron-cascade-2-30b"]
+  harness:
+    max-retries: 3
+    initial-delay-ms: 15000
+    max-delay-ms: 120000
+  config: |
+    {"model": {"contextWindow": 131072, "maxTokens": 32768},
+     "settings": {"retry": {"maxRetries": 6, "baseDelayMs": 5000, "maxAgentDelayMs": 120000}}}
   env:
     OPENAI_BASE_URL: https://maas.apps.ocp.cloud.rhai-tmm.dev/v1
     OPENAI_API_KEY: ${{ secrets.MODEL_API_KEY }}
@@ -32,7 +43,7 @@ tools:
   github:
     toolsets: [repos, pull_requests, issues]
     min-integrity: approved
-    trusted-users: ["deftfolk-engineer[bot]", "deftfolk-pm[bot]"]
+    trusted-users: ["deftfolk-engineer[bot]"]  # merged Engineer PRs; never the PM, which reads outsiders' text (D-118)
 safe-outputs:
   github-app:
     client-id: ${{ vars.RELEASE_GROWTH_APP_CLIENT_ID }}
