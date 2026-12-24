@@ -31,15 +31,29 @@
     cmd: launchctl bootout "gui/$(id -u)/{{ sre_observer_label }}"
   when: sre_uninstall | bool and sre_observer_loaded.rc == 0
 
-- name: Remove the observer plist and the installed marker (uninstall)
+- name: Is the actuator loaded?
+  ansible.builtin.shell:
+    cmd: launchctl print "gui/$(id -u)/{{ sre_actuator_label }}" >/dev/null 2>&1
+  register: sre_actuator_loaded
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  when: sre_uninstall | bool
+
+- name: Unload the actuator (uninstall; its ledger, audit log and secrets are kept)
+  ansible.builtin.shell:
+    cmd: launchctl bootout "gui/$(id -u)/{{ sre_actuator_label }}"
+  when: sre_uninstall | bool and sre_actuator_loaded.rc == 0
+
+- name: Remove the observer and actuator plists and the installed marker (uninstall)
   ansible.builtin.file:
     path: "{{ item }}"
     state: absent
-  loop: ["{{ sre_plist }}", "{{ sre_installed_marker }}"]
+  loop: ["{{ sre_plist }}", "{{ sre_actuator_plist }}", "{{ sre_installed_marker }}"]
   when: sre_uninstall | bool
 
 - name: Summary
   ansible.builtin.debug:
     msg: >-
-      {{ sre_pod }} {{ 'removed with the observer job' if sre_uninstall | bool else 'stopped' }}; kept: volume
+      {{ sre_pod }} {{ 'removed with the observer and actuator jobs' if sre_uninstall | bool else 'stopped' }}; kept: volume
       {{ sre_volume }}, {{ secrets_dir }}/sre.env and {{ sre_state }}. The crew is untouched.

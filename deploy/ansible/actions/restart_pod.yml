@@ -1,0 +1,79 @@
+# Remediation: restart a whole pod, deftfolk (the crew) or deftfolk-sre (the SRE agent) (docs/SRE-AUTONOMY.md, D-144).
+# Run ONLY by the SRE actuator after the owner approved a signed card in #ops, --check first, then applied.
+#
+#   precondition  the target is allow-listed, the owner's stop switch is off, the pod exists
+#   change        podman pod restart; while Hermes runs in its sandbox, its container is stopped again at once
+#   verify        the pod is Running (Degraded when Hermes is sandboxed: its container is stopped on purpose)
+#   rollback      if it is not: podman pod start (and Hermes' container stopped again) and fail; nothing is retried
+# Volumes and data are never touched.
+- name: Restart a pod (SRE actuator only)
+  hosts: deftfolk
+  gather_facts: false
+  vars:
+    action_target: ""
+    action_id: ""
+    verify_retries: 36
+    verify_delay: 5
+    restartable_pods: [deftfolk, deftfolk-sre]
+  tasks:
+    - name: The target is allow-listed
+      ansible.builtin.assert:
+        that: [action_target in restartable_pods]
+        fail_msg: "refusing: {{ action_target }} is not a restartable pod"
+        quiet: true
+
+    - name: Read the owner's stop switch
+      ansible.builtin.stat:
+        path: "{{ stop_dir }}/stopped"
+      register: stop_switch
+
+    - name: The stop switch is off (nothing starts while the crew is stopped)
+      ansible.builtin.assert:
+        that: [not stop_switch.stat.exists]
+        fail_msg: "refusing: the owner's stop switch is on"
+        quiet: true
+
+    - name: What the pod should look like afterwards
+      ansible.builtin.set_fact:
+        hermes_in_sandbox: >-
+          {{ action_target == 'deftfolk' and (lookup('ansible.builtin.file', openshell_agents_file, errors='ignore')
+             | default('{}', true) | from_json).get('hermes', 'pod') == 'sandbox' }}
+
+    - name: The pod exists (read-only, in --check too)
+      ansible.builtin.command:
+        argv: [podman, pod, inspect, "{{ action_target }}", --format, "{{ '{{.State}}' }}"]
+      register: before
+      changed_when: false
+      check_mode: false
+
+    - name: Restart the pod, verify, or roll back
+      when: not ansible_check_mode
+      block:
+        - name: Restart the pod
+          ansible.builtin.command:
+            argv: [podman, pod, restart, "{{ action_target }}"]
+        - name: Keep Hermes' container stopped while it runs in its sandbox
+          ansible.builtin.command:
+            argv: [podman, stop, "{{ action_target }}-hermes"]
+          when: hermes_in_sandbox | bool
+        - name: Verify the pod runs again
+          ansible.builtin.command:
+            argv: [podman, pod, inspect, "{{ action_target }}", --format, "{{ '{{.State}}' }}"]
+          register: after
+          until: after.stdout | trim == ('Degraded' if hermes_in_sandbox | bool else 'Running')
+          retries: "{{ verify_retries | int }}"
+          delay: "{{ verify_delay | int }}"
+          changed_when: false
+      rescue:
+        - name: Roll back (start the pod again)
+          ansible.builtin.command:
+            argv: [podman, pod, start, "{{ action_target }}"]
+          failed_when: false
+        - name: Roll back (keep Hermes' container stopped while it runs in its sandbox)
+          ansible.builtin.command:
+            argv: [podman, stop, "{{ action_target }}-hermes"]
+          failed_when: false
+          when: hermes_in_sandbox | bool
+        - name: Report the failure
+          ansible.builtin.fail:
+            msg: "pod {{ action_target }} is not running after the restart (it was {{ before.stdout | trim }}); started it again; nothing is retried"

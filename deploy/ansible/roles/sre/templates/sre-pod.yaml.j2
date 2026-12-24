@@ -6,7 +6,9 @@
      127.0.0.1 only for `deftfolk sre ask`; gets the model key and the observer header file. Absent when HolmesGPT runs
      in Deftfolk's OpenShell sandbox (holmes_sandboxed).
    - bridge: Alertmanager webhook -> Mattermost #ops + one HolmesGPT run per new alert; gets the sre bot token, the
-     HolmesGPT API key and the webhook token. Never the model key.
+     HolmesGPT API key and the webhook token. Never the model key, and never the actuator's key or bot token: it reads
+     the action catalog (read-only) to offer HolmesGPT the propose_* tools and queues proposals on its own volume, which
+     the host actuator takes through `podman exec` (docs/SRE-AUTONOMY.md).
    - prometheus, alertmanager, blackbox: detection. No container mounts the Podman socket: container facts come from
      the host SRE observer (launchd dev.deftfolk.sre-observer) over HTTP. #}
 apiVersion: v1
@@ -83,6 +85,7 @@ spec:
         - {name: SRE_MAX_INVESTIGATIONS_PER_DAY, value: "{{ sre.SRE_MAX_INVESTIGATIONS_PER_DAY }}"}
         - {name: SRE_PROMPTS_DIR, value: /opt/sre/prompts}
         - {name: SRE_SKILLS_DIR, value: /opt/sre/skills}
+        - {name: SRE_ACTIONS_FILE, value: /opt/sre/actions.json}
         - {name: SRE_STATE_DIR, value: /var/lib/sre-bridge}
         - {name: SRE_SECRETS_DIR, value: /run/secrets/bridge}
         - {name: SRE_SWITCH_FILE, value: /run/sre-switch/disabled}
@@ -99,6 +102,7 @@ spec:
         - {name: bridge-code, mountPath: /opt/sre/bridge, readOnly: true}
         - {name: prompts, mountPath: /opt/sre/prompts, readOnly: true}
         - {name: skills, mountPath: /opt/sre/skills, readOnly: true}
+        - {name: actions-catalog, mountPath: /opt/sre/actions.json, readOnly: true}
         - {name: bridge-files, mountPath: /run/secrets/bridge, readOnly: true}
         - {name: data, mountPath: /var/lib/sre-bridge, subPath: bridge}
         - {name: sre-switch, mountPath: /run/sre-switch, readOnly: true}
@@ -158,6 +162,8 @@ spec:
       hostPath: {path: "{{ sre_src }}/bridge", type: Directory}
     - name: blackbox-config
       hostPath: {path: "{{ sre_src }}/blackbox.yml", type: File}
+    - name: actions-catalog
+      hostPath: {path: "{{ sre_src }}/actions.json", type: File}
     - name: sre-switch
       hostPath: {path: "{{ sre_switch_dir }}", type: Directory}
     - name: stop-switch

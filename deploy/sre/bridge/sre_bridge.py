@@ -16,6 +16,16 @@ For each firing alert (Watchdog and severity none/info are posted or ignored, ne
   3. resolved -> one "resolved" reply in the same thread
 At most one investigation runs at a time; the rest queue. State is one JSON file on the pod volume.
 HolmesGPT never gets a write credential; this bridge holds only the sre bot token (post to #ops).
+
+Remediation proposals (docs/SRE-AUTONOMY.md, D-144). An alert investigation runs on HolmesGPT's streaming API with the
+catalog's propose_* tools as pause-mode frontend tools (sre_actions.frontend_tools). When HolmesGPT calls one, the stream
+pauses; this bridge checks the call (the catalog, the alert being investigated, a grounded investigation, the switches,
+one proposal per investigation), queues it under proposals/ and resumes HolmesGPT with what happened. It never signs,
+posts or runs anything: the host actuator takes the queue (`--proposals-take`, through podman exec), checks everything
+again, and posts the signed card as its own bot.
+
+  sre_bridge.py                     the server
+  sre_bridge.py --proposals-take    print the queued proposals as JSON and remove them (the actuator's only channel)
 """
 from __future__ import annotations
 
@@ -33,8 +43,11 @@ import urllib.request
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from typing import Callable, Iterator
 
 HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import sre_actions as sa  # noqa: E402  (the catalog checks, shared with the host actuator)
 PROMPTS = Path(os.environ.get("SRE_PROMPTS_DIR", HERE.parent / "prompts"))
 SKILLS = Path(os.environ.get("SRE_SKILLS_DIR", HERE.parent / "skills"))
 STATE = Path(os.environ.get("SRE_STATE_DIR", "/var/lib/sre-bridge"))
@@ -52,6 +65,9 @@ NEVER_INVESTIGATE = {"none", "info"}
 DEFAULT_SKILL = "container-crashloop"
 MAX_POST = 16000                                          # Mattermost's limit is 16383 characters
 KEEP_DAYS = 30
+ACTIONS_FILE = Path(os.environ.get("SRE_ACTIONS_FILE", HERE.parent / "actions.json"))
+MAX_ROUNDS = 3                                            # pauses resumed per investigation
+TOOL_OK = ("success", "no_data")
 
 
 def log(msg: str) -> None:
@@ -110,7 +126,7 @@ def _ssl():
 
 
 def ask_holmes(prompt: str) -> dict:
-    """One investigate-only run. ok = at least one tool call answered (grounded)."""
+    """One investigate-only run without proposal tools (`deftfolk sre ask`, or no usable catalog). ok = grounded."""
     started = time.monotonic()
     req = urllib.request.Request(f"{HOLMES_URL}/api/chat", method="POST", data=json.dumps({"ask": prompt, "model": "sre"}).encode(),
                                  headers={"Content-Type": "application/json", "X-API-Key": secret("holmes-api-key")})
@@ -119,12 +135,157 @@ def ask_holmes(prompt: str) -> dict:
             data = json.loads(resp.read() or b"{}")
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         return {"outcome": "error", "answer": f"_HolmesGPT failed ({getattr(exc, 'code', None) or type(exc).__name__})._",
-                "tools": 0, "tools_ok": 0, "seconds": round(time.monotonic() - started)}
+                "tools": 0, "tools_ok": 0, "seconds": round(time.monotonic() - started), "proposals": []}
     calls = [c for c in data.get("tool_calls") or [] if isinstance(c, dict)]
-    ok = sum(1 for c in calls if str((c.get("result") or {}).get("status") or "") in ("success", "no_data"))
+    ok = sum(1 for c in calls if str((c.get("result") or {}).get("status") or "") in TOOL_OK)
     return {"outcome": "ok" if ok else "ungrounded", "answer": clean_answer(data.get("analysis") or "") or "_(no answer)_",
             "tools": len(calls), "tools_ok": ok, "tool_names": sorted({str(c.get("tool_name") or "") for c in calls}),
-            "seconds": round(time.monotonic() - started)}
+            "seconds": round(time.monotonic() - started), "proposals": []}
+
+
+# ── proposals: HolmesGPT 0.50 frontend tools in pause mode (stream=true; the stream pauses on a propose_* call) ─────
+def catalog() -> dict | None:
+    try:
+        return sa.load_catalog(ACTIONS_FILE)
+    except sa.PolicyError as exc:
+        log(f"no proposal tools: {exc}")
+        return None
+
+
+def sse_events(lines) -> Iterator[tuple[str, dict]]:
+    """(event, data) from a text/event-stream body (HolmesGPT's create_sse_message: `event:` then one `data:` line)."""
+    event, data = "", []
+    for raw in lines:
+        line = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else raw
+        line = line.rstrip("\r\n")
+        if not line:
+            if event:
+                try:
+                    payload = json.loads("\n".join(data) or "{}")
+                except ValueError:
+                    payload = {}
+                yield event, payload if isinstance(payload, dict) else {}
+            event, data = "", []
+        elif line.startswith("event:"):
+            event = line[6:].strip()
+        elif line.startswith("data:"):
+            data.append(line[5:].strip())
+    if event:
+        try:
+            yield event, json.loads("\n".join(data) or "{}")
+        except ValueError:
+            yield event, {}
+
+
+def holmes_stream(body: dict) -> Iterator[tuple[str, dict]]:
+    req = urllib.request.Request(f"{HOLMES_URL}/api/chat", method="POST", data=json.dumps(body).encode(),
+                                 headers={"Content-Type": "application/json", "Accept": "text/event-stream",
+                                          "X-API-Key": secret("holmes-api-key")})
+    with urllib.request.urlopen(req, timeout=HOLMES_TIMEOUT, context=_ssl()) as resp:
+        yield from sse_events(resp)
+
+
+MAX_QUEUED = 20                                           # the actuator takes them every minute; more means it is off
+
+
+def queue_proposal(req: dict) -> None:
+    d = STATE / "proposals"
+    d.mkdir(parents=True, exist_ok=True)
+    for old in sorted(d.glob("*.json"))[:-(MAX_QUEUED - 1) or None]:
+        old.unlink(missing_ok=True)                       # the oldest go first: a stale proposal is worth least
+    name = f"{time.time_ns():020d}-{os.urandom(4).hex()}.json"          # sorts in the order they were queued
+    fd = os.open(d / f".{name}", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(req, f, sort_keys=True)
+    os.replace(d / f".{name}", d / name)
+
+
+def take_proposals() -> list[dict]:
+    """Every queued proposal, removed as it is read (the actuator re-checks each; a lost one is simply not proposed)."""
+    out = []
+    d = STATE / "proposals"
+    for p in sorted(d.glob("*.json")) if d.is_dir() else []:
+        try:
+            data = json.loads(p.read_text())
+        except (OSError, ValueError):
+            data = None
+        p.unlink(missing_ok=True)
+        if isinstance(data, dict):
+            out.append(data)
+    return out
+
+
+def decide_proposal(cat: dict, alert: dict, name: str, args: dict, tools_ok: int, made: list, queue: Callable[[dict], None]) -> str:
+    """What HolmesGPT is told after a propose_* call. Queued only when every check here passes; the actuator checks again."""
+    try:
+        req = sa.tool_request(cat, name, args)
+    except sa.PolicyError as exc:
+        return f"REFUSED: {exc}. Nothing was proposed and nothing ran. Do not call it again; finish your answer."
+    labels = alert.get("labels") or {}
+    why = ("the SRE kill switch is on" if SRE_SWITCH.exists() else
+           "the owner's stop switch is on" if STOP_SWITCH.exists() else
+           "one proposal per investigation" if made else
+           "no tool returned data before the proposal (not grounded)" if tools_ok < 1 else
+           f"the alert {labels.get('alertname')} does not justify this action on {req['target']}"
+           if not sa.alert_allows(cat, req["action"], req["target"], labels) else "")
+    if why:
+        made.append({**req, "status": "refused", "why": why})
+        return f"REFUSED: {why}. Nothing was proposed and nothing ran. Do not call it again; finish your answer."
+    queue({**req, "alertname": str(labels.get("alertname") or ""), "fingerprint": str(alert.get("fingerprint") or ""),
+           "tools_ok": tools_ok, "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    made.append({**req, "status": "queued"})
+    return ("QUEUED for the owner's decision: the actuator re-checks it and posts a signed card in #ops. Nothing has run "
+            "and nothing runs without the owner's approval. Finish your answer; say you proposed it, never that it was done.")
+
+
+def investigate(prompt: str, alert: dict, send: Callable[[dict], Iterator[tuple[str, dict]]] | None = None,
+                queue: Callable[[dict], None] | None = None, cat: dict | None = None) -> dict:
+    """One alert investigation with the catalog's propose_* tools. Same result shape as ask_holmes, plus proposals."""
+    cat = cat if cat is not None else catalog()
+    tools = sa.frontend_tools(cat) if cat else []
+    if not tools:
+        return ask_holmes(prompt)
+    send, queue = send or holmes_stream, queue or queue_proposal
+    started = time.monotonic()
+    body: dict = {"ask": prompt, "model": "sre", "stream": True, "frontend_tools": tools}
+    names: list[str] = []
+    ok, made, answer = 0, [], None
+    try:
+        for _ in range(MAX_ROUNDS + 1):
+            paused = None
+            for event, data in send(body):
+                if event == "tool_calling_result":
+                    tname = str(data.get("tool_name") or data.get("name") or "")
+                    if tname.startswith(sa.TOOL_PREFIX):
+                        continue
+                    names.append(tname)
+                    ok += str((data.get("result") or {}).get("status") or "") in TOOL_OK
+                elif event == "approval_required":
+                    paused = data
+                    break
+                elif event == "ai_answer_end":
+                    answer = str(data.get("analysis") or "")
+                    break
+                elif event == "error":
+                    raise ValueError(str(data.get("msg") or data.get("description") or "stream error")[:200])
+            if paused is None:
+                break
+            calls = [c for c in paused.get("pending_frontend_tool_calls") or [] if isinstance(c, dict)]
+            if paused.get("pending_approvals") or not calls:
+                raise ValueError("HolmesGPT paused for something other than a proposal")
+            results = [{"tool_call_id": str(c.get("tool_call_id") or ""), "tool_name": str(c.get("tool_name") or ""),
+                        "result": decide_proposal(cat, alert, str(c.get("tool_name") or ""), c.get("arguments") or {}, ok, made, queue)}
+                       for c in calls]
+            body = {"ask": "", "model": "sre", "stream": True, "frontend_tools": tools,
+                    "conversation_history": paused.get("conversation_history") or [], "frontend_tool_results": results}
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
+        return {"outcome": "error", "answer": f"_HolmesGPT failed ({getattr(exc, 'code', None) or type(exc).__name__})._",
+                "tools": len(names), "tools_ok": ok, "seconds": round(time.monotonic() - started), "proposals": made}
+    for m in made:
+        METRICS["proposals"][m["status"]] += 1
+    return {"outcome": "ok" if ok else "ungrounded", "answer": clean_answer(answer or "") or "_(no answer)_",
+            "tools": len(names), "tools_ok": ok, "tool_names": sorted(set(names)), "seconds": round(time.monotonic() - started),
+            "proposals": made}
 
 
 def post(message: str, root_id: str = "") -> str:
@@ -149,7 +310,8 @@ def post(message: str, root_id: str = "") -> str:
 
 
 # ── state, gates and the work queue ──────────────────────────────────────────────────────────────
-METRICS = {"last_tick": 0.0, "post_errors": 0, "investigations": {"ok": 0, "ungrounded": 0, "error": 0, "skipped": 0}}
+METRICS = {"last_tick": 0.0, "post_errors": 0, "investigations": {"ok": 0, "ungrounded": 0, "error": 0, "skipped": 0},
+           "proposals": {"queued": 0, "refused": 0}}
 LOCK = threading.Lock()
 WORK: "queue.Queue[tuple[str, dict]]" = queue.Queue()
 
@@ -264,11 +426,13 @@ def worker() -> None:
             root, alert = WORK.get(timeout=30)
         except queue.Empty:
             continue
-        run = ask_holmes(incident_prompt(alert))
+        run = investigate(incident_prompt(alert), alert)
         METRICS["investigations"][run["outcome"]] += 1
         warn = "\n\n> HolmesGPT made **no successful tool calls**: this answer is not grounded in data." if run["outcome"] == "ungrounded" else ""
-        post(f"{run['answer']}{warn}\n\n---\n_HolmesGPT (Deftfolk SRE agent, investigate-only) · skill `{skill_for(alert)}` · "
-             f"{run['tools']} tool calls ({run['tools_ok']} ok) · {run['seconds']} s_", root)
+        prop = "".join(f"\n_Proposed: {sa.describe(p)}: {'queued for the actuator, which posts a signed card for the owner if its checks pass' if p['status'] == 'queued' else 'refused by the bridge (' + p['why'] + ')'}._"
+                       for p in run.get("proposals") or [])
+        post(f"{run['answer']}{warn}\n\n---\n_HolmesGPT (Deftfolk SRE agent: investigates, may propose, never acts) · skill `{skill_for(alert)}` · "
+             f"{run['tools']} tool calls ({run['tools_ok']} ok) · {run['seconds']} s_{prop}", root)
         try:
             record(alert, run)
         except OSError as exc:
@@ -284,6 +448,7 @@ def metrics_text() -> str:
              f"deftfolk_sre_bridge_disabled {1 if SRE_SWITCH.exists() else 0}",
              f"deftfolk_sre_bridge_queue_depth {WORK.qsize()}"]
     lines += [f'deftfolk_sre_bridge_investigations_total{{outcome="{k}"}} {v}' for k, v in sorted(METRICS["investigations"].items())]
+    lines += [f'deftfolk_sre_bridge_proposals_total{{outcome="{k}"}} {v}' for k, v in sorted(METRICS["proposals"].items())]
     return "\n".join(lines) + "\n"
 
 
@@ -324,6 +489,10 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> int:
+    if sys.argv[1:] == ["--proposals-take"]:
+        with LOCK:
+            sys.stdout.write(json.dumps(take_proposals()) + "\n")
+        return 0
     if not MM_URL:
         log("MM_URL is not set: alerts will be counted as post errors")
     threading.Thread(target=worker, daemon=True).start()

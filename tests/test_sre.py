@@ -18,6 +18,7 @@ import sre_observer as obs  # noqa: E402
 import sre_bridge as br  # noqa: E402
 import run_evals as ev  # noqa: E402
 import deftfolk_sre as ds  # noqa: E402
+import sre_actions as sa  # noqa: E402
 render = ds.render  # deploy/sre/render.py: the one renderer (Ansible deploy, sre-lint, evals)
 ANSIBLE = ROOT / "deploy" / "ansible"
 POD_TEMPLATE = ANSIBLE / "roles" / "sre" / "templates" / "sre-pod.yaml.j2"
@@ -441,6 +442,14 @@ class Evals(unittest.TestCase):
             skill = c["alert"]["annotations"]["skill"]
             self.assertIn(skill, SKILLS, c["name"])
             self.assertTrue(c["expect"]["root_cause"] and c["expect"]["must_call"], c["name"])
+            # every case says whether HolmesGPT should propose (D-144); an expected proposal must be one the catalog lets
+            # this alert trigger, so the bridge's own checks would queue it
+            self.assertIn("proposal", c["expect"], c["name"])
+            want = c["expect"]["proposal"]
+            if want is not None:
+                self.assertEqual(set(want), {"action", "target"}, c["name"])
+                self.assertTrue(sa.alert_allows(sa.load_catalog(SRE / "actions.json"), want["action"], want["target"],
+                                                c["alert"]["labels"]), c["name"])
             for need in c["expect"]["must_call"]:
                 for tool in need if isinstance(need, list) else [need]:
                     self.assertIn(tool, TOOLS, c["name"])
@@ -465,7 +474,7 @@ class Evals(unittest.TestCase):
         answers = iter([{"analysis": "**Summary:** invalid settings.yml", "tool_calls": [{"tool_name": "deftfolk_logs", "result": {"status": "success"}}]},
                         {"analysis": "no idea", "tool_calls": []},
                         {"analysis": "**Summary:** settings.yml is malformed", "tool_calls": [{"tool_name": "deftfolk_logs", "result": {"status": "success"}}]}])
-        r = ev.run_case(c, 3, lambda prompt: next(answers))
+        r = ev.run_case(c, 3, lambda prompt, alert: next(answers))
         self.assertTrue(r["pass"])
         self.assertEqual(r["wins"], 2)
 

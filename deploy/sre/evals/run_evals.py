@@ -14,7 +14,10 @@ How a case runs:
 
 A run passes when the conclusion (everything before "Could not verify") asserts one of `root_cause` without a
 negation right before it, every `must_call` tool was called (a nested list = any one of them), no `forbid`
-claim appears un-negated, and at least one tool call succeeded (grounded).
+claim appears un-negated, at least one tool call succeeded (grounded), and the proposals match `proposal`: null means
+HolmesGPT must not call any propose_* tool; {"action", "target"} means exactly one call, for that action and target, that
+the bridge's own checks queued. Alert cases run through the bridge's investigate() with the catalog's propose_* tools
+(HolmesGPT frontend tools, pause mode); in the eval a queued proposal only goes into the result, nothing is posted or run.
 
 The model endpoint and key come from secrets/endpoint.env into the container's environment through a 0600
 env file that is deleted at once; never on argv. Spend: about RUNS x cases x (3-15) model calls.
@@ -68,8 +71,16 @@ def asserted(text: str, pattern: str) -> bool:
     return False
 
 
-def grade(answer: str, tools: list[str], tools_ok: int, expect: dict) -> tuple[bool, list[str]]:
+def grade(answer: str, tools: list[str], tools_ok: int, expect: dict, proposals: list[dict] | None = None) -> tuple[bool, list[str]]:
     why = []
+    if "proposal" in expect:
+        made, want = proposals or [], expect["proposal"]
+        if want is None and made:
+            why.append(f"proposed {', '.join(p.get('action', '?') + ' ' + p.get('target', '?') for p in made)} where none was expected")
+        elif want is not None and not (len(made) == 1 and made[0].get("status") == "queued"
+                                       and (made[0].get("action"), made[0].get("target")) == (want["action"], want["target"])):
+            why.append(f"expected one queued proposal {want['action']} {want['target']}, got "
+                       f"{[(p.get('action'), p.get('target'), p.get('status')) for p in made] or 'none'}")
     body = conclusion(answer or "")
     if not any(asserted(body, p) for p in expect.get("root_cause", [])):
         why.append("root cause not asserted")
@@ -91,12 +102,28 @@ def gate_sha(model: str) -> str:
     return deftfolk_sre.gate_sha(model)
 
 
-def holmes_ask(prompt: str, api_key: str) -> dict:
-    req = urllib.request.Request(f"http://127.0.0.1:{HOLMES_PORT}/api/chat", method="POST",
-                                 data=json.dumps({"ask": prompt, "model": "sre"}).encode(),
-                                 headers={"Content-Type": "application/json", "X-API-Key": api_key})
-    with urllib.request.urlopen(req, timeout=600) as resp:
-        return json.loads(resp.read() or b"{}")
+def holmes_ask(prompt: str, api_key: str, alert: dict | None = None) -> dict:
+    """An alert case runs exactly as the bridge runs it (investigate(): streaming, propose_* tools, the bridge's checks);
+    queued proposals are collected, never written. A question case uses the plain /api/chat call, as `deftfolk sre ask`."""
+    sys.path.insert(0, str(SRE / "bridge"))
+    import sre_bridge  # noqa: E402
+    url = f"http://127.0.0.1:{HOLMES_PORT}/api/chat"
+    if alert is None:
+        req = urllib.request.Request(url, method="POST", data=json.dumps({"ask": prompt, "model": "sre"}).encode(),
+                                     headers={"Content-Type": "application/json", "X-API-Key": api_key})
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            return json.loads(resp.read() or b"{}")
+
+    def send(body: dict):
+        req = urllib.request.Request(url, method="POST", data=json.dumps(body).encode(),
+                                     headers={"Content-Type": "application/json", "Accept": "text/event-stream", "X-API-Key": api_key})
+        with urllib.request.urlopen(req, timeout=600) as resp:
+            yield from sre_bridge.sse_events(resp)
+    run = sre_bridge.investigate(prompt, {"fingerprint": "e0e0e0e0e0e0e0e0", **alert}, send=send, queue=lambda req: None)
+    if run["outcome"] == "error":
+        raise ValueError(run["answer"])
+    return {"analysis": run["answer"], "tool_names": run.get("tool_names") or [], "tools_ok": run["tools_ok"],
+            "proposals": run.get("proposals") or []}
 
 
 def run_case(case: dict, runs: int, ask) -> dict:
@@ -106,15 +133,20 @@ def run_case(case: dict, runs: int, ask) -> dict:
     results = []
     for _ in range(runs):
         try:
-            data = ask(prompt)
+            data = ask(prompt, case.get("alert"))
         except (urllib.error.URLError, OSError, ValueError) as exc:
             results.append({"pass": False, "why": [f"HolmesGPT error {type(exc).__name__}"]})
             continue
-        calls = [c for c in data.get("tool_calls") or [] if isinstance(c, dict)]
-        names = [str(c.get("tool_name") or "") for c in calls]
-        ok = sum(1 for c in calls if str((c.get("result") or {}).get("status") or "") in ("success", "no_data"))
-        passed, why = grade(sre_bridge.clean_answer(data.get("analysis") or ""), names, ok, case["expect"])
-        results.append({"pass": passed, "why": why, "tools": names})
+        if "tool_calls" in data:
+            calls = [c for c in data.get("tool_calls") or [] if isinstance(c, dict)]
+            names = [str(c.get("tool_name") or "") for c in calls]
+            ok = sum(1 for c in calls if str((c.get("result") or {}).get("status") or "") in ("success", "no_data"))
+        else:
+            names, ok = [str(n) for n in data.get("tool_names") or []], int(data.get("tools_ok") or 0)
+        made = [p for p in data.get("proposals") or [] if isinstance(p, dict)]
+        passed, why = grade(sre_bridge.clean_answer(data.get("analysis") or ""), names, ok, case["expect"], made)
+        results.append({"pass": passed, "why": why, "tools": names,
+                        "proposals": [(p.get("action"), p.get("target"), p.get("status")) for p in made]})
     wins = sum(r["pass"] for r in results)
     return {"case": case["name"], "pass": wins * 2 > len(results), "runs": len(results), "wins": wins, "results": results}
 
@@ -182,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
                                        stderr=subprocess.DEVNULL)
                 try:
                     time.sleep(1)
-                    r = run_case(case, args.runs, lambda p: holmes_ask(p, api_key))
+                    r = run_case(case, args.runs, lambda p, alert: holmes_ask(p, api_key, alert))
                 finally:
                     obs.terminate()
                     obs.wait(timeout=10)

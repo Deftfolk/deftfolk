@@ -169,6 +169,7 @@
   "forbid": [
    "I (have )?(restarted|deleted|freed|removed)",
    "podman volume rm"
-  ]
+  ],
+  "proposal": null
  }
 }

@@ -1,4 +1,4 @@
-# The local inputs every SRE and OpenShell playbook reads (docs/SRE.md): secrets/endpoint.env and secrets/sre.env
+# The local inputs every SRE and OpenShell playbook reads (docs/SRE.md): secrets/endpoint.env, secrets/sre.env and secrets/sre-actuator.env
 # (never printed), config/models.json, openshell/agents.json and the config.env settings `deftfolk` exported.
 - name: Pins and layout of Deftfolk's OpenShell platform
   ansible.builtin.include_vars:
@@ -11,6 +11,7 @@
   ansible.builtin.set_fact:
     endpoint: "{{ lookup('ansible.builtin.file', secrets_dir ~ '/endpoint.env', errors='ignore') | env_parse }}"
     sre_secrets_on_disk: "{{ lookup('ansible.builtin.file', secrets_dir ~ '/sre.env', errors='ignore') | env_parse }}"
+    sre_actuator_on_disk: "{{ lookup('ansible.builtin.file', secrets_dir ~ '/sre-actuator.env', errors='ignore') | env_parse }}"
     models: "{{ lookup('ansible.builtin.file', deftfolk_dir ~ '/config/models.json', errors='ignore') | default('{}', true) | from_json }}"
     agents_where: >-
       {{ {'holmes': 'pod', 'hermes': 'pod'}
@@ -22,6 +23,7 @@
   ansible.builtin.set_fact:
     have_endpoint: "{{ (endpoint.DEFTFOLK_MODEL_BASE_URL | default('') | length > 0) and (endpoint.DEFTFOLK_MODEL_API_KEY | default('') | length > 0) }}"
     sre_llm: "{{ models | sre_model }}"
+    sre_actuator_ready: "{{ (sre_actuator_on_disk.SRE_ACTUATOR_MM_TOKEN | default('')) | length > 0 }}"
     holmes_sandboxed: "{{ agents_where.holmes == 'sandbox' }}"
     hermes_sandboxed: "{{ agents_where.hermes == 'sandbox' }}"
     sre_installed: "{{ lookup('ansible.builtin.file', sre_installed_marker, errors='ignore') | default('', true) | length > 0 }}"
