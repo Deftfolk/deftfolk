@@ -22,7 +22,8 @@ die() { echo "deftfolk: $*" >&2; exit 1; }
 load() {
   [ -f "$CONFIG" ] || die "missing $CONFIG (copy deploy/config.example.env)"
   [ -f "$SECRETS/searxng.env" ] || { (umask 077; printf 'SEARXNG_SECRET=%s\n' "$(openssl rand -hex 32)" > "$SECRETS/searxng.env"); }
-  [ -f "$SECRETS/dashboard.env" ] || { (umask 077; printf 'HERMES_DASHBOARD_SESSION_TOKEN=%s\n' "$(openssl rand -hex 32)" > "$SECRETS/dashboard.env"); }
+  # The Hermes dashboard's browser sign-in (D-130): user "owner", a generated password and a session-signing secret.
+  grep -q '^HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=' "$SECRETS/dashboard.env" 2>/dev/null || { (umask 077; printf 'HERMES_DASHBOARD_BASIC_AUTH_USERNAME=owner\nHERMES_DASHBOARD_BASIC_AUTH_PASSWORD=%s\nHERMES_DASHBOARD_BASIC_AUTH_SECRET=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 32)" > "$SECRETS/dashboard.env"); }
   set -a; . "$CONFIG"; [ -f "$SECRETS/mattermost.env" ] && . "$SECRETS/mattermost.env"; . "$SECRETS/searxng.env"; . "$SECRETS/dashboard.env"; set +a
   : "${MM_HOST_PORT:=8065}" "${MM_SITE_URL:=http://127.0.0.1:$MM_HOST_PORT}" "${HERMES_IMAGE:?set HERMES_IMAGE in config.env}"
   : "${TEMPORAL_UI_PORT:=8233}" "${HERMES_DASHBOARD_HOST_PORT:=9119}"
@@ -88,7 +89,7 @@ cmd_up() {
   export MM_DB_PASSWORD
   render | podman kube play --replace -
   if stopped; then podman stop "$POD-hermes" "$POD-worker" >/dev/null; echo "deftfolk: stop switch is on; Hermes and the worker kept stopped (run 'deftfolk resume')"; fi
-  echo "deftfolk: up. Mattermost on 127.0.0.1:$MM_HOST_PORT, office view (Temporal UI) on 127.0.0.1:$TEMPORAL_UI_PORT, crew dashboard on 127.0.0.1:$HERMES_DASHBOARD_HOST_PORT (token in $SECRETS/dashboard.env)"
+  echo "deftfolk: up. Mattermost on 127.0.0.1:$MM_HOST_PORT, office view (Temporal UI) on 127.0.0.1:$TEMPORAL_UI_PORT, crew dashboard on 127.0.0.1:$HERMES_DASHBOARD_HOST_PORT (user owner, password in $SECRETS/dashboard.env)"
 }
 
 cmd_down() { podman pod stop "$POD" >/dev/null && echo "deftfolk: stopped (volumes kept)"; }
