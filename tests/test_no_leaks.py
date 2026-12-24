@@ -58,6 +58,29 @@ def local_values():
     return {v for v in values if len(v) >= 12 and v not in ALLOWED_HOSTS and not v.startswith("https://your-endpoint")}
 
 
+CREDENTIAL = re.compile(r"(sk-[A-Za-z0-9_-]{32,}|github_pat_[A-Za-z0-9_]{40,}|gh[pousr]_[A-Za-z0-9]{36,}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+                        r"|xox[abpr]-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}|glpat-[A-Za-z0-9_-]{20,}"
+                        r"|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{5,}|Bearer [A-Za-z0-9._~+/-]{24,})")
+# The keys that carry the endpoint in crew/models.example.json and the deploy files, and its placeholder host.
+EXAMPLE = json.loads((ROOT / "crew/models.example.json").read_text())
+PLACEHOLDER_HOST = EXAMPLE["model_host"]
+ENDPOINT_KEYS = [k for k in EXAMPLE if k.startswith("model_")] + ["OPENAI_BASE_URL", "DEFTFOLK_MODEL_BASE_URL"]
+ENDPOINT_SETTING = re.compile(r"[\"']?\b(" + "|".join(ENDPOINT_KEYS) + r")[\"']?\s*[:=]\s*[\"']?([^\s\"',}]+)")
+
+
+def endpoint_values(text):
+    """Values set for an endpoint key that are not a placeholder, a template or a variable reference."""
+    out = []
+    for _, value in ENDPOINT_SETTING.findall(text):
+        host = re.sub(r"^[a-z]+://", "", value).split("/")[0].split(":")[0]
+        reserved = host.rsplit(".", 1)[-1] in ("example", "test", "invalid", "localhost")  # RFC 2606 names
+        if "{{" in value or "$" in value or value.startswith("...") or host in ALLOWED_HOSTS | {PLACEHOLDER_HOST} or reserved:
+            continue
+        if "." in host or re.fullmatch(r"[0-9.]+", host):
+            out.append(value)
+    return out
+
+
 class NoLeaks(unittest.TestCase):
     def test_no_local_endpoint_or_secret_in_tracked_files(self):
         values = local_values()
@@ -71,8 +94,27 @@ class NoLeaks(unittest.TestCase):
             for host in re.findall(r"https://([a-z0-9.-]+\.[a-z]{2,})(?::\d+)?/v1\b", text):
                 self.assertIn(host, ALLOWED_HOSTS, f"{name}: model endpoint URLs belong in the local config, not git")
 
+    def test_shapes_catch_real_looking_values(self):  # L3: the generic checks must be able to fail, with or without an instance
+        samples = ["sk-" + "a1" * 20, "sk-proj-" + "Ab3_" * 10, "github_pat_" + "x1" * 30, "ghp_" + "Z9" * 18,
+                   "-----BEGIN RSA " + "PRIVATE KEY-----", "xoxb-" + "1234-" * 5, "AKIA" + "ABCDEFGH" * 2,
+                   "glpat-" + "q" * 20, "eyJhbGciOiJIUzI1NiJ9" + ".eyJzdWIiOiIxIn0.sig", "Bearer " + "t0k" * 10]
+        for s in samples:
+            self.assertRegex(s, CREDENTIAL, s[:6])
+        for line in ('"model_base_url": "https://llm.' + 'acme-ai.net/v1"', "OPENAI_BASE_URL: https://10.0.0." + "5:8000/v1",
+                     "DEFTFOLK_MODEL_BASE_URL=http://inference." + "corp.internal/v1", '"model_host": "gpu.' + 'acme-ai.net"'):
+            self.assertTrue(endpoint_values(line), line)
+        for line in ('"model_base_url": "https://your-endpoint.example/v1"', "OPENAI_BASE_URL: {{model_base_url}}",
+                     "DEFTFOLK_MODEL_BASE_URL=...", '"model_host": "your-endpoint.example"', "OPENAI_BASE_URL: ${{ x }}",
+                     "-e OPENAI_BASE_URL=\"$$DEFTFOLK_MODEL_BASE_URL\""):
+            self.assertFalse(endpoint_values(line), line)
+
+    def test_endpoint_keys_hold_only_placeholders(self):  # L3: real endpoint values never sit under the example's keys
+        hits = sorted({f"{name}: {v}" for name, text in tracked_files() if name != "tests/test_no_leaks.py"
+                       for v in endpoint_values(text)})
+        self.assertEqual(hits, [], "endpoint settings in git must be placeholders like the example config's")
+
     def test_no_credential_shapes(self):
-        shapes = r"(sk-[A-Za-z0-9]{32,}|github_pat_[A-Za-z0-9_]{40,}|gh[pousr]_[A-Za-z0-9]{36,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|xox[bp]-[A-Za-z0-9-]{20,})"
+        shapes = CREDENTIAL
         out = subprocess.run(["git", "ls-files", "-z"], cwd=ROOT, capture_output=True, text=True, check=True).stdout
         everything = [(n, (ROOT / n).read_text(errors="ignore")) for n in filter(None, out.split("\0")) if (ROOT / n).is_file()]
         for name, text in everything:  # keys are checked in every file, generated workflows included

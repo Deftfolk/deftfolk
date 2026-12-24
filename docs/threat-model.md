@@ -78,6 +78,7 @@ The first adversarial audit (D-108) fixed what it found, except for these, which
 The injection, authority and chaos suites (NT-17 to NT-20) run in `make check`. These residual risks remain:
 
 - **Model-written posts can still echo a mention or a link** taken from a quoted title. Only the script-only feed neutralises them. Restricting channel-wide mentions for the bot accounts in Mattermost would close this; it is a live setting and has not been verified.
-- **Comments are not covered by the approval check.** After the owner approves, a crew App's comment is still trusted input to the Engineer (D-118). Text from anyone else stays filtered by gh-aw.
+- ~~**Comments are not covered by the approval check.**~~ Fixed by the second audit (D-118): the builders work from the approved text in a file, the PM is trusted nowhere, and the Engineer refuses an issue that anyone but the owner or the builder Apps commented on after the approval.
+- **The Chief of staff or the PM commenting on an approved issue now blocks the Engineer** until the owner removes and re-adds `agent:ready`. This is deliberate: a crew App that reads outsiders must not be able to add text after the approval.
 - **An edit made in the same second as the approval label** is not treated as later, in both the facts script and the Engineer gate.
 - **The Engineer chooses the `Closes #N` line in its pull request.** An injected issue could make it name another issue, which would then complete that issue's card on merge. The owner still reviews and merges.

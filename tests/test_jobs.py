@@ -300,7 +300,8 @@ class Approval(unittest.TestCase):  # audit A1, A3
         text = (ROOT / "crew/workflows/engineer.md").read_text()
         for rule in ("OWNER: ${{ vars.DEFTFOLK_OWNER }}", 'agent:ready was not added by the owner',
                      "edited by someone else after the owner approved", '.user.login == "deftfolk-engineer[bot]"',
-                     ".head.repo.full_name == $repo"):
+                     ".head.repo.full_name == $repo", "commented after the owner approved",
+                     "> /tmp/gh-aw/approved-spec.md"):
             self.assertIn(rule, text)
         self.assertLess(text.index("Refuse work the owner has not approved"), text.index("\n---\n", 4))
 
@@ -332,9 +333,11 @@ class EngineerGate(unittest.TestCase):  # audit A2: the workflow's own jq rules,
         text = (ROOT / "crew/workflows/engineer.md").read_text()
         expr = re.search(r"verdict=\$\(jq -r --arg owner \"\$OWNER\" '(.*?)' issue.json\)", text, re.S).group(1)
 
-        def verdict(state="OPEN", labels=("agent:ready",), events=(), edits=()):
+        def verdict(state="OPEN", labels=("agent:ready",), events=(), edits=(), comments=()):
             data = timeline(events, edits)
-            data["repository"]["issue"].update(state=state, labels={"nodes": [{"name": x} for x in labels]})
+            data["repository"]["issue"].update(state=state, labels={"nodes": [{"name": x} for x in labels]},
+                                               comments={"nodes": [{"createdAt": at, "author": {"__typename": kind, "login": who}}
+                                                                   for at, kind, who in comments]})
             out = subprocess.run(["jq", "-r", "--arg", "owner", "owner", expr], input=json.dumps({"data": data}),
                                  capture_output=True, text=True, check=True)
             return out.stdout.strip()
@@ -349,6 +352,31 @@ class EngineerGate(unittest.TestCase):  # audit A2: the workflow's own jq rules,
         self.assertEqual(verdict(events=[label, ("RenamedTitleEvent", "2026-12-06T00:00:00Z", "deftfolk-pm")]),
                          "issue was edited by someone else after the owner approved")
         self.assertEqual(verdict(events=[label], edits=[("2026-12-01T00:00:00Z", "m"), ("2026-12-07T00:00:00Z", "owner")]), "ok")
+        # D-118: after the approval only the owner and the Engineer and Reviewer Apps may comment
+        commented = "someone other than the owner or the crew commented after the owner approved"
+        ok_comments = [("2026-12-06T00:00:00Z", "User", "owner"), ("2026-12-06T00:00:00Z", "Bot", "deftfolk-engineer"),
+                       ("2026-12-06T00:00:00Z", "Bot", "deftfolk-reviewer[bot]"), ("2026-12-01T00:00:00Z", "User", "mallory")]
+        self.assertEqual(verdict(events=[label], comments=ok_comments), "ok")
+        for late in (("2026-12-06T00:00:00Z", "User", "mallory"), ("2026-12-06T00:00:00Z", "Bot", "deftfolk-pm"),
+                     ("2026-12-06T00:00:00Z", "User", "deftfolk-engineer"), ("2026-12-06T00:00:00Z", "Bot", "owner")):
+            self.assertEqual(verdict(events=[label], comments=[late]), commented, late)
+
+    @unittest.skipUnless(__import__("shutil").which("jq"), "jq not installed")
+    def test_fix_and_supersede_need_a_pr_that_closes_the_issue(self):  # audit 2
+        import re
+        import subprocess
+        text = (ROOT / "crew/workflows/engineer.md").read_text()
+        expr = re.search(r"jq -e --arg issue \"\$ISSUE\" '(.*?)' pr.json", text).group(1)
+        self.assertIn('refuse "pull request #$PR does not close issue #$ISSUE"', text)
+        self.assertLess(text.index("does not close issue"), text.index("\n---\n", 4), "the check runs before the agent")
+
+        def closes(body):
+            return subprocess.run(["jq", "-e", "--arg", "issue", "12", expr], input=json.dumps({"body": body}),
+                                  capture_output=True, text=True).returncode == 0
+        for body in ("Closes #12", "fixes #12.", "RESOLVES  #12", "Did it.\n\nCloses #12\n"):
+            self.assertTrue(closes(body), body)
+        for body in ("Closes #123", "Closes #1", "xcloses #12", "Refs #12", "", None, "Closes 12"):
+            self.assertFalse(closes(body), body)
 
 
 import activity_feed  # noqa: E402
@@ -367,6 +395,18 @@ class FrontDoor(unittest.TestCase):  # V2, D-114
                     activity_feed.main()
                 outputs.append(out.getvalue().strip())
         self.assertEqual(outputs, ["", "Shipped: X merged", ""])
+
+    def test_feed_records_no_baseline_before_a_repository_is_connected(self):  # S2
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as home:
+            for repos in ("", "  "):
+                with mock.patch.dict("os.environ", {"HERMES_HOME": home, "DEFTFOLK_REPOS": repos}), \
+                        mock.patch.object(activity_feed, "events", lambda r: self.fail("no repository, no reads")), \
+                        mock.patch.object(delivery_state, "profile_token", lambda: ""), redirect_stdout(io.StringIO()) as out:
+                    activity_feed.main()
+                self.assertEqual(out.getvalue(), "")
+                self.assertFalse((Path(home) / "activity_seen.json").exists())
 
     def test_spec_ready_reaches_the_owner(self):
         spec = {"number": 19, "title": "Add reverse_words", "html_url": "https://github.com/o/r/issues/19",

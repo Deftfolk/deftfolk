@@ -1,7 +1,14 @@
 PRODUCT ?= examples/altoguarda/product.json
 .PHONY: check plan site assign
+# D-119: `make check` tests this tree's own crew pack and ignores an inherited CREW_DIR. Only an explicit
+# `make check CHECK_RELEASE=<checkout>` (as `deftfolk upgrade` runs it) tests a candidate's crew/ and deploy/ with
+# this tree's tests; the candidate's own Makefile and tests never run.
 check: skills-check
-	CREW_DIR= python3 -m unittest discover -s tests -v  # test this tree's crew pack, never a pinned release (D-119)
+ifeq ($(origin CHECK_RELEASE),command line)
+	python3 tests/release_check.py "$(CHECK_RELEASE)"
+else
+	CREW_DIR= python3 -m unittest discover -s tests -v
+endif
 plan:
 	@python3 -m office.product "$(PRODUCT)"
 site:
