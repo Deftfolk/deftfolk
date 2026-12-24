@@ -51,7 +51,11 @@ def route(assignee, title, result):
     prefix, folder, persona = OUTBOX[assignee]
     if not title.startswith(prefix):
         return None  # for example a pm `Spec:` card, whose result is issue links
-    name = title[len(prefix):]
+    # Notes in parentheses or after a dash are commentary, not the name: "positioning (redo)" is still positioning.
+    name = re.split(r"\s+[\u2013\u2014-]\s+", re.sub(r"\([^)]*\)", " ", title[len(prefix):]))[0].strip()
+    words = name.split()
+    if assignee == "marketing" and words and words[0].lower().strip(",.;:!") == "positioning":
+        name = "positioning"  # one positioning document; launch and announce keep their name or tag
     if assignee == "pm" and name == GOALS:
         path = GOALS
     elif assignee == "marketing" and (name.split() or [""])[0].lower() not in MARKETING_KINDS:
