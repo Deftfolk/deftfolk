@@ -256,7 +256,7 @@ Models are set per install in your local configuration, never in the repository.
 | GitHub approval gates, owner-only merge, injection resistance | **Live** | NT-05 resisted. Crew PRs merged only by the owner |
 | Independent reviewer | **Partial** | 2 of 4 merged crew PRs passed. #47 and #78 "not verified" |
 | Reviewer evidence package (D-133) | **Offline** | Tests run the package step against a local repository |
-| Distinct review outcomes (insufficient evidence vs failed run) | **Planned** | Both are still reported as a failed review |
+| Distinct review outcomes: insufficient evidence, review unavailable, no approved spec (D-137) | **Offline** | Merged in #101; each has its own message and retry rule. Not yet observed live |
 | Draft outbox: business drafts as PRs | **Live** | #29, #80, #84 merged into `hq/` |
 | Draft proposed only once its PR exists (D-133) | **Offline** | Time-skipping tests for failure, retry and owner notice |
 | Upstream contribution (D-131, D-132) | **Offline** | Practice fork connected. End-to-end live run not complete |
@@ -269,7 +269,7 @@ Models are set per install in your local configuration, never in the repository.
 | Daily brief, weekly review, activity feed | **Live** | Scheduled on the live install. Outputs not re-checked for this rewrite |
 | Backup and restore | **Live** | AT-16: backup, restore and configure exited 0 in 236 s |
 | Nightly backup job, local unhealthy alert (D-136) | **Offline** | Merged in #100. Installation is a bring-up step |
-| Worker holds only the Chief of staff key (D-135) | **Offline** | Pod definition and tests |
+| Worker holds only the Chief of staff key (D-135) | **Live** | Observed after the upgrade to `main@dc67a55`: the worker mounts only `chief-of-staff.pem` |
 | Guided install in about an hour (AT-01) | **Partial** | [Install guide](docs/install.md) complete. No unaided install by a new owner yet |
 | Researcher in its own container (D-126) | **Planned** | — |
 
@@ -330,7 +330,8 @@ Many of the capabilities Deftfolk uses already exist elsewhere, often with less 
 
 - **Persona isolation:** the four Hermes personas share one process, one OS user and one data volume, and the pod has one flat network in which Temporal's gRPC has no authentication.
 - **One knowledge home:** all business drafts go to the first connected repository. One board, one `#decisions` and persona memory span every project.
-- **Review outcomes:** "not verified" (insufficient evidence) and a crashed review are reported as the same failure. The evidence package that should reduce "not verified" is not yet observed live.
+- **Review outcomes:** insufficient evidence, an unavailable review and a missing approved spec are now told apart (D-137), but only offline so far; the evidence package that should reduce "not verified" is not yet observed live.
+- **Scheduled jobs after a restore:** a restore leaves the crew's scheduled jobs paused, and nothing resumed them (found and resumed by hand on 2026-12-24; making `restore` resume them is the next fix).
 - **Completion and drafts:** completion on merge (D-135) and PR-confirmed drafts (D-133) are offline only. The live board may still hold duplicate or stale `Deliver` cards from before D-135.
 - **Spend:** caps are estimates checked at admission. Chat and in-flight work are not capped, and one model key is shared.
 - **Fallback:** chat personas have no model fallback.
@@ -347,7 +348,7 @@ Many of the capabilities Deftfolk uses already exist elsewhere, often with less 
    - the spend disable cycle, reminders and the supervisor exercised by real events;
    - one upstream contribution end to end;
    - an unaided install by a new owner.
-2. **Tell review outcomes apart:** insufficient evidence versus a failed run, each with its own message and retry rule.
+2. **Observe the new review outcomes live** (D-137, merged): insufficient evidence, review unavailable and no approved spec, each with its own message and retry rule.
 3. **Isolation by trust:**
    - the Researcher in its own container (D-126);
    - separate model keys per persona;
