@@ -55,6 +55,8 @@ The owner sets direction and approves at both handoffs. The Chief of staff runs 
 
 **Where business work lives.** A private **HQ repository** holds the business side's record as plain Markdown: mission and goals, research briefs, positioning, the content calendar, the sales pipeline, the weekly reviews. Business agents propose changes as pull requests; the owner approves by merging, exactly like code. Anything that speaks to the outside world (a post, an email, a reply) is a draft the owner sends.
 
+**Upstream contributions.** The owner can also contribute to public projects Deftfolk does not own. Product assesses a project on request ("should I contribute to owner/repo?") into a contribution profile the owner merges, and each week shortlists the most useful issues in the projects the owner approved in `hq/upstreams.md`. Upstream text is untrusted, nothing is written upstream, and a project that bans AI-assisted contributions is refused (D-131).
+
 **Research.** Product researches before it specifies. A proposal, from the owner in chat, from the Engineer or Reviewer ("this could be a feature"), or from a cluster of user feedback, becomes a research card for Product, which sharpens it into one question and hands it to the Researcher on the board. A low-trust Researcher (a Hermes profile with only web search, page reading, planning and helpers, and no GitHub, board or memory tools) runs it against a private SearXNG search engine. It returns a brief (the problem and evidence, who has it, alternatives and competitors, value, effort and risks, and a recommendation: build, not now, or no). The draft outbox proposes the brief under `hq/research/` for the owner to merge, and Product checks it and turns a "build" into a spec for the owner to approve. Web content is untrusted input; the brief is a draft.
 
 ## Roadmap by value
@@ -99,6 +101,7 @@ Each feature exists because a flow step or a rule needs it. "Done when" is the a
 | F17 | Research before building | A proposal from the owner, engineering or users becomes a sourced research brief with a recommendation, in the HQ repository, before any spec is written |
 | F18 | Marketing drafts | Positioning, website copy and a launch plan exist as drafts in the HQ or site repository; each release gets a launch post draft. The owner publishes |
 | F19 | Sales pipeline | An ideal customer profile and a pipeline of prospects from public sources live in the private HQ repository, with outreach and follow-up drafts. Nothing is sent by an agent |
+| F20 | Upstream contributions | For any public GitHub project, the owner gets a contribution profile to approve by merging (rules quoted, AI-usage policy, sign-off, responsiveness, and contribute, not now or no), and a weekly shortlist of the most useful issues with evidence. Read-only upstream: the owner publishes every upstream action from their own fork. Status: Phase A built and tested offline (D-131) |
 
 ## After v1
 
