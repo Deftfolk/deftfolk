@@ -271,6 +271,10 @@ class Hermes(unittest.TestCase):
             else:
                 self.assertIn("web", self.cfg["disabled_toolsets"], "web stays disabled for everyone else")
 
+    def test_reviewer_reviews_only_engineer_pull_requests(self):  # D-128: no spend on owner pull requests
+        text = (CREW / "workflows" / "reviewer.md").read_text(encoding="utf-8")
+        self.assertIn("if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'deftfolk-engineer[bot]'", text)
+
     def test_web_readers_cannot_reach_the_host(self):  # D-126: no route from web text to a local browser, shell or files
         escape = {"terminal", "file", "code_execution", "browser", "browser-use", "browser-cdp", "computer_use"}
         for name, p in self.profiles.items():

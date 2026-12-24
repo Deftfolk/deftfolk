@@ -12,6 +12,9 @@ on:
   bots: ["deftfolk-engineer[bot]", "deftfolk-chief-of-staff[bot]"]
   stop-after: "+720h"
 run-name: "Reviewer #${{ github.event.pull_request.number || inputs.pull_request_number }}"
+# Review only the Engineer's pull requests (or a re-review the Chief of staff dispatches). Live 2026-12-23: the Reviewer
+# ran on all 29 pull requests of the day, mostly the owner's, which it cannot judge against a spec (D-128 spend).
+if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'deftfolk-engineer[bot]'
 permissions:
   contents: read
   pull-requests: read
