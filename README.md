@@ -90,7 +90,7 @@ Every claim above is backed by a test, a recorded live run, or a decision in [do
 - a GitHub organization;
 - an OpenAI-compatible model endpoint, with two model families so the reviewer is independent.
 
-**Install, guided.** Open this repository in Claude Code and ask it to *install Deftfolk*. It follows the [bring-up guide](.claude/skills/deftfolk-bringup/SKILL.md) and stops at every step that needs you, such as creating the crew's GitHub Apps. A standalone install guide is in progress.
+**Install.** Follow [the install guide](docs/install.md): a working Deftfolk on an Apple Silicon Mac you own, in about an hour, stopping at every step that needs you. Experts can instead open this repository in Claude Code and ask it to *install Deftfolk*; it follows the [bring-up guide](.claude/skills/deftfolk-bringup/SKILL.md), stopping at each owner checkpoint such as creating the crew's GitHub Apps.
 
 **Day to day:**
 
