@@ -427,7 +427,7 @@ class HermesBoard:
                     self.hermes("archive", str(extra["id"]))
         else:
             out = json.loads(self.hermes(
-                "create", title, "--assignee", "chief-of-staff", "--completion-contract", repo,
+                "create", title, "--assignee", "chief-of-staff",  # no completion contract: GitHub's merge decides (D-135)
                 "--idempotency-key", f"deliver-{repo}-{issue}", "--json",
                 "--body", f"Tracking card for {repo}#{issue}. The delivery workflow completes it when the pull request is merged."))
             card, status = str(out.get("id") or out.get("task", {}).get("id")), None
@@ -451,7 +451,17 @@ class HermesBoard:
         self.hermes("archive", card)
 
     def complete(self, card, url):
-        self.hermes("complete", card, "--summary", f"Merged by the owner: {url}", "--metadata", json.dumps({"published_pr": url}))
+        """GitHub is the authority on completion (D-135): the owner merged `url`. A card created with Hermes's PR
+        completion contract can refuse forever once the merged branch is deleted (live: head_sha None, checks [] ->
+        'infra'), so a refused or already-terminal card is archived with the merge recorded instead."""
+        try:
+            self.hermes("complete", card, "--summary", f"Merged by the owner: {url}", "--metadata", json.dumps({"published_pr": url}))
+        except RuntimeError:
+            try:
+                self.hermes("comment", card, f"Merged by the owner: {url}. Completed from GitHub, the authority (D-135).")
+                self.hermes("archive", card)
+            except RuntimeError:
+                pass  # already archived or gone: the merge on GitHub is what counts
 
     def block(self, card, reason):
         self.hermes("block", card, reason, "--kind", "needs_input")

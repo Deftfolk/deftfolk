@@ -1118,6 +1118,27 @@ class Board(unittest.TestCase):
             self.assertEqual(self.board().ensure(REPO, N), "t_new")
         self.assertEqual([c[0] for c in self.calls], ["list", "create", "block"])
 
+    def test_merge_completes_even_when_the_contract_refuses(self):  # live: #63/#64/#65 looped on 'infra' (D-135)
+        refuse = {"complete"}
+
+        def cli(args, **kw):
+            self.calls.append(args[2:])
+            if args[2] in refuse:
+                return done(args, "", 1, "cannot complete (unknown id or terminal state)")
+            return done(args, "")
+        with mock.patch.object(subprocess, "run", cli):
+            self.board().complete("t_x", "https://github.com/o/r/pull/9")
+        self.assertEqual([c[0] for c in self.calls], ["complete", "comment", "archive"])
+        self.calls, refuse = [], {"complete", "comment", "archive"}
+        with mock.patch.object(subprocess, "run", cli):
+            self.board().complete("t_gone", "https://github.com/o/r/pull/9")  # already archived: no error, GitHub decides
+
+    def test_new_tracking_cards_carry_no_completion_contract(self):  # D-135: GitHub's merge is the authority
+        with mock.patch.object(subprocess, "run", self.run_cli):
+            self.board().ensure(REPO, N)
+        create = next(c for c in self.calls if c[0] == "create")
+        self.assertNotIn("--completion-contract", create)
+
     def test_stuck_reads_events_from_show(self):
         live_gave_up = {"kind": "gave_up", "payload": {"failures": 2, "effective_limit": 2, "limit_source": "dispatcher",
                                                         "error": "pid 589 not alive", "trigger_outcome": "crashed"},
@@ -1408,8 +1429,11 @@ class Platform(unittest.TestCase):
 
     def test_worker_runs_from_the_release_with_read_only_inputs(self):
         worker = self.pod.split("- name: worker")[1].split("  volumes:")[0]
-        for mount in ("app-keys", "app-ids", "stop-switch", "process", "crew-scripts"):
+        for mount in ("chief-key", "app-ids", "stop-switch", "process", "crew-scripts"):
             self.assertRegex(worker, rf"name: {mount}, mountPath: \S+, readOnly: true")
+        # D-135: the worker holds only the Chief of staff's key, never the folder with every App's key
+        self.assertNotIn("name: app-keys", worker)
+        self.assertIn("hostPath: {path: ${APP_KEYS_DIR}/chief-of-staff.pem, type: File}", self.pod)
         self.assertIn("hostPath: {path: ${CREW_DIR}/process", self.pod)
         reqs = (ROOT / "deploy/hermes/worker-requirements.txt").read_text()
         self.assertIn("temporalio==1.38.0", reqs)
