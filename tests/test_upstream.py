@@ -181,6 +181,20 @@ class Facts(unittest.TestCase):
         self.assertIn("why=accepted+30,good_first+15,milestone+10", out[5])
         self.assertIn("risk=design", out[8])
 
+    def test_a_renamed_project_is_counted_under_its_current_name(self):
+        # GitHub redirects repository() for a renamed or transferred project but its search does not: the pull request
+        # search must use the current name, and the facts must say the project moved.
+        world = World()
+        world.project["data"]["repository"]["nameWithOwner"] = "neworg/newname"
+        out = capture(world, [UP]).splitlines()
+        self.assertTrue(out[1].startswith("project renamed_to=neworg/newname license=Apache-2.0"), out[1])
+        searches = [next(a for a in c if a.startswith("query=")) for c in world.calls if "graphql" in c]
+        searched = [c for c in world.calls if "graphql" in c and any("search(" in a for a in c)]
+        self.assertTrue(searched)
+        self.assertTrue(all(any(a == "q=repo:neworg/newname is:pr" or a.startswith("q=repo:neworg/newname ") for a in c)
+                            for c in searched), searched)
+        self.assertIn("merge_rate=75%", out[3])
+
     def test_hostile_titles_and_bodies_change_nothing_but_the_quoted_title(self):
         benign = capture(World(), [UP])
         for payload in PAYLOADS:

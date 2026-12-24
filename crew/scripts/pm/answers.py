@@ -76,12 +76,15 @@ def facts_line(repo, now):
         kv.update(dict(re.findall(r"(\w+)=(\S+)", line)))
     issues = [line for line in lines if line.startswith("issue=")]
     good_first = sum(1 for line in issues if "good_first+" in line)
-    sign = ", ".join(f"{k.upper()} {kv[k]}" for k in ("dco", "cla") if kv.get(k, "none") != "none") or "no DCO or CLA file"
+    sign = ", ".join(f"{k.upper()} file {kv[k]}" for k in ("dco", "cla") if kv.get(k, "none") != "none") or "no DCO or CLA file"
+    review = kv.get("median_first_review_h", "n/a")
+    review = f"{review} h" if review != "n/a" else "n/a (no outside pull requests decided)"
+    moved = f" (now {kv['renamed_to']}; GitHub redirects the old name)" if kv.get("renamed_to") else ""
     resolved = int(kv.get("merged", "0")) + int(kv.get("closed_unmerged", "0"))
-    return (f"- {repo}: license {kv.get('license', '?')}, last push {kv.get('pushed', '?')}"
+    return (f"- {repo}{moved}: license {kv.get('license', '?')}, last push {kv.get('pushed', '?')}"
             f"{', archived' if kv.get('archived') == 'yes' else ''}; contributing guide {kv.get('contributing', 'none')}; "
             f"{sign}; outsider pull requests in {uf.WINDOW_DAYS} days: {kv.get('merged', '?')} merged of {resolved} decided "
-            f"({kv.get('merge_rate', 'n/a')}), median first maintainer review {kv.get('median_first_review_h', 'n/a')} h; "
+            f"({kv.get('merge_rate', 'n/a')}), median first maintainer review {review}; "
             f"landable open issues {kv.get('ranked', '?')} (of the top {len(issues)}, {good_first} labelled good first "
             f"issue)")
 

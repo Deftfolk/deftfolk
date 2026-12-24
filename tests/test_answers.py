@@ -192,6 +192,23 @@ class Wiring(unittest.TestCase):
         self.deep = (CREW / "skills/researcher/deep-research/SKILL.md").read_text()
         self.chief = (CREW / "skills/chief-of-staff/conversation/SKILL.md").read_text()
 
+    def test_the_chief_states_only_what_it_checked(self):
+        # Live 2026-12-24: the Chief told the owner page reading was enabled when it was not, and guessed about a deploy.
+        self.assertIn("Say only what you checked", self.chief)
+        for phrase in ("never guess whether something was deployed", "I could not check X"):
+            self.assertIn(phrase, self.chief)
+
+    def test_answers_name_a_renamed_project_and_never_print_n_a_hours(self):
+        lines = ["project renamed_to=neworg/new license=Apache-2.0 archived=no pushed=2026-12-24 open_prs=3",
+                 "files contributing=CONTRIBUTING.md agents=none dco=DCO cla=none code_of_conduct=none pr_template=none",
+                 "outsiders window=90d sampled_prs=0 outsider_prs=0 merged=0 closed_unmerged=0 merge_rate=n/a reviewed=0 median_first_review_h=n/a",
+                 "candidates read=0 ranked=0 not_landable=none"]
+        with mock.patch.object(ra.uf, "project", return_value=lines):
+            line = ra.facts_line("old/name", NOW)
+        self.assertIn("(now neworg/new; GitHub redirects the old name)", line)
+        self.assertIn("DCO file DCO", line)
+        self.assertNotIn("n/a h", line)
+
     def test_answer_job_is_script_only_and_goes_to_decisions(self):
         job = next(j for j in self.pm["jobs"] if j["name"] == "answers")
         self.assertEqual((job["script"], job.get("no_agent"), job["deliver"], job["skills"]),
