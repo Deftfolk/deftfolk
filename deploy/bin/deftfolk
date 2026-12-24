@@ -312,6 +312,9 @@ cmd_heartbeat() {  # off-machine health check: ping only when the stack is healt
     if stopped; then echo "deftfolk: healthy (stop switch on since $(cat "$STOP_FILE"))"; else echo "deftfolk: healthy"; fi
   else
     [ -n "${HEARTBEAT_URL:-}" ] && curl -fsS -m 10 -o /dev/null "${HEARTBEAT_URL%/}/fail" || true
+    # No off-machine monitor configured: at least tell the owner on this Mac (D-136).
+    [ -z "${HEARTBEAT_URL:-}" ] && command -v osascript >/dev/null && \
+      osascript -e 'display notification "The crew stack is unhealthy: run deftfolk status" with title "Deftfolk"' >/dev/null 2>&1 || true
     die "unhealthy"
   fi
 }
