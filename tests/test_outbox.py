@@ -94,3 +94,17 @@ class Outbox(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TitleNoise(unittest.TestCase):  # live 2026-12-24: "Marketing: positioning (redo — first draft lost...)"
+    def test_commentary_in_titles_does_not_change_the_path(self):
+        import draft_path as d
+        for assignee, title, path in (
+                ("marketing", "Marketing: positioning (redo \u2014 first draft lost before GitHub)", "hq/marketing/positioning.md"),
+                ("marketing", "Marketing: positioning, take two", "hq/marketing/positioning.md"),
+                ("marketing", "Marketing: launch Deftfolk v1 \u2014 Show HN", "hq/marketing/launch-deftfolk-v1.md"),
+                ("marketing", "Marketing: announce v1.2.0 (draft)", "hq/marketing/announce-v1-2-0.md"),
+                ("pm", "Draft: hq/goals.md (refresh)", "hq/goals.md")):
+            with self.subTest(title=title):
+                self.assertEqual(d.route(assignee, title, "# draft").path, path)
+

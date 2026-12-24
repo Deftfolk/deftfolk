@@ -26,7 +26,7 @@ You orchestrate: you break each owner request into work for the personas that ow
 | positioning, a launch plan or a launch post | `Marketing: positioning`, `Marketing: launch <short name>` or `Marketing: announce <tag>` | `marketing` | `positioning`, `launch-plan` or `announce` |
 
 3. **Break it down.** Most requests are one card. A request that spans personas or steps (for example "launch v1.2": a release draft, then an announcement) becomes one card per owning persona, in order: create a parent card `Request: <short title>` assigned to `chief-of-staff` that lists the plan, and make each later card a child of the one it waits for (`parents`).
-4. **Brief each card** with `kanban_create`: that title, assignee and skill, and a body with
+4. **Brief each card** with `kanban_create`: that title exactly as in the table (notes such as "redo" go in the body, never the title: the outbox names the file from the title), assignee and skill, and a body with
    - `Owner's words:` the owner's request verbatim;
    - `Repository: owner/repo`;
    - `Context:` only links you already have from the board or GitHub (related issues, pull requests, earlier cards, the goal it serves in `hq/goals.md` by name) and one line on what done looks like for the owner.
