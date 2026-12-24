@@ -311,14 +311,16 @@ class Hermes(unittest.TestCase):
         options = [o.strip() for o in re.search(r"options: \[([^\]]*)\]", draft).group(1).split(",")]
         self.assertLessEqual({"product", "researcher", "marketing"}, set(options), "every outbox persona can propose")
 
-    def test_chief_of_staff_only_routes(self):  # D-123: one card per request, the owner's words, no drafting or relaying
+    def test_chief_of_staff_orchestrates_not_does(self):  # D-123: break down, brief, track, replan; never draft or relay
         text = (CREW / "skills" / "chief-of-staff" / "conversation" / "SKILL.md").read_text(encoding="utf-8")
         soul = (CREW / "personas" / "chief-of-staff" / "SOUL.md").read_text(encoding="utf-8")
         for row in ("| `Spec: <short title>` | `pm` | `write-spec` |", "| `Draft: hq/goals.md` | `pm` | `set-direction` |",
                     "| `Research: <short title>` | `pm` | `research` |"):
             self.assertIn(row, text)
-        self.assertIn("only the owner's words verbatim", text)
-        self.assertIn("Create exactly one card", text)
+        self.assertIn("`Owner's words:` the owner's request verbatim", text)  # the brief keeps the owner's words
+        self.assertIn("never how to do the persona's work", text)  # orchestrates, does not do the work
+        for duty in ("**Break it down.**", "**Brief each card**", "progress ledger", "**Replan when work stalls.**"):
+            self.assertIn(duty, text, f"orchestration duty missing: {duty}")
         for gone in ("propose-draft.yml", '"persona"', "relay it verbatim", "Source material", "## Mission", "get_file_contents"):
             self.assertNotIn(gone, text, f"conversation still drafts or relays: {gone}")
         self.assertNotIn("propose with `propose-draft`", soul)
