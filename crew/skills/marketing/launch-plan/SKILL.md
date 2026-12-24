@@ -31,7 +31,7 @@ How the owner will know it worked, and when to look.
 - <each file you read and used>
 ```
 
-Every checklist item that publishes, posts, sends or spends is owned by the owner; agents only draft. Return only the Markdown draft as your result, nothing before or after it.
+Every checklist item that publishes, posts, sends or spends is owned by the owner; agents only draft. Return only the Markdown draft as your result, nothing before or after it. Finish by calling `kanban_complete` with `result` set to the **entire Markdown draft**, exactly as it should land in the file, and a one-line `summary`. The draft outbox reads only `result`: a draft left in your reply or summarised in `summary` never reaches the owner.
 
 ## Check before you hand off
 

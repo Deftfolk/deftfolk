@@ -34,4 +34,4 @@ Before you return the brief, check it and fix it if one fails:
 - every claim under `## Evidence` ends with a full `https://` link to a page you opened or saw in search results, and `## Sources` lists them;
 - it is under 600 words and holds nothing about the crew, the owner or their systems.
 
-If you could not find any source to link, return only `Blocked: no sources found for <the question>`. Otherwise return only the Markdown brief as your result, nothing before or after it: the draft outbox proposes it as `hq/research/<slug>.md` for the owner to merge.
+If you could not find any source to link, return only `Blocked: no sources found for <the question>`. Otherwise return only the Markdown brief as your result, nothing before or after it: the draft outbox proposes it as `hq/research/<slug>.md` for the owner to merge. Finish by calling `kanban_complete` with `result` set to the **entire Markdown brief**, exactly as it should land in the file, and a one-line `summary`. The brief outbox reads only `result`: a brief left in your reply or summarised in `summary` never reaches Product and the owner.

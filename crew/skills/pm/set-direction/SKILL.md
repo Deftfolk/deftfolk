@@ -30,4 +30,4 @@ Before you complete the card, check your draft against these and fix it if one f
 - every claim follows from the repository or the owner's words;
 - the result is only the Markdown file, nothing before or after it.
 
-Then complete the card with `kanban_complete`, the Markdown as the result.
+Finish by calling `kanban_complete` with `result` set to the **entire Markdown draft**, exactly as it should land in the file, and a one-line `summary`. The draft outbox reads only `result`: a draft left in your reply or summarised in `summary` never reaches the owner.
