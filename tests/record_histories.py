@@ -5,7 +5,7 @@
 Runs one office scenario on the time-skipping server with that release's `crew/process` (a delivery waiting for the
 owner's merge, a spec announced, a request ledger and a proposed draft) and saves each workflow's history, mid-flight.
 From D-147 on it also records `ordering-delivery.json`: a spec with `## Touches` beside another issue's open pull request
-on the same file. Run it with the previous release before changing workflow code; `make check` then replays every history under
+on the same file (code from D-147 on holds it and notes the hold on its tracking card). Run it with the previous release before changing workflow code; `make check` then replays every history under
 tests/histories/ against the new code (the D-129 set at the top, later releases in their own folders, e.g. d132/).
 """
 import re
@@ -52,7 +52,8 @@ class Record(tp.Process):
                                    "head_date": "2026-12-11T00:00:00Z", "conflict": False, "test": "success"})
             self.world.others[28] = "open"
         await self.deliver()
-        await self.polls(until=lambda: self.world.dispatches)
+        # before D-147 it dispatches; from D-147 on it holds and notes the hold on the tracking card (D-151 records that)
+        await self.polls(until=lambda: self.world.dispatches or self.board.notes)
         await self.polls(2)
         OUT.mkdir(parents=True, exist_ok=True)
         history = await self.env.client.get_workflow_handle(delivery.delivery_id(tp.REPO, tp.N)).fetch_history()

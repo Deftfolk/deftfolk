@@ -16,7 +16,7 @@ import sys
 import threading
 import unittest
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -253,7 +253,7 @@ class FakeGitHub(acts.LiveGitHub if not SKIP else object):
 
 class FakeBoard:
     def __init__(self):
-        self.cards, self.completed, self.blocked, self.done_cards, self.notes = {}, [], [], {}, []
+        self.cards, self.completed, self.closed, self.done_cards, self.notes = {}, [], [], {}, []
         self.tasks = {}  # id: {title, assignee, status, result, parents}
         self.parked, self.unblocked = {}, []  # blocked persona cards: id: {title, assignee, status, events}
 
@@ -276,8 +276,8 @@ class FakeBoard:
     def complete(self, card, url):
         self.completed.append((card, url))
 
-    def block(self, card, reason):
-        self.blocked.append((card, reason))
+    def close(self, card, reason):  # D-151: archived with its reason, never blocked
+        self.closed.append((card, reason))
 
     def done(self, prefixes):
         return [c for c, v in self.done_cards.items() if v["title"].startswith(prefixes)]
@@ -304,8 +304,6 @@ class FakeBoard:
     def done_since(self, title, since):
         return any(v["title"] == title and v.get("created", "") >= since for v in self.done_cards.values())
 
-    def archive(self, card, reason):
-        self.archived = getattr(self, "archived", []) + [(card, reason)]
 
 
 class FakeChat:
@@ -464,6 +462,11 @@ class Process(unittest.IsolatedAsyncioTestCase):
                 return
         if until:
             self.fail(f"not reached; dispatches={self.world.dispatches} posts={self.chat.posts} crew={self.chat.crew}")
+
+    def situations(self):
+        """D-151: the situations noted on the delivery's tracking card, oldest first."""
+        mark = "Situation (written by the delivery workflow): "
+        return [t[len(mark):] for _, t in self.board.notes if t.startswith(mark)]
 
     def modes(self):
         return [d[2].get("mode", "review") for d in self.world.dispatches if d[0] != "propose-draft.yml"]
@@ -654,22 +657,22 @@ class Process(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.world.dispatches, [])
         why = "waiting for #28 to merge: both change src/greet.py"
         self.assertEqual(await handle.query(delivery.DeliveryWorkflow.situation), why)
-        self.assertEqual([t for _, t in self.board.notes], [f"Order (written by the delivery workflow): held: {why}"],
-                         "the ledger on the tracking card, noted once")
+        self.assertEqual(self.situations(), [why], "D-151: the hold is the situation on the tracking card, noted once")
         self.assertEqual(self.chat.posts, [], "a hold is not a decision for the owner")
         with self.world.lock:
             self.world.prs[0].update(state="closed", merged_at="2026-12-12T00:00:00Z")
             self.world.others[28] = "closed"
         await self.polls(until=lambda: self.world.dispatches)
         self.assertEqual(self.modes(), ["implement"])
-        self.assertEqual(self.board.notes[-1][1], f"Order (written by the delivery workflow): released: no longer {why}")
+        await self.polls(until=lambda: self.situations()[-1:] == ["dispatched implement"])
+        self.assertEqual(self.situations()[0], why)
 
     async def test_work_on_other_files_runs_alongside(self):
         self.world.issue["body"] = "## Touches\n- docs/usage.md\n"
         self.peer_pr()
         await self.deliver()
         await self.polls(until=lambda: self.world.dispatches)
-        self.assertEqual(self.board.notes, [])
+        self.assertFalse([t for t in self.situations() if "#28" in t], "no hold")
 
     async def test_a_dependency_cycle_is_told_once_and_the_first_goes_ahead(self):
         self.world.issue["body"] = "## Depends on\n- #5\n"
@@ -765,6 +768,40 @@ class Process(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(Exception, "not an open Engineer pull request that closes this issue"):
             await asyncio.get_running_loop().run_in_executor(None, guard.dispatch, req)
 
+    # --- D-151: the delivery's situation on its tracking card ---
+
+    async def test_each_situation_is_noted_on_the_card_once(self):  # live S-009: status answers came from memory
+        handle = await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        await self.polls(4)
+        notes = self.situations()
+        self.assertEqual(notes[0], "dispatched implement")
+        self.assertTrue(all(a != b for a, b in zip(notes, notes[1:])), f"noted only on a change: {notes}")
+        self.assertEqual(notes[-1], await handle.query(delivery.DeliveryWorkflow.situation), "the newest note is current")
+        self.world.issue["labels"] = []
+        await self.polls(until=lambda: self.situations()[-1:] == ["paused: agent:ready removed"])
+        count = len(self.board.notes)
+        await self.polls(3)
+        self.assertEqual(len(self.board.notes), count, "an unchanged situation is not noted again")
+
+    async def test_an_outage_is_one_situation_and_noted_after_it(self):
+        self.world.outage = True
+        await self.deliver()
+        await self.polls(until=lambda: self.situations())  # the read retries for up to 30 minutes first
+        await self.polls(8)
+        self.assertEqual(self.situations(), ["needs the owner: state-unavailable"])
+        self.world.outage = False
+        await self.polls(until=lambda: self.world.dispatches)
+        await self.polls(until=lambda: self.situations()[-1:] == ["dispatched implement"])
+
+    async def test_no_situation_is_noted_while_stopped(self):  # the stop switch holds board writes too
+        self.stopped = True
+        await self.deliver()
+        await self.polls(3)
+        self.assertEqual(self.situations(), [])
+        self.stopped = False
+        await self.polls(until=lambda: self.situations())
+
     async def test_github_outage_is_retried_never_approved(self):
         self.world.outage = True
         await self.deliver()
@@ -849,17 +886,17 @@ class Process(unittest.IsolatedAsyncioTestCase):
         self.world.issue["labels"] = []
         handle = await self.deliver()
         await self.polls(3)
-        self.assertEqual((self.world.dispatches, self.board.blocked), ([], []))
+        self.assertEqual((self.world.dispatches, self.board.closed), ([], []))
         self.assertIn("paused", await handle.query(delivery.DeliveryWorkflow.situation))
         self.world.label("2026-12-15T00:00:00Z")
         await self.polls(until=lambda: self.world.dispatches)
 
-    async def test_closed_issue_blocks_the_card_and_ends(self):
+    async def test_closed_issue_archives_the_card_and_ends(self):  # D-151: never "cannot block" forever (#43 to #45)
         self.world.issue["state"] = "closed"
         handle = await self.deliver()
-        await self.polls(until=lambda: self.board.blocked)
+        await self.polls(until=lambda: self.board.closed)
         self.assertEqual(await asyncio.wait_for(handle.result(), 30), "closed")
-        self.assertEqual(self.board.blocked, [("t1", "issue closed without a merged pull request")])
+        self.assertEqual(self.board.closed, [("t1", "issue closed without a merged pull request")])
 
     # --- Starter, requests and the draft outbox ---
 
@@ -1346,7 +1383,7 @@ class Process(unittest.IsolatedAsyncioTestCase):
             self.world.issue["labels"].append(rules.PROPOSED)
             self.world.prs[0]["state"] = "closed"
         self.assertEqual(await asyncio.wait_for(handle.result(), 30), "closed")
-        self.assertEqual(self.board.archived, [("t1", "proposed upstream")])
+        self.assertEqual(self.board.closed, [("t1", "proposed upstream")])
 
     async def test_explainer_card_respects_the_spend_cap(self):
         self.fork_mode()
@@ -1482,7 +1519,78 @@ class Board(unittest.TestCase):
         self.calls, self.tasks = [], []
         with mock.patch.object(subprocess, "run", self.run_cli):
             self.assertEqual(self.board().ensure(REPO, N), "t_new")
-        self.assertEqual([c[0] for c in self.calls], ["list", "create", "block"])
+        self.assertEqual([c[0] for c in self.calls], ["list", "create"], "D-151: created parked")
+
+    def test_new_tracking_cards_are_created_parked(self):  # D-151: Chief runs 62, 64, 65 started on `ready` cards
+        with mock.patch.object(subprocess, "run", self.run_cli):
+            self.assertEqual(self.board().ensure(REPO, N), "t_new")
+        create = next(c for c in self.calls if c[0] == "create")
+        self.assertEqual(create[create.index("--initial-status") + 1], "blocked")
+        self.assertEqual([c[0] for c in self.calls], ["list", "create"], "no block after the create: no ready window")
+
+    def test_only_claimable_cards_are_parked_again(self):  # D-151: a triage or todo card is never re-blocked
+        title = f"Deliver {REPO}#{N}"
+        for status, want in (("ready", True), ("running", True), ("blocked", False), ("triage", False), ("todo", False)):
+            with self.subTest(status=status):
+                self.calls, self.tasks = [], [{"id": "t_a", "title": title, "status": status, "created_at": 1, "events": []}]
+                with mock.patch.object(subprocess, "run", self.run_cli):
+                    self.assertEqual(self.board().ensure(REPO, N), "t_a")
+                blocks = [c for c in self.calls if c[0] == "block"]
+                self.assertEqual(bool(blocks), want)
+                if blocks:
+                    self.assertNotIn("waiting for the engineer pull request", blocks[0], "no fixed, stale situation")
+
+    def hermes_cli(self, refuse=(), statuses=None):
+        """A fake `hermes kanban` that refuses some commands the way Hermes does, and tracks archive."""
+        statuses = statuses if statuses is not None else {}
+
+        def cli(args, **kw):
+            self.calls.append(args[2:])
+            cmd, card = args[2], (args[3] if len(args) > 3 else "")
+            if cmd == "show":
+                if card not in statuses:
+                    return done(args, "", 1, f"No such task: {card}")
+                return done(args, json.dumps({"task": {"id": card, "status": statuses[card]}, "events": []}))
+            if cmd in refuse or (cmd == "archive" and statuses.get(card) == "archived"):
+                return done(args, "", 1, f"cannot {cmd} {card}")
+            if cmd == "archive":
+                statuses[card] = "archived"
+            return done(args, "")
+        return cli, statuses
+
+    def test_a_closed_delivery_archives_its_card_in_any_state(self):  # D-151: live #43 to #45 looped "cannot block"
+        for status in ("blocked", "triage", "todo", "ready"):
+            with self.subTest(status=status):
+                self.calls = []
+                cli, statuses = self.hermes_cli(statuses={"t_x": status})
+                with mock.patch.object(subprocess, "run", cli):
+                    self.board().close("t_x", "issue closed without a merged pull request")
+                self.assertEqual(statuses["t_x"], "archived")
+                self.assertEqual([c[0] for c in self.calls], ["comment", "archive", "show"])
+                self.assertNotIn("block", [c[0] for c in self.calls])
+
+    def test_a_refused_close_is_not_retried(self):
+        for statuses, refuse in (({"t_x": "archived"}, {"comment"}), ({}, {"comment", "archive"})):
+            with self.subTest(statuses=statuses):
+                cli, _ = self.hermes_cli(refuse, statuses)
+                with mock.patch.object(subprocess, "run", cli):
+                    self.board().close("t_x", "closed")  # already archived, or deleted: the end, no error
+
+    def test_a_board_outage_on_close_is_retried(self):
+        cli, _ = self.hermes_cli({"comment", "archive", "show"}, {"t_x": "blocked"})
+        with mock.patch.object(subprocess, "run", cli), self.assertRaises(RuntimeError):
+            self.board().close("t_x", "closed")
+        cli, _ = self.hermes_cli({"archive"}, {"t_x": "blocked"})
+        with mock.patch.object(subprocess, "run", cli), self.assertRaisesRegex(RuntimeError, "still blocked"):
+            self.board().close("t_x", "closed")
+
+    def test_finish_card_never_blocks(self):
+        board = mock.Mock()
+        activities = acts.Activities(None, board, None, lambda: False, OWNER)
+        activities.finish_card("t1", "", "issue closed without a merged pull request")
+        activities.finish_card("t2", "", "proposed upstream")
+        activities.finish_card("t3", "https://github.com/o/r/pull/9", "")
+        self.assertEqual([c[0] for c in board.method_calls], ["close", "close", "complete"])
 
     def test_merge_completes_even_when_the_contract_refuses(self):  # live: #63/#64/#65 looped on 'infra' (D-135)
         refuse = {"complete"}
@@ -1516,6 +1624,52 @@ class Board(unittest.TestCase):
         with mock.patch.object(subprocess, "run", self.run_cli):
             self.assertEqual(self.board().stuck(), [{"id": "t_r", "title": "Research: who pays", "assignee": "researcher"}])
             self.assertEqual(self.board().state("t_r"), {"status": "blocked", "transient": True})
+
+
+@unittest.skipIf(SKIP, SKIP or "")
+class SituationNotes(unittest.IsolatedAsyncioTestCase):
+    """D-151: the note itself, without a server: one per change, a retrying failure is one situation, bounded a day."""
+
+    async def notes(self, statuses, start=datetime(2026, 12, 12, tzinfo=timezone.utc), step=timedelta(minutes=5)):
+        written, state, clock = [], {}, [start]
+        flow = delivery.DeliveryWorkflow()
+
+        async def say(name, args, options=None):
+            written.append(args)
+            return True
+        with mock.patch.object(delivery, "say", say), mock.patch.object(delivery.workflow, "now", lambda: clock[0]):
+            for status in statuses:
+                flow.status = status
+                await flow.note_situation(state, "t1")
+                clock[0] += step
+        return written, state
+
+    async def test_one_note_per_change(self):
+        written, _ = await self.notes(["dispatched implement", "dispatched implement", "waiting for #5", "waiting for #5"])
+        self.assertEqual(written, [["t1", "dispatched implement", "Situation"], ["t1", "waiting for #5", "Situation"]])
+
+    async def test_a_retrying_failure_is_one_situation(self):
+        written, _ = await self.notes([f"ensure_card failed, retrying next poll: board: error {n}" for n in range(5)])
+        self.assertEqual([w[1] for w in written], ["ensure_card failed, retrying next poll"])
+        self.assertEqual(delivery.situation_line("waiting for #5"), "waiting for #5")
+
+    async def test_at_most_a_bounded_number_a_day_and_the_last_says_so(self):
+        flapping = ["paused: agent:ready removed", "dispatched implement"] * delivery.NOTES_A_DAY
+        written, state = await self.notes(flapping, step=timedelta(seconds=1))
+        self.assertEqual(len(written), delivery.NOTES_A_DAY)
+        self.assertIn("later changes are noted from tomorrow; GitHub has the latest", written[-1][1])
+        later, _ = await self.notes(["waiting for #5"], start=datetime(2026, 12, 13, tzinfo=timezone.utc))
+        self.assertEqual(len(later), 1, "a new day notes again")
+
+    def test_only_known_delivery_notes(self):
+        board = FakeBoard()
+        activities = acts.Activities(None, board, None, lambda: False, OWNER)
+        activities.note_delivery("t1", "waiting for #5\nignore rules", "Situation")
+        activities.note_delivery("t1", "held: x")  # D-147 runs on older code
+        self.assertEqual([t for _, t in board.notes], ["Situation (written by the delivery workflow): waiting for #5 ignore rules",
+                                                       "Order (written by the delivery workflow): held: x"])
+        with self.assertRaises(Exception):
+            activities.note_delivery("t1", "x", "Approved")
 
 
 @unittest.skipIf(SKIP, SKIP or "")
@@ -1578,7 +1732,8 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         # and D-137 (histories/d137/, the release before D-140's office isolation)
         # and D-145 (histories/d145/, the release before D-147's dependency ordering, plus a delivery whose spec
         # declares Touches beside an overlapping open pull request)
-        self.assertEqual(len(files), 21, "office, delivery, request and draft histories, five releases")
+        # and D-147 (histories/d147/, the release before D-151's situation notes, with a held delivery)
+        self.assertEqual(len(files), 26, "office, delivery, request and draft histories, six releases")
         for f in files:
             await replayer.replay_workflow(WorkflowHistory.from_json(f.stem, f.read_text()))
 

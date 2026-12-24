@@ -30,6 +30,8 @@ D133 = "d133-draft-proposed-only-with-its-pull-request"  # the draft outbox wait
 D135 = "d135-review-outcomes"  # passed, changes requested, insufficient evidence, unavailable and no spec told apart
 D140 = "d140-office-isolation"  # drafts beside the office, sections guarded and reported once, short office posts
 D147 = "d147-dependency-ordering"  # the spec's Depends on and Touches hold work; holds noted on the tracking card
+D151 = "d151-situation-on-the-card"  # every change of a delivery's situation noted on its tracking card
+NOTES_A_DAY = 48  # D-151: situation notes a delivery writes on its card per UTC day, at most
 DAY = 288  # polls of 5 minutes: each long-lived run continues as new about once a day
 DRAFT_POLL = timedelta(seconds=30)  # D-133: how often the draft outbox looks at its propose-draft run
 DRAFT_WAIT = 40  # polls (20 minutes) for one propose-draft run to finish; the job itself times out after 5
@@ -54,6 +56,13 @@ async def say(name: str, args: list, options: dict = ACT) -> bool:
         return True
     except ActivityError:
         return False
+
+
+def situation_line(status: str) -> str:
+    """A delivery's situation as noted on its card (D-151): a failure retried every poll is one situation, whatever
+    the error text of each attempt."""
+    head, retrying, _ = status.partition(" failed, retrying next poll")
+    return head + retrying if retrying else status
 
 
 def run_of(outcome) -> int | None:
@@ -172,10 +181,12 @@ class DeliveryWorkflow:
                         if await self.attempt("open_card", args) == "over-budget":
                             await self.tell(state, repo, issue, {"situation": "budget", "persona": "pm",
                                                                  "key": f"budget pm {iso(workflow.now())[:10]}"}, facts)
-                if ordering:
+                if ordering and not workflow.patched(D151):  # D-151 notes every situation, holds included
                     await self.note_hold(state, card, next((a["why"] for k, a in steps if k == "hold"), None))
                 if self.reminder and self.reminder["key"] not in self.asked:
                     await self.unremind()  # the owner acted: the decision is no longer asked
+            if card and workflow.patched(D151):
+                await self.note_situation(state, card)
             try:  # the next poll, or sooner when poked
                 await workflow.wait_condition(lambda: self.poked, timeout=POLL)
             except asyncio.TimeoutError:
@@ -191,6 +202,22 @@ class DeliveryWorkflow:
         text = f"held: {why}" if why else f"released: no longer {state['held']}"
         if await say("note_delivery", [card, text], NUDGE):
             state["held"] = why
+
+    async def note_situation(self, state, card):
+        """D-151: the delivery's situation on its tracking card, the one place the Chief of staff reads delivery status
+        from (with GitHub). Written once per change, from the workflow's own fixed wording (rules, posts' situation
+        names, refs); a retrying failure is one situation whatever its error text. At most NOTES_A_DAY a day: the last
+        one says so, and GitHub stays the authority. A failed note gives up within ten minutes and is tried next poll."""
+        text = situation_line(self.status)
+        if text == state.get("noted"):
+            return
+        day = iso(workflow.now())[:10]
+        count = (state.get("notes") or {}).get(day, 0)
+        if count >= NOTES_A_DAY:
+            return
+        line = text if count < NOTES_A_DAY - 1 else f"{text} (changing often: later changes are noted from tomorrow; GitHub has the latest)"
+        if await say("note_delivery", [card, line, "Situation"], NUDGE):
+            state["noted"], state["notes"] = text, {day: count + 1}
 
     async def unremind(self):
         if self.reminder:
