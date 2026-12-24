@@ -59,7 +59,13 @@ models:
   providers:
     openai:
       models: {{ghaw_model_costs}}
+# D-151: gh-aw's default workflow-level group is keyed on the ref and cancels the run in progress, so a second
+# dispatch on the default branch (another issue, or a fix) would cancel a running Engineer. One group per issue,
+# queued, never cancelled: runs for different issues never touch each other, and the delivery workflow already
+# dispatches at most one run per issue at a time.
 concurrency:
+  group: gh-aw-${{ github.workflow }}-issue-${{ inputs.issue_number }}
+  cancel-in-progress: false
   job-discriminator: ${{ github.run_id }}
 checkout:
   ref: ${{ inputs.mode == 'fix' && format('refs/pull/{0}/head', inputs.pull_request_number) || github.ref }}

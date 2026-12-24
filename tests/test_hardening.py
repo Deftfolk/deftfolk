@@ -719,6 +719,38 @@ class EvidenceWorkflows(unittest.TestCase):
                         self.assertEqual(got[key], want[key], f"{lock.name}: recompile it with gh aw compile ({key})")
 
 
+class RunConcurrency(unittest.TestCase):
+    """D-151: gh-aw's default workflow-level concurrency group is keyed on the ref with cancel-in-progress, so every
+    dispatch on the default branch shared one group: a re-review of one pull request cancelled another's (sandbox,
+    2026-12-22), and a second Engineer dispatch would cancel a running one. The sources key the group on the work item."""
+
+    @staticmethod
+    def workflow_concurrency(text):
+        m = re.search(r"^concurrency:\n((?:[ \t]+\S.*\n)+)", text, re.M)
+        return m.group(1) if m else ""
+
+    def test_engineer_runs_are_grouped_by_issue_and_never_cancelled(self):
+        for path in [CREW / "workflows/engineer.md", ROOT / ".github/workflows/engineer.md",
+                     ROOT / ".github/workflows/engineer.lock.yml"]:
+            if not path.exists():
+                continue
+            with self.subTest(path.name):
+                block = self.workflow_concurrency(path.read_text())
+                self.assertRegex(block, r"group: \"?gh-aw-\$\{\{ github\.workflow \}\}-issue-\$\{\{ inputs\.issue_number \}\}")
+                self.assertIn("cancel-in-progress: false", block)
+                self.assertNotIn("github.ref", block)
+
+    def test_reviewer_runs_are_grouped_by_pull_request(self):
+        for path in [CREW / "workflows/reviewer.md", ROOT / ".github/workflows/reviewer.md",
+                     ROOT / ".github/workflows/reviewer.lock.yml"]:
+            if not path.exists():
+                continue
+            with self.subTest(path.name):
+                block = self.workflow_concurrency(path.read_text())
+                self.assertIn("-pr-${{ github.event.pull_request.number || inputs.pull_request_number }}", block)
+                self.assertNotIn("github.ref", block)
+
+
 def chaos(kind):
     """A subprocess.run that fails every GitHub read in one way; the board reads fine."""
     def run(args, **kw):
