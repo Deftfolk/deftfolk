@@ -112,9 +112,25 @@ def required_apps():
     return sorted(hermes_apps | set(WORKFLOW_APPS))
 
 
+def spend_settings():
+    """The owner's caps (config/spend.json), else the crew pack's defaults: caps are on by default (F7, D-128)."""
+    local = DIR / "config/spend.json"
+    return json.loads((local if local.exists() else CREW / "spend.example.json").read_text())
+
+
+def template_values():
+    """config/models.json plus the per-run spend caps and model prices the workflows carry (D-128)."""
+    sys.path.insert(0, str(CREW / "scripts/common"))
+    import spend  # noqa: E402  (the pinned pack's meter, so the workflows and the meter agree)
+    try:
+        return spend.template_values(json.loads((DIR / "config/models.json").read_text()), spend_settings())
+    except ValueError as e:
+        die(str(e))
+
+
 def compiled_workflows():
     """Fill the crew workflow templates and compile them with gh aw in a scratch repository."""
-    models = json.loads((DIR / "config/models.json").read_text())
+    models = template_values()
     out = {}
     with tempfile.TemporaryDirectory(dir=Path.home() / ".cache" if (Path.home() / ".cache").is_dir() else None) as tmp:
         wf = Path(tmp) / ".github/workflows"
@@ -124,7 +140,7 @@ def compiled_workflows():
             text = src.read_text()
             missing = sorted(set(re.findall(r"\{\{(\w+)\}\}", text)) - set(models))
             if missing:
-                die(f"config/models.json lacks {', '.join(missing)} for {src.name}")
+                die(f"config/models.json or config/spend.json lacks {', '.join(missing)} for {src.name}")
             (wf / src.name).write_text(re.sub(r"\{\{(\w+)\}\}", lambda m: str(models[m.group(1)]), text))
         version = (run(["gh", "aw", "version"]).stdout.split() or ["none"])[-1]
         if version != GH_AW_VERSION:  # audit B3: refresh runs unattended, so a new compiler must arrive as a reviewed change

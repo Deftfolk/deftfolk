@@ -1,14 +1,23 @@
 """Facts for the Chief of staff's daily needs-you brief (S4, F6, D-104).
 
 Prints every delivery in progress with its situation, read from the Temporal delivery workflows (D-124), then what
-awaits the owner's decision on GitHub, then the HQ issue to comment on. Read-only.
+awaits the owner's decision on GitHub, the HQ issue to comment on, and spend per persona against the owner's caps
+(D-128, F14). Read-only. As the brief job's pre-run script it ends with the spend gate: a held Chief of staff writes
+no brief (the script-only spend job still tells the owner).
 """
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(HERE, "..", "common"))
 import delivery_state as ds  # noqa: E402
 import process_status  # noqa: E402
+
+try:
+    import spend  # noqa: E402  (crew/scripts/common, mounted beside this folder)
+except ImportError:  # the shared meter is missing: spend is unavailable, and the gate holds
+    spend = None
 
 HQ_TITLE = "Deftfolk HQ"
 
@@ -33,6 +42,12 @@ def hq_issue(repo):
     return "none"
 
 
+def spend_lines(now=None):
+    if spend is None:
+        return ["SPEND unavailable: the spend meter is not mounted; every persona is held until it is"]
+    return spend.section(now)
+
+
 def main():
     ds.TOKEN = ds.profile_token()
     print("DELIVERY")
@@ -43,6 +58,7 @@ def main():
         print(f"  {e}\ntell-owner state-unavailable")
     repos = os.environ.get("DEFTFOLK_REPOS", "").split()
     if not repos:
+        print("\n".join(spend_lines()))
         return
     print("AWAITING OWNER")
     try:
@@ -52,7 +68,17 @@ def main():
     except ds.READ_ERRORS as e:
         print(f"  cannot read: {e if isinstance(e, RuntimeError) else 'unexpected response (' + type(e).__name__ + ')'}")
         print("tell-owner state-unavailable")
+    print("\n".join(spend_lines()))
+
+
+def gate():
+    """The last line for Hermes: {"wakeAgent": false} when the Chief of staff may not spend (D-128)."""
+    if spend is None:
+        print('{"wakeAgent": false}')
+    else:
+        spend.print_gate("chief-of-staff", quiet_when_allowed=True)
 
 
 if __name__ == "__main__":
     main()
+    gate()

@@ -1,5 +1,5 @@
 {
-  "_comment": "Model choices per persona (D-92), measured with `make evals`. Copy to .local/config/models.json and adjust for your endpoint.",
+  "_comment": "Model choices per persona (D-92), measured with `make evals`, and the owner's prices (D-128). Copy to .local/config/models.json and adjust for your endpoint. prices_usd_per_mtok: USD per million tokens (input, cached input, output) per model ID, and `*` for every model not listed by name. A model with neither has no price, and a missing price holds that persona: its jobs skip and it is not dispatched (never read as zero).",
   "model_base_url": "https://your-endpoint.example/v1",
   "model_host": "your-endpoint.example",
   "builder_model": "your-provider/glm-53-flash",
@@ -8,5 +8,13 @@
   "coordinator_fallback_model": "your-provider/qwen38-27b",
   "reviewer_model": "your-provider/qwen38-27b",
   "reviewer_fallback_model": "your-provider/gemma4",
-  "detection_model": "your-provider/qwen38-27b"
+  "detection_model": "your-provider/qwen38-27b",
+  "prices_usd_per_mtok": {
+    "_comment": "ESTIMATE, REPLACE WITH YOUR REAL PRICES. `*` is gh-aw's median estimate (2 USD input, 0.20 cached, 11 output per million tokens) so a fresh install meters something instead of halting; add one entry per model ID with your provider's prices.",
+    "*": {
+      "input": 2,
+      "cached": 0.2,
+      "output": 11
+    }
+  }
 }

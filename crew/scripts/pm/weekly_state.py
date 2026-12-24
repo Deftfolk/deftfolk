@@ -106,5 +106,17 @@ def main(now=None):
         print(f"WEEKLY unavailable: {e if isinstance(e, RuntimeError) else 'unexpected response (' + type(e).__name__ + ')'}")
 
 
+def spend_gate():
+    """D-128: the wake gate as the last line when the pm may not spend."""
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "common"))
+    try:
+        import spend
+    except ImportError:
+        print('{"wakeAgent": false}')
+        return
+    spend.print_gate("pm", quiet_when_allowed=True)
+
+
 if __name__ == "__main__":
     main()
+    spend_gate()

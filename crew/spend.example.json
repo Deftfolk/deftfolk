@@ -1,0 +1,13 @@
+{
+  "_comment": "Hard spend caps in USD per persona (D-128, F7). Copy to <instance>/config/spend.json (configure does this once) and adjust. day and month are the owner's local day and month; run is the gh-aw per-run cap (max-ai-credits, 1 AI Credit = 0.01 USD) for the workers. A persona over a cap is held until the window resets: its workflow is disabled, its scheduled jobs skip, and the process layer refuses to dispatch it. warn_ratio is when the brief and #decisions warn.",
+  "warn_ratio": 0.8,
+  "caps_usd": {
+    "engineer": {"day": 10, "month": 100, "run": 4},
+    "reviewer": {"day": 4, "month": 40, "run": 1.5},
+    "release": {"day": 2, "month": 10, "run": 1.5},
+    "chief-of-staff": {"day": 3, "month": 40},
+    "pm": {"day": 2, "month": 20},
+    "researcher": {"day": 2, "month": 20},
+    "marketing": {"day": 1, "month": 10}
+  }
+}

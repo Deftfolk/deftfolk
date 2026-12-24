@@ -6,6 +6,8 @@ the reason, when `temporalio` is not installed or its test server cannot be fetc
 """
 import asyncio
 import concurrent.futures
+import os
+import tempfile
 import json
 import re
 import subprocess
@@ -211,6 +213,12 @@ class Process(unittest.IsolatedAsyncioTestCase):
         self.world, self.board, self.chat, self.stopped = World(), FakeBoard(), FakeChat(), False
         self.patch = mock.patch.object(subprocess, "run", self.world)
         self.patch.start()
+        import spend  # D-128: within budget unless a test says otherwise; the real hook still runs
+        self.real_check_budget = spend.check_budget
+        within = mock.patch.object(spend, "check_budget", lambda persona, now: spend.Budget(
+            persona, "ok", spend.Figure(None, None), spend.Figure(None, None), "", None))
+        within.start()
+        self.addCleanup(within.stop)
         self.github, self.worker, self.queue = FakeGitHub(self.world), None, f"q-{uuid.uuid4()}"
 
     async def asyncTearDown(self):
@@ -447,10 +455,27 @@ class Process(unittest.IsolatedAsyncioTestCase):
         self.assertIn("the engineer spend cap is reached", self.chat.posts[0])
         await self.polls(until=lambda: self.world.dispatches)  # within budget again: it goes ahead
 
-    @unittest.skip("D-128: crew/scripts/common/spend.py is not on main yet; enable when check_budget lands")
-    async def test_spend_module_is_consulted(self):
-        import spend  # noqa: F401
-        self.assertIs(acts.check_budget("engineer", None), spend.check_budget("engineer", None))
+    async def test_spend_module_is_consulted(self):  # D-128: the hook asks the meter, and fails closed
+        import spend
+        asked = []
+
+        def fake(state):
+            def check(persona, now):
+                asked.append((persona, now))
+                f = spend.Figure(None, None)
+                return spend.Budget(persona, state, f, f, "", None)
+            return check
+        for state, want in (("ok", "ok"), ("warn", "ok"), ("over", "over"), ("unavailable", "over")):
+            with self.subTest(state=state), mock.patch.object(spend, "check_budget", fake(state)):
+                self.assertEqual(acts.check_budget("engineer", "t"), want)
+        self.assertEqual(asked[0], ("engineer", "t"))
+        with mock.patch.object(spend, "check_budget", fake("ok")):
+            self.assertEqual(acts.check_budget("product", "t"), "ok")
+            self.assertEqual(asked[-1][0], "pm", "the draft outbox's product drafts count against the PM")
+            self.assertEqual(acts.check_budget("nobody", "t"), "over", "an unknown persona is never within budget")
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"DEFTFOLK_CONFIG_DIR": d}), \
+                mock.patch.object(spend, "check_budget", self.real_check_budget):
+            self.assertEqual(acts.check_budget("engineer", None), "over", "no caps configured: nothing is dispatched")
 
     async def test_worker_crash_resumes_without_a_double_dispatch(self):
         await self.deliver(github=FakeGitHub(self.world, crash_once=True))  # dies right after dispatching

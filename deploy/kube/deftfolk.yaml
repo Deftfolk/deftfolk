@@ -82,6 +82,12 @@ spec:
         - {name: soul-pm, mountPath: /opt/data/profiles/pm/SOUL.md, readOnly: true}
         - {name: skills-pm, mountPath: /opt/data/profiles/pm/skills, readOnly: true}
         - {name: scripts-pm, mountPath: /opt/data/profiles/pm/scripts, readOnly: true}
+        # D-128: the shared spend meter beside each job profile's scripts, and the owner's prices, caps and the gh-aw
+        # usage ledger, all read-only: the crew cannot raise its own caps.
+        - {name: scripts-common-chief-of-staff, mountPath: /opt/data/profiles/chief-of-staff/common, readOnly: true}
+        - {name: scripts-common-pm, mountPath: /opt/data/profiles/pm/common, readOnly: true}
+        - {name: deftfolk-config, mountPath: /run/deftfolk-config, readOnly: true}
+        - {name: deftfolk-spend, mountPath: /run/deftfolk-spend, readOnly: true}
         - {name: soul-researcher, mountPath: /opt/data/profiles/researcher/SOUL.md, readOnly: true}
         - {name: skills-researcher, mountPath: /opt/data/profiles/researcher/skills, readOnly: true}
         - {name: soul-marketing, mountPath: /opt/data/profiles/marketing/SOUL.md, readOnly: true}
@@ -107,6 +113,7 @@ spec:
       env:
         - {name: HERMES_HOME, value: /opt/data}
         - {name: TEMPORAL_ADDRESS, value: "127.0.0.1:7233"}
+        - {name: DEFTFOLK_TIMEZONE, value: "${DEFTFOLK_TIMEZONE}"}  # D-128: spend windows are the owner's day and month
       securityContext: {runAsUser: 10000, runAsGroup: 10000}
       resources: {limits: {memory: 512Mi}}
       volumeMounts:
@@ -116,6 +123,10 @@ spec:
         - {name: stop-switch, mountPath: /run/deftfolk-switch, readOnly: true}
         - {name: process, mountPath: /opt/deftfolk/process, readOnly: true}
         - {name: crew-scripts, mountPath: /opt/deftfolk/scripts, readOnly: true}
+        # D-128: check_budget reads the owner's prices and caps and the gh-aw usage ledger; read-only, so the crew
+        # cannot raise its own caps. The meter itself is crew/scripts/common, inside the crew-scripts mount.
+        - {name: deftfolk-config, mountPath: /run/deftfolk-config, readOnly: true}
+        - {name: deftfolk-spend, mountPath: /run/deftfolk-spend, readOnly: true}
   volumes:
     - name: temporal-data
       persistentVolumeClaim: {claimName: deftfolk-temporal-data}
@@ -147,6 +158,14 @@ spec:
       hostPath: {path: ${CREW_DIR}/skills/pm, type: Directory}
     - name: scripts-pm
       hostPath: {path: ${CREW_DIR}/scripts/pm, type: Directory}
+    - name: scripts-common-chief-of-staff
+      hostPath: {path: ${CREW_DIR}/scripts/common, type: Directory}
+    - name: scripts-common-pm
+      hostPath: {path: ${CREW_DIR}/scripts/common, type: Directory}
+    - name: deftfolk-config
+      hostPath: {path: ${DEFTFOLK_CONFIG_DIR}, type: Directory}
+    - name: deftfolk-spend
+      hostPath: {path: ${DEFTFOLK_SPEND_DIR}, type: Directory}
     - name: soul-researcher
       hostPath: {path: ${CREW_DIR}/personas/researcher/SOUL.md, type: File}
     - name: skills-researcher

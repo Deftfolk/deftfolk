@@ -37,6 +37,14 @@ engine:
 network:
   allowed: [defaults, {{model_host}}]
 timeout-minutes: 20
+# D-128: a per-run spend cap the api-proxy enforces (AI Credits, 1 AIC = 0.01 USD), from the owner's
+# config/spend.json, and the owner's model prices (USD per token) from config/models.json, so the cap counts real
+# tokens. A model without a price is left out here and its usage is not counted by the proxy.
+max-ai-credits: {{max_ai_credits_release}}
+models:
+  providers:
+    openai:
+      models: {{ghaw_model_costs}}
 concurrency:
   job-discriminator: ${{ github.run_id }}
 tools:

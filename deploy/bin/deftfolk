@@ -28,6 +28,11 @@ load() {
   if [ -f "$DEFTFOLK_DIR/stopped" ]; then mkdir -p "$STOP_DIR"; mv "$DEFTFOLK_DIR/stopped" "$STOP_FILE"; fi  # the old marker
   APP_KEYS_DIR="$SECRETS/hermes-apps"; APP_IDS_DIR="$SECRETS/apps"; CREW_DIR="$(crew_dir)"
   export MM_HOST_PORT MM_SITE_URL HERMES_IMAGE APP_KEYS_DIR APP_IDS_DIR CREW_DIR TEMPORAL_UI_PORT STOP_DIR
+  # D-128: the owner's prices and caps, and the gh-aw usage ledger, reach Hermes and the worker through read-only mounts
+  DEFTFOLK_CONFIG_DIR="$DEFTFOLK_DIR/config"; DEFTFOLK_SPEND_DIR="$DEFTFOLK_DIR/spend"
+  mkdir -p "$DEFTFOLK_CONFIG_DIR" "$DEFTFOLK_SPEND_DIR"
+  : "${DEFTFOLK_TIMEZONE:=$(readlink /etc/localtime 2>/dev/null | sed -n 's|.*zoneinfo/||p')}"; : "${DEFTFOLK_TIMEZONE:=UTC}"
+  export DEFTFOLK_CONFIG_DIR DEFTFOLK_SPEND_DIR DEFTFOLK_TIMEZONE
 }
 # D-119: the crew runs from a pinned release checkout, never from the tree it edits. $PIN links to releases/<ref>@<sha>.
 PIN="$DEFTFOLK_DIR/crew-current"
@@ -184,9 +189,12 @@ cmd_stop() {  # stop switch (F7, AT-15): no new agent runs, bots silent; Matterm
 
 cmd_resume() {
   load
-  local failed=0 r w state
+  local failed=0 r w state held
+  # D-128: a worker over its spend cap stays disabled; 'deftfolk spend' re-enables it when its window resets
+  held="$(python3 "$REPO/deploy/bin/deftfolk_spend.py" held)" || die "cannot read the spend holds; the stop switch stays on"
   for r in ${CONNECTED_REPOS:-}; do
     for w in $AGENT_WORKFLOWS; do
+      case " $(echo $held) " in *" $w "*) echo "deftfolk: $w in $r stays disabled: over its spend cap"; continue ;; esac
       gh workflow enable "$w" --repo "$r" >/dev/null 2>&1 || true
       state="$(wait_state "$r" "$w" active)"
       if [ "$state" != active ]; then echo "deftfolk: FAILED to enable $w in $r (state: $state)" >&2; failed=1; fi
@@ -195,6 +203,13 @@ cmd_resume() {
   [ "$failed" = 0 ] || die "RESUME INCOMPLETE: the stop switch stays on; fix the failures above and run 'deftfolk resume' again"
   rm -f "$STOP_FILE"
   podman start "$POD-hermes" "$POD-worker" >/dev/null && echo "deftfolk: resumed. Agent workflows enabled, Hermes and the Temporal worker started."
+}
+
+cmd_spend() {  # D-128: meter spend; hold a gh-aw worker over its cap by disabling its workflow (never enables while stopped)
+  load
+  local mode=enforce; [ "${1:-}" = report ] && mode=report
+  [ -n "${1:-}" ] && [ "$1" != report ] && die "usage: deftfolk spend [report]"
+  python3 "$REPO/deploy/bin/deftfolk_spend.py" "$mode"
 }
 
 cmd_backup() {  # F16: Hermes full backup + Mattermost database, encrypted with restic (D-47, D-68)
@@ -301,6 +316,8 @@ usage: deftfolk <command>
   configure          apply crew/hermes/profiles.json to Hermes
   mattermost-setup   create owner, team, channels and one bot per profile
   stop | resume      stop switch: disable agent workflows, Hermes and the Temporal worker, or bring them back
+  spend [report]     spend per persona against config/spend.json; disables a worker over its cap and re-enables it
+                     after the reset, never while stopped (report: read only). Scheduled every 15 minutes
   backup             encrypted backup of Hermes, Mattermost and the Temporal database (restic)
   restore            restore the latest backup (messaging and routines paused)
   expose             private HTTPS for Mattermost via tailscale serve (never funnel)
@@ -318,7 +335,7 @@ case "${1:-help}" in build|up|configure|mattermost-setup|connect|plan|check|refr
 case "${1:-help}" in
   build) cmd_build ;; up) cmd_up ;; down) cmd_down ;; status) cmd_status ;;
   configure) cmd_configure ;; mattermost-setup) cmd_mattermost_setup ;;
-  stop) cmd_stop ;; resume) cmd_resume ;; backup) cmd_backup ;; restore) cmd_restore ;; expose) cmd_expose ;; heartbeat) cmd_heartbeat ;;
+  stop) cmd_stop ;; resume) cmd_resume ;; spend) cmd_spend "${2:-}" ;; backup) cmd_backup ;; restore) cmd_restore ;; expose) cmd_expose ;; heartbeat) cmd_heartbeat ;;
   connect|plan|check) cmd_connect "$@" ;; refresh) cmd_refresh ;; upgrade) cmd_upgrade "${2:-}" ;;
   *) cmd_help ;;
 esac

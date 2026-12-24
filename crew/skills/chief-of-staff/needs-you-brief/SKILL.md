@@ -1,6 +1,6 @@
 ---
 name: needs-you-brief
-description: Write the owner's daily needs-you brief. Use in the scheduled brief job, whose prompt contains DELIVERY, AWAITING OWNER and HQ lines.
+description: Write the owner's daily needs-you brief. Use in the scheduled brief job, whose prompt contains DELIVERY, AWAITING OWNER, HQ and SPEND lines.
 ---
 
 # Needs-you brief
@@ -9,11 +9,12 @@ The prompt holds facts: under DELIVERY, each issue the delivery workflows are wo
 
 ## Content
 
-Three sections, in this order, each a short list with links. Write "Nothing." under an empty section rather than dropping it.
+Four sections, in this order, each a short list with links. Write "Nothing." under an empty section rather than dropping it.
 
 1. **Ready to merge**: every DELIVERY line whose situation is `needs the owner: ready-to-merge`. One line each: the issue and "test passed, review passed".
-2. **Needs your decision**: every `decide` and `approve` line under AWAITING OWNER, and every DELIVERY line with `needs the owner: unapproved` or `edited-after-approval`. For `approve`, say "approve with agent:ready if you want it built". For `unapproved`, say who added the label and that nothing was started.
+2. **Needs your decision**: every `decide` and `approve` line under AWAITING OWNER, every DELIVERY line with `needs the owner: unapproved` or `edited-after-approval`, and every `spend-over` line under SPEND. For `approve`, say "approve with agent:ready if you want it built". For `unapproved`, say who added the label and that nothing was started. For `spend-over`, say which persona is held, the window, spent against cap, and when it resets, then offer its options in order: `raise-cap` (raise the cap in `config/spend.json`; it takes effect at the next spend check), `wait-reset` (it resumes by itself at the reset time), `stop` (`deftfolk stop`).
 3. **Gave up or stuck**: every other `needs the owner:` DELIVERY line (`stuck`, `failed`, `review-failed`, `stalled`, `needs-owner`, `close-superseded`, `state-unavailable`) and any `tell-owner state-unavailable` line. The options for each were posted to #decisions when it happened; say so instead of repeating them.
+4. **Spend**: one line per `spend` line under SPEND: persona, today and this month against their caps in USD. Mark `state=warn` as "near its cap" and `state=unavailable` as "held: spend unavailable" with the reason (usually a model with no price in `config/models.json`). If the SPEND line itself says `unavailable`, write that one line: every persona is held until it is fixed. Never turn `unavailable` into zero.
 
 Then one line: "In progress: N" with the count of the remaining DELIVERY lines (work in progress or waiting for tests or a review).
 
@@ -23,4 +24,4 @@ Do not add anything that is not in the facts. Do not repeat the same item in two
 
 1. If the HQ line names an issue (`HQ owner/repo#N`), post the brief there with `add_issue_comment`, starting with the heading `Brief`. If it says `none`, skip this and add a last line: "No HQ issue found; run deftfolk connect to create it."
 2. Reply with the same brief. Your reply is posted to `#decisions`.
-3. If all three sections are empty and nothing is in progress, reply with the single line "Brief: nothing needs you today." and still post it to the HQ issue.
+3. If the first three sections are empty, nothing is in progress and every spend line is `state=ok`, reply with the single line "Brief: nothing needs you today." and still post it to the HQ issue.

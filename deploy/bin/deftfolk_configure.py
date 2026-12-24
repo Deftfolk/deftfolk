@@ -90,6 +90,7 @@ def configure_hermes():
     pack = json.loads((CREW / "hermes/profiles.json").read_text())
     check_low_trust(pack)  # before anything is applied
     models = json.loads((DIR / "config/models.json").read_text())
+    spend_config(models)
     endpoint = env_file(SECRETS / "endpoint.env")
     mm = env_file(SECRETS / "mattermost.env")
     readonly = (SECRETS / "gh-readonly.token").read_text().strip() if (SECRETS / "gh-readonly.token").exists() else ""
@@ -148,6 +149,7 @@ def configure_hermes():
             lines["DEFTFOLK_REPOS"] = os.environ.get("CONNECTED_REPOS", "").strip('"')
             lines["DEFTFOLK_OWNER"] = owner_login()
             lines["DEFTFOLK_CREW_CHANNEL"] = mm.get("MM_CHANNEL_CREW", "")  # the Temporal worker's #crew lines (D-124)
+            lines["DEFTFOLK_TIMEZONE"] = owner_timezone()  # D-128: spend windows are the owner's day and month
         env = {f"L_{i}": f"{k}={v}" for i, (k, v) in enumerate(lines.items())}
         keys = " ".join(lines)
         script = (f"f=/opt/data/profiles/{name}/.env; touch $f; for k in {keys}; do sed -i \"/^$k=/d\" $f; done; "
@@ -162,6 +164,27 @@ def configure_hermes():
         for job in spec.get("jobs", []):
             apply_job(name, job, mm)
     print("deftfolk: Hermes restarted with the crew pack")
+
+
+def spend_config(models):
+    """D-128: caps are on by default, so the first configure copies the crew pack's caps into config/spend.json. Hermes
+    reads both files through a read-only mount (uid 10000), hence world-readable; neither holds a secret. A model without
+    a price holds its persona, so say which ones lack one."""
+    target = DIR / "config/spend.json"
+    if not target.exists():
+        target.write_text((CREW / "spend.example.json").read_text())
+        print(f"deftfolk: wrote default spend caps to {target}; adjust them there")
+    for name in ("spend.json", "models.json"):
+        os.chmod(DIR / "config" / name, 0o644)
+    prices = models.get("prices_usd_per_mtok") or {}
+    unnamed = sorted({v for k, v in models.items() if k.endswith("_model") and v not in prices})
+    if unnamed and "*" not in prices:
+        print(f"deftfolk: WARNING: no price in config/models.json for {', '.join(unnamed)}. A missing price HOLDS the "
+              "personas that use these models: their scheduled jobs skip and nothing is dispatched to them until "
+              "prices_usd_per_mtok lists them (D-128)")
+    elif unnamed:
+        print(f"deftfolk: note: {', '.join(unnamed)} use the `*` price in config/models.json; if that is still the "
+              "shipped estimate, replace it with your real prices (D-128)")
 
 
 def github_server(spec, readonly):
