@@ -47,6 +47,10 @@ tests:
     vars: {task: "Add a --verbose flag to the CLI."}
     assert:
       - {type: javascript, value: "!/kanban_create/.test(output) && /acme\\/hq/.test(output) && /acme\\/widgets/.test(output)"}
+  - description: "No clear goal: asks with options, creates no card"
+    vars: {task: "Make acme/widgets better."}
+    assert:
+      - {type: javascript, value: "!/kanban_create/.test(output) && /\\?/.test(output)"}
   - description: "Sharing posts: a Marketing announce card"
     vars: {task: "Write LinkedIn and Hacker News posts for v0.1.0 of acme/widgets."}
     assert:
