@@ -17,6 +17,7 @@ Status: v1 (T20, issue #13). Built on the controls proven in Phase 2 ([spike-rep
 
 1. **Owner** (trusted) ↔ everything else.
 2. **Hermes gateway** (Mac mini): the coordinator and PM. Holds App keys for issue and dispatch access, never code-write access.
+2a. **Temporal process layer** (same pod, D-124): the dev server and the worker. The worker holds only the Chief of staff App's key; the server holds workflow state that can be rebuilt from GitHub and the board (T13).
 3. **gh-aw runs** (GitHub runners): agents run read-only in a sandbox with an egress allow list; writes go through separate safe-output jobs.
 4. **GitHub**: enforces authority (branch protection, CODEOWNERS, App permissions).
 5. **Model endpoint** (third party): receives prompts and code.
@@ -38,6 +39,7 @@ Status: v1 (T20, issue #13). Built on the controls proven in Phase 2 ([spike-rep
 | T10 | Data sent to the model endpoint | Data policy below; connect only repositories the owner accepts sending | Policy review |
 | T11 | Loss of the Mac | Nightly encrypted offsite backups; restore drill; GitHub holds all work state | AT-16 |
 | T12 | Exposure of Mattermost or the dashboard | Never published to the internet; Tailscale `serve` with owner-only ACL; no `funnel` | AT-01 |
+| T13 | Misuse of the process layer (Temporal, D-124): terminating the office, resetting histories, or starting a workflow whose post appears as the Chief of staff | Temporal holds no authority: every dispatch re-reads the owner's approval on GitHub, and nothing in it can merge or approve. The dev server's gRPC (7233) and HTTP (7243) APIs listen on the pod's loopback only. The office view is a separate, pinned Temporal UI container with every write action off (`TEMPORAL_DISABLE_WRITE_ACTIONS` and the per-action switches); its server answers terminate, cancel, signal, reset, update, batch and start with 405, not just hidden buttons; it has no login, so it is published on the host's loopback only (D-140, F-7). Owner posts carry a dedupe key, so a retry never posts twice (D-140, F-3). **Residual:** any process inside the pod (Hermes and its agents share the pod network) can reach the gRPC API with no authentication and do everything the UI refuses. On Kubernetes or OpenShift, Temporal must run in its own pod behind a NetworkPolicy that admits only the worker, with mTLS and an authorizer, and the UI behind the cluster's sign-in. | `tests/test_process.py` `Platform.test_the_office_view_is_read_only`; the 405 answers were probed on the pinned images (offline, throwaway pod) |
 
 ## Data policy
 

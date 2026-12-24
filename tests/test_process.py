@@ -112,6 +112,7 @@ class World:
         self.edits, self.comments, self.specs = [], [], []
         self.prs, self.runs, self.reviews, self.review_runs, self.draft_runs = [], [], [], [], []
         self.dispatches, self.removed, self.outage, self.silent = [], [], False, False
+        self.hidden = False  # B-3: GitHub returns the new run's id, but the run does not show in the list yet
         self.drafts = []  # outbox `[draft]` pull requests
         self.draft_plan = []  # D-133: what each propose-draft run does, in order: pr, fail, no-pr, running; then pr
         # D-132: the upstream pull request a ContributionWorkflow watches (read-only)
@@ -206,16 +207,21 @@ class FakeGitHub(acts.LiveGitHub if not SKIP else object):
                 raise RuntimeError("GitHub write failed: HTTP 502")
             at = delivery.iso(activity.info().current_attempt_scheduled_time)  # the skipped clock, as GitHub sees it
             self.world.dispatches.append((workflow_file, ref, inputs))
-            if self.world.silent:  # accepted, but no run ever starts (a disabled workflow, a lost dispatch)
+            run_id = 1000 + len(self.world.dispatches)  # B-3: the id GitHub's dispatch response carries
+            if self.world.silent:  # accepted, but no run ever starts (a disabled workflow, a lost dispatch): no id
+                run_id = None
+            elif self.world.hidden:
                 pass
             elif workflow_file == ds.WORKFLOW:
                 title = f"Engineer #{inputs['issue_number']} {inputs['mode']} {inputs['pull_request_number']}"
-                self.world.runs.append({"display_title": title, "status": "in_progress", "conclusion": None, "created_at": at,
+                self.world.runs.append({"id": run_id, "display_title": title, "status": "in_progress", "conclusion": None,
+                                        "created_at": at,
                                         "html_url": f"https://github.com/{REPO}/actions/runs/{len(self.world.runs) + 1}"})
             elif workflow_file == ds.REVIEW_WORKFLOW:
-                self.world.review_runs.append({"display_title": f"Reviewer #{inputs['pull_request_number']}", "head_sha": "",
-                                               "event": "workflow_dispatch", "status": "in_progress", "conclusion": None,
-                                               "created_at": at, "html_url": f"https://github.com/{REPO}/actions/runs/r9"})
+                self.world.review_runs.append({"id": run_id, "display_title": f"Reviewer #{inputs['pull_request_number']}",
+                                               "head_sha": "", "event": "workflow_dispatch", "status": "in_progress",
+                                               "conclusion": None, "created_at": at,
+                                               "html_url": f"https://github.com/{REPO}/actions/runs/r9"})
             else:  # propose-draft: by default the run succeeds and opens its `[draft]` pull request (D-133)
                 plan = self.world.draft_plan.pop(0) if self.world.draft_plan else "pr"
                 n = len(self.world.draft_runs) + 1
@@ -232,6 +238,7 @@ class FakeGitHub(acts.LiveGitHub if not SKIP else object):
         if self.crash_once:  # the side effect happened, then the worker died before reporting it
             self.crash_once = False
             raise RuntimeError("worker crashed after dispatching")
+        return run_id
 
     def remove_label(self, repo, issue, label):
         with self.world.lock:
@@ -298,10 +305,96 @@ class FakeBoard:
 
 class FakeChat:
     def __init__(self):
-        self.posts, self.crew = [], []
+        self.posts, self.crew, self.down, self.keys = [], [], False, []
 
-    def post(self, text, channel):
+    def post(self, text, channel, key=None, since=None):
+        if self.down:  # Mattermost unreachable
+            raise ConnectionRefusedError("chat: connection refused")
+        self.keys.append(key)
         (self.posts if channel == "decisions" else self.crew).append(text)
+
+
+class FakeMattermost:
+    """Mattermost's REST API behind urllib.request.urlopen: posts with props, `since` reads, and a POST whose
+    response is lost after the post was created (`lose`), as a timeout after the server accepted it."""
+
+    def __init__(self, lose=0, read_fails=False):
+        self.posts, self.lose, self.lost, self.read_fails = [], lose, 0, read_fails
+        self.now = lambda: __import__("time").time()  # the server's clock, in seconds
+
+    def __call__(self, req, timeout=None):
+        import io
+        url, method = req.full_url, req.get_method()
+        if method == "GET" and url.endswith("/users/me"):
+            return io.BytesIO(json.dumps({"id": "bot"}).encode())
+        if method == "GET" and "/posts?since=" in url:
+            if self.read_fails:
+                raise OSError("read: connection reset")
+            channel, since = re.search(r"/channels/(\w+)/posts\?since=(-?\d+)", url).groups()
+            mine = {p["id"]: p for p in self.posts if p["channel_id"] == channel and p["create_at"] >= int(since)}
+            return io.BytesIO(json.dumps({"order": list(mine), "posts": mine}).encode())
+        if method == "POST" and url.endswith("/posts"):
+            body = json.loads(req.data)
+            self.posts.append({**body, "id": f"p{len(self.posts) + 1}", "user_id": "bot", "create_at": int(self.now() * 1000)})
+            if self.lose:
+                self.lose -= 1
+                self.lost += 1
+                raise TimeoutError("the response was lost")
+            return io.BytesIO(b"{}")
+        raise AssertionError(f"unexpected {method} {url}")
+
+
+@unittest.skipIf(SKIP, SKIP or "")
+class IdempotentPosts(unittest.TestCase):
+    """B-2 (F-3): the Mattermost backend reads back before posting; the key is stable per workflow, key and text."""
+
+    def chat(self):
+        return acts.Mattermost("http://mm.test", "token", {"decisions": "D", "crew": "C"})
+
+    def test_a_retry_after_a_lost_response_does_not_post_again(self):
+        server, chat = FakeMattermost(lose=1), self.chat()
+        with mock.patch.object(acts.urllib.request, "urlopen", server):
+            with self.assertRaises(TimeoutError):
+                chat.post("hello", "decisions", key="k1")
+            chat.post("hello", "decisions", key="k1")  # Temporal's retry
+            chat.post("other", "decisions", key="k2")
+            chat.post("hello", "crew", key="k1")  # another channel is another post
+        self.assertEqual([(p["channel_id"], p["message"]) for p in server.posts], [("D", "hello"), ("D", "other"), ("C", "hello")])
+        self.assertTrue(all(p["pending_post_id"] == p["props"]["deftfolk_key"] for p in server.posts))
+
+    def test_only_posts_since_the_activity_was_scheduled_count(self):  # a later, deliberate repeat is posted
+        from datetime import datetime, timezone
+        server, chat = FakeMattermost(), self.chat()
+        server.now = lambda: 1_800_000_000
+        with mock.patch.object(acts.urllib.request, "urlopen", server):
+            chat.post("hello", "decisions", key="k1", since=datetime.fromtimestamp(1_800_000_000, timezone.utc))
+            chat.post("hello", "decisions", key="k1", since=datetime.fromtimestamp(1_800_000_030, timezone.utc))  # a retry
+            chat.post("hello", "decisions", key="k1", since=datetime.fromtimestamp(1_800_003_600, timezone.utc))  # an hour on
+        self.assertEqual(len(server.posts), 2)
+
+    def test_an_unreadable_channel_never_posts_blind(self):
+        server, chat = FakeMattermost(read_fails=True), self.chat()
+        with mock.patch.object(acts.urllib.request, "urlopen", server), self.assertRaises(OSError):
+            chat.post("hello", "decisions", key="k1")
+        self.assertEqual(server.posts, [])
+
+    def test_another_users_post_with_the_key_does_not_count(self):
+        server, chat = FakeMattermost(), self.chat()
+        server.posts.append({"id": "x", "channel_id": "D", "user_id": "mallory", "message": "forged",
+                             "props": {"deftfolk_key": "k1"}, "create_at": 10**13})
+        with mock.patch.object(acts.urllib.request, "urlopen", server):
+            chat.post("hello", "decisions", key="k1")
+        self.assertEqual([p["message"] for p in server.posts], ["forged", "hello"])
+
+    def test_dispatch_asks_github_for_the_run_id(self):  # B-3
+        sent = []
+        github = acts.LiveGitHub.__new__(acts.LiveGitHub)
+        github.token = lambda repo: "t"
+        for response, want in (({"workflow_run_id": 4242, "run_url": "u", "html_url": "h"}, 4242), ({}, None)):
+            github.api = lambda method, path, token, body=None, r=response: sent.append((method, path, body)) or r
+            self.assertEqual(github.dispatch("Org/app", "engineer.lock.yml", "main", {"issue_number": "7"}), want)
+        self.assertEqual(sent[0], ("POST", "repos/Org/app/actions/workflows/engineer.lock.yml/dispatches",
+                                   {"ref": "main", "inputs": {"issue_number": "7"}, "return_run_details": True}))
 
 
 @unittest.skipIf(SKIP, SKIP or "")
@@ -866,6 +959,135 @@ class Process(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.world.draft_runs), 1, "proposed once after the outage, never twice")
         self.assertEqual(sum("unavailable" in c for c in self.chat.crew), 1, "the outage is reported once")
 
+    # --- D-140 (B-1): one office section never fails or holds the office ---
+
+    async def office_status(self):
+        return (await self.env.client.get_workflow_handle("office").describe()).status.name
+
+    async def test_office_survives_chat_down_for_two_hours(self):  # F-1: a failing draft used to fail the office
+        self.world.issue["labels"] = []  # nothing approved yet
+        await self.office()
+        await self.polls(2)  # primed
+        self.chat.down = True
+        self.board.done_cards["c9"] = {"title": "Research: Pricing", "assignee": "researcher", "result": BRIEF}
+        self.world.specs = [{"number": 3, "title": "A spec", "html_url": f"https://github.com/{REPO}/issues/3",
+                             "labels": [{"name": "triage:done"}]}]
+        await self.polls(24)  # two hours with Mattermost unreachable: every post fails
+        self.assertEqual(await self.office_status(), "RUNNING")
+        self.assertEqual((self.chat.posts, self.chat.crew), ([], []))
+        self.world.label("2026-12-20T00:00:00Z")  # a new approval while chat is still down
+        await self.polls(until=lambda: [m for m in self.modes() if m == "implement"])
+        self.assertEqual(await self.office_status(), "RUNNING")
+        self.chat.down = False
+        await self.polls(until=lambda: any("spec ready" in p for p in self.chat.posts))
+        await self.polls(2)
+        self.assertEqual(sum("spec ready" in p for p in self.chat.posts), 1, "announced once chat is back, once")
+        self.assertEqual(len(self.draft_dispatches()), 1, "the draft was proposed once, never doubled")
+        self.assertEqual(await self.office_status(), "RUNNING")
+
+    async def test_office_survives_a_draft_while_stopped(self):  # F-1 probe: the stop switch on under a draft
+        self.world.issue["labels"] = []
+        self.world.draft_plan = ["running"]  # the run never finishes: after 20 minutes the draft tells the owner
+        await self.office()
+        await self.polls(2)
+        self.board.done_cards["c9"] = {"title": "Research: Pricing", "assignee": "researcher", "result": BRIEF}
+        await self.polls(until=lambda: self.world.draft_runs)
+        self.stopped = True  # the owner post is refused for longer than its hour of retries
+        await self.polls(24)
+        self.assertEqual(await self.office_status(), "RUNNING")
+        self.assertEqual(self.chat.posts, [], "silent while stopped (AT-15)")
+        self.stopped = False
+        self.world.label("2026-12-20T00:00:00Z")
+        await self.polls(until=lambda: "implement" in self.modes())
+        await self.polls(until=lambda: any("did not finish in 20 minutes" in p for p in self.chat.posts))
+        await self.polls(3)
+        self.assertEqual(len(self.draft_dispatches()), 1, "told after the stop; the live run is never doubled")
+        self.assertEqual(sum("was not proposed" in p for p in self.chat.posts), 1)
+        self.assertEqual(await self.office_status(), "RUNNING")
+
+    async def test_new_approval_is_dispatched_while_a_draft_is_confirmed(self):  # F-2
+        self.world.issue["labels"] = []
+        self.world.draft_plan = ["running"]  # the propose-draft run keeps going: the draft waits up to 20 minutes, twice
+        await self.office()
+        await self.polls(2)
+        self.board.done_cards["c9"] = {"title": "Research: Pricing", "assignee": "researcher", "result": BRIEF}
+        await self.polls(until=lambda: self.world.draft_runs)
+        await self.polls(2)
+        self.world.label("2026-12-20T00:00:00Z")
+        await self.polls(1)  # one poll (5 minutes) and a minute's margin
+        self.assertEqual(self.modes(), ["implement"], "the approval did not wait for the draft")
+        draft = await self.env.client.get_workflow_handle("draft-c9").describe()
+        self.assertEqual(draft.status.name, "RUNNING", "the draft is still being confirmed")
+        await self.polls(until=lambda: self.chat.posts)  # the draft ends (did not finish in 20 minutes): told once
+        self.assertIn("did not finish in 20 minutes", self.chat.posts[-1])
+        self.assertEqual(await self.office_status(), "RUNNING")
+
+    async def test_a_failing_section_is_reported_once_and_retried(self):  # D-140: guarded sections
+        await self.office()
+        await self.polls(2)
+        broken = mock.patch.object(FakeBoard, "done", side_effect=RuntimeError("board down"))
+        broken.start()
+        await self.polls(until=lambda: any("retrying every poll" in c for c in self.chat.crew))
+        await self.polls(3)
+        broken.stop()
+        lines = [c for c in self.chat.crew if "retrying every poll" in c]
+        self.assertEqual(lines, ['Office: retrying every poll: "failing: drafts"'], "said once, by section name only")
+        self.board.done_cards["c9"] = {"title": "Research: Pricing", "assignee": "researcher", "result": BRIEF}
+        await self.polls(until=lambda: self.draft_dispatches())
+        self.assertEqual(await self.office_status(), "RUNNING")
+        self.assertIn("implement", self.modes(), "the other sections ran throughout")
+
+    # --- D-140 (B-3): a run is this dispatch's run by its id ---
+
+    def stale_run(self, created="2026-12-31T00:00:00Z"):
+        """An Engineer run with the same name as the next dispatch's, created "after" it by GitHub's clock."""
+        return {"id": 77, "display_title": f"Engineer #{N} implement ", "status": "completed", "conclusion": "failure",
+                "created_at": created, "html_url": f"https://github.com/{REPO}/actions/runs/77"}
+
+    async def test_a_stale_run_with_the_same_name_is_not_the_new_dispatch(self):  # F-4
+        self.world.runs.append(self.stale_run())
+        self.world.silent = True  # the new dispatch's run never shows and GitHub gave no id: name and time only
+        handle = await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        await self.polls(6)
+        self.assertEqual(self.modes(), ["implement"], "dispatched (the stale run is not 'already started'), and once")
+        self.assertIn("waiting for the implement run to start", await handle.query(delivery.DeliveryWorkflow.situation))
+
+    async def test_the_dispatched_run_is_matched_by_its_id(self):  # F-4: two runs of one name in one window
+        self.world.hidden = True  # GitHub returned run 1001; the list does not show it yet
+        handle = await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        with self.world.lock:  # a different run of the same name appears after the dispatch
+            self.world.runs.append(self.stale_run(created="2026-12-31T00:00:00Z"))
+        await self.polls(4)
+        self.assertEqual(self.modes(), ["implement"])
+        self.assertIn("waiting for the implement run to start", await handle.query(delivery.DeliveryWorkflow.situation))
+        with self.world.lock:  # now run 1001 shows: it is the one, and it is running
+            self.world.runs.append({"id": 1001, "display_title": f"Engineer #{N} implement ", "status": "in_progress",
+                                    "conclusion": None, "created_at": "2026-12-31T00:00:01Z",
+                                    "html_url": f"https://github.com/{REPO}/actions/runs/1001"})
+        await self.polls(until=lambda: True)
+        await self.polls(1)
+        self.assertEqual(await handle.query(delivery.DeliveryWorkflow.situation), "an Engineer run is in progress")
+        self.assertEqual(self.modes(), ["implement"])
+
+    # --- D-140 (B-2): a lost Mattermost response never posts twice ---
+
+    async def test_a_lost_mattermost_response_posts_once(self):  # F-3
+        server = FakeMattermost(lose=1)
+        server.now = lambda: 4102444800  # 2100: the skipped workflow clock runs ahead of the wall clock; always recent
+        self.chat = acts.Mattermost("http://mm.test", "token", {"decisions": "D", "crew": "C"})
+        self.world.issue["labels"] = []
+        self.world.specs = [{"number": 3, "title": "A spec", "html_url": f"https://github.com/{REPO}/issues/3",
+                             "labels": [{"name": "triage:done"}]}]
+        with mock.patch.object(acts.urllib.request, "urlopen", server):
+            await self.office()
+            await self.polls(until=lambda: server.posts)
+            await self.polls(3)
+        self.assertEqual(server.lost, 1, "the first response was lost after the post was created")
+        self.assertEqual([p["message"].split(":")[0] for p in server.posts], ['"A spec"'], "one post, not two")
+        self.assertEqual(server.posts[0]["pending_post_id"], server.posts[0]["props"]["deftfolk_key"])
+
     # --- V2 reminders and the persona card supervisor ---
 
     async def test_reminder_after_a_day_escalation_after_three_then_silence(self):
@@ -1281,7 +1503,8 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         files = sorted((ROOT / "tests/histories").rglob("*.json"))
         # office, delivery, request and draft histories from three releases: D-129 (histories/), D-132 (histories/d132/)
         # and D-133 (histories/d133/, the release before D-135's review outcomes)
-        self.assertEqual(len(files), 12, "office, delivery, request and draft histories, three releases")
+        # and D-137 (histories/d137/, the release before D-140's office isolation)
+        self.assertEqual(len(files), 16, "office, delivery, request and draft histories, four releases")
         for f in files:
             await replayer.replay_workflow(WorkflowHistory.from_json(f.stem, f.read_text()))
 
@@ -1487,6 +1710,17 @@ class Rules(unittest.TestCase):
     def test_blockers_wait(self):
         self.assertEqual(self.step(rules.fresh(T0), self.facts(blockers=[5])), ("wait", {"why": "waiting for #5"}))
 
+    def test_a_dispatch_is_matched_to_its_run_by_id_then_by_unseen_name(self):  # B-3, F-4
+        stale = {"id": 77, "mode": "implement", "pr": None, "status": "completed", "created": "2026-12-12T00:00:09Z"}
+        mine = {"id": 88, "mode": "implement", "pr": None, "status": "in_progress", "created": "2026-12-12T00:00:05Z"}
+        at = "2026-12-12T00:00:00Z"
+        self.assertEqual(rules.dispatched_runs({"mode": "implement", "pr": None, "at": at, "run_id": 88}, [stale, mine]), [mine])
+        self.assertEqual(rules.dispatched_runs({"mode": "implement", "pr": None, "at": at, "run_id": 99}, [stale, mine]), [],
+                         "the run GitHub named has not shown yet: nothing else stands in for it")
+        self.assertEqual(rules.dispatched_runs({"mode": "implement", "pr": None, "at": at, "seen": [77]}, [stale, mine]), [mine])
+        self.assertEqual(rules.dispatched_runs({"mode": "implement", "pr": None, "at": at}, [stale, mine]), [stale, mine],
+                         "a pending dispatch from older code keeps the name-and-time rule")
+
     def test_a_dispatch_without_a_run_waits_then_is_retried_then_stalls(self):  # Symphony stall rule
         state = rules.fresh(T0)
         state.update(implement=1, pending={"mode": "implement", "pr": None, "at": "2026-12-11T00:00:00Z"})
@@ -1559,11 +1793,30 @@ class Platform(unittest.TestCase):
         self.assertIn("image: docker.io/temporalio/temporal@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00", self.pod)
         # gRPC stays on the pod's loopback. The UI listens on the pod interface because Podman forwards a host port to
         # the pod address, not its loopback; the host side is still published on 127.0.0.1 only (checked below).
-        for flag in ('"--ip", "127.0.0.1"', '"--ui-ip", "0.0.0.0"', '"--db-filename", "/data/temporal.db"', '"--ui-disable-news-fetch"'):
-            self.assertIn(flag, self.pod)
+        temporal = self.pod.split("    - name: temporal\n")[1].split("    - name: ")[0]
+        for flag in ('"--ip", "127.0.0.1"', '"--headless"', '"--db-filename", "/data/temporal.db"'):
+            self.assertIn(flag, temporal)
+        self.assertNotIn("hostPort", temporal, "the server publishes nothing; gRPC and HTTP stay on the pod's loopback")
         self.assertIn("claimName: deftfolk-temporal-data", self.pod)
         for port in re.findall(r"hostPort: [^\n]*", self.pod):
             self.assertIn("hostIP: 127.0.0.1", port, "every published port stays on the Mac's loopback")
+
+    def test_the_office_view_is_read_only(self):  # D-140, F-7
+        """CLI 1.10.2's built-in UI cannot turn writes off (no flag; it ignores the env), so the server is headless and
+        the UI is its own pinned container with every write action off; its server answers them with 405 (verified)."""
+        ui = self.pod.split("    - name: temporal-ui\n")[1].split("    - name: ")[0]
+        self.assertIn("image: docker.io/temporalio/ui@sha256:6cd528352cbb5cc298c8f308010f6e34dcd6fe3512c7ccab1d165133c9fc3de9", ui)
+        env = dict(re.findall(r'\{name: (TEMPORAL_[A-Z_]+), value: "([^"]*)"\}', ui))
+        for key in ("DISABLE_WRITE_ACTIONS", "WORKFLOW_TERMINATE_DISABLED", "WORKFLOW_CANCEL_DISABLED", "WORKFLOW_SIGNAL_DISABLED",
+                    "WORKFLOW_UPDATE_DISABLED", "WORKFLOW_RESET_DISABLED", "WORKFLOW_PAUSE_DISABLED", "BATCH_ACTIONS_DISABLED",
+                    "START_WORKFLOW_DISABLED", "ACTIVITY_COMMANDS_DISABLED"):
+            self.assertEqual(env.get(f"TEMPORAL_{key}"), "true", key)
+        self.assertEqual(env["TEMPORAL_ADDRESS"], "127.0.0.1:7233", "the UI reaches the server over the pod's loopback")
+        self.assertRegex(ui, r"\{containerPort: 8233, hostPort: \$\{TEMPORAL_UI_PORT\}, hostIP: 127\.0\.0\.1\}")
+        self.assertNotIn("hostPath", ui, "no host path: portable to a Kubernetes pod")
+        model = (ROOT / "docs/threat-model.md").read_text()
+        self.assertIn("Temporal", model)
+        self.assertIn("TEMPORAL_DISABLE_WRITE_ACTIONS", model)
 
     def test_worker_runs_from_the_release_with_read_only_inputs(self):
         worker = self.pod.split("- name: worker")[1].split("  volumes:")[0]

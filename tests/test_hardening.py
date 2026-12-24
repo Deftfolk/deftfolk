@@ -755,6 +755,111 @@ class Authority(unittest.TestCase):
             configure.prune_jobs("pm", {"keep"})
         self.assertEqual([c.args for c in hermes.call_args_list], [("-p", "pm", "cron", "remove", "4567ef01")])
 
+    # `hermes -p pm cron list --all` as Hermes v1.0.8 prints it (read live, 2026-12-24), with the badges a restore's
+    # `hermes import --routines-paused` leaves ("Paused by the transfer"): the reason is not listed, the badge is.
+    CRON_LIST = """\x1b[1m┌─────────────────────────────────────────────────────────────────────────┐
+│                         Scheduled Jobs (profile: pm)                    │
+└─────────────────────────────────────────────────────────────────────────┘\x1b[0m
+
+  \x1b[33me32bafe38ad3\x1b[0m \x1b[33m[paused]\x1b[0m
+    Name:      weekly
+    Schedule:  30 8 * * 1
+    Repeat:    ∞
+    Next run:  2026-12-28T08:30:00-05:00
+    Deliver:   mattermost:hu57zngzspnjjqzfj5y1q484ac
+    Skills:    weekly-review
+    Script:    weekly_state.py
+    Timezone:  America/New_York
+    Last run:  2026-12-23T15:49:01.449036+00:00  ok
+    Execution: completed  30f04a57cd46449e8ca8358b4fd9e90d
+
+  \x1b[33m191988203c80\x1b[0m \x1b[32m[active]\x1b[0m
+    Name:      feedback
+    Schedule:  every 30m
+    Repeat:    ∞
+    Next run:  2026-12-24T07:29:01.936071+00:00
+    Deliver:   mattermost:hu57zngzspnjjqzfj5y1q484ac
+    Skills:    feedback-triage, write-spec
+    Script:    spend_gate.py
+    Monitor:   feedback_state.py (agent runs only on output change)
+    Timezone:  America/New_York
+    ⚠ Last failure at 2026-12-23T23:57:53.503078+00:00: TerminalPolicyUnavailable: terminal policy unavailable — recovered since
+
+  \x1b[33m28638e75e775\x1b[0m \x1b[33m[paused]\x1b[0m
+    Name:      upstream-assess
+    Schedule:  every 15m
+    Repeat:    ∞
+    Next run:  2026-12-24T07:08:47.578054+00:00
+    Deliver:   mattermost:hu57zngzspnjjqzfj5y1q484ac
+
+  \x1b[33mfc88e4dcd01d\x1b[0m \x1b[34m[completed]\x1b[0m
+    Name:      welcome
+    Schedule:  once
+    Repeat:    1/1
+    Next run:  ?
+    Deliver:   mattermost:hu57zngzspnjjqzfj5y1q484ac
+
+  \x1b[33m0a1b2c3d4e5f\x1b[0m \x1b[33m[paused]\x1b[0m
+    Name:      hello
+    Schedule:  once
+    Repeat:    0/1
+    Next run:  ?
+    Deliver:   local
+
+"""
+
+    def configure_module(self):
+        spec = importlib.util.spec_from_file_location("deftfolk_configure", ROOT / "deploy/bin/deftfolk_configure.py")
+        configure = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(configure)
+        return configure
+
+    def test_configure_resumes_the_packs_paused_jobs(self):  # D-140: restore left 5 of 8 jobs paused, live
+        from types import SimpleNamespace
+        from unittest import mock
+        configure = self.configure_module()
+        listing = lambda *a, **k: SimpleNamespace(returncode=0, stdout=self.CRON_LIST, stderr="")
+        with mock.patch.object(configure.subprocess, "run", listing):
+            self.assertEqual(configure.job_states("pm"), {
+                "weekly": ("e32bafe38ad3", "paused"), "feedback": ("191988203c80", "active"),
+                "upstream-assess": ("28638e75e775", "paused"), "welcome": ("fc88e4dcd01d", "completed"),
+                "hello": ("0a1b2c3d4e5f", "paused")})
+            self.assertEqual(configure.list_jobs("pm")["weekly"], "e32bafe38ad3", "list_jobs is unchanged")
+            spec = {"jobs": [{"name": "weekly"}, {"name": "feedback"}, {"name": "upstream-assess"},
+                             {"name": "hello", "repeat": 1}]}
+            self.assertEqual(configure.recurring(spec), {"weekly", "feedback", "upstream-assess"})
+            with mock.patch.object(configure, "hermes") as hermes, redirect_stdout(io.StringIO()):
+                configure.resume_jobs("pm", configure.recurring(spec))
+        self.assertEqual([c.args for c in hermes.call_args_list], [
+            ("-p", "pm", "cron", "resume", "28638e75e775"), ("-p", "pm", "cron", "resume", "e32bafe38ad3")],
+            "every recurring pack job that is paused, and nothing else (not a one-time job, not an unknown one)")
+        source = (ROOT / "deploy/bin/deftfolk_configure.py").read_text()
+        body = source.split("def configure_hermes")[1].split("\ndef ")[0]
+        self.assertLess(body.index("apply_job(name, job, mm)"), body.index("resume_jobs(name, recurring(spec))"))
+
+    def test_heartbeat_and_configure_warn_about_paused_jobs(self):  # D-140
+        from types import SimpleNamespace
+        from unittest import mock
+        configure = self.configure_module()
+        pack = {"profiles": {"pm": {"jobs": [{"name": "weekly"}, {"name": "feedback"}, {"name": "hello", "repeat": 1}]},
+                             "researcher": {}}}
+        listing = lambda *a, **k: SimpleNamespace(returncode=0, stdout=self.CRON_LIST, stderr="")
+        with mock.patch.object(configure.subprocess, "run", listing):
+            self.assertEqual(configure.paused_jobs(pack), ["job weekly of pm is paused; run 'deftfolk configure' to resume it"])
+        failing = lambda *a, **k: SimpleNamespace(returncode=1, stdout="", stderr="gateway down")
+        with mock.patch.object(configure.subprocess, "run", failing), mock.patch.object(configure.time, "sleep"):
+            self.assertEqual(configure.paused_jobs(pack), ["cannot read the scheduled jobs of pm"], "a warning, never a crash")
+        cli = (ROOT / "deploy/bin/deftfolk").read_text()
+        heartbeat = cli.split("cmd_heartbeat()")[1].split("\n}")[0]
+        self.assertIn('deftfolk_configure.py" check-jobs || true', heartbeat, "a warning, not ill health")
+        self.assertIn('if ! stopped && [[ " $want " == *" hermes "* ]]', heartbeat.split("check-jobs")[0].splitlines()[-1],
+                      "not while stopped, nor while Hermes is sandboxed")
+        restore = cli.split("cmd_restore()")[1].split("\n}")[0]
+        self.assertIn("resume the crew's jobs", restore)
+        self.assertNotIn("cron resume", restore, "restore itself keeps D-85's paused routines; configure resumes them")
+        configure_cmd = cli.split("cmd_configure()")[1].split("\n")[0]
+        self.assertIn("! stopped || die", configure_cmd, "configure (and so resuming) refuses while the stop switch is on")
+
     def test_profiles_and_workflows_use_separate_apps(self):  # namespace collisions: one identity per persona
         profiles = json.loads((CREW / "hermes/profiles.json").read_text())["profiles"]
         apps = [p["github_app"] for p in profiles.values() if p.get("github_app")]

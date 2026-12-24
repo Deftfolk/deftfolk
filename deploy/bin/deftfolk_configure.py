@@ -1,6 +1,6 @@
 """Apply the crew pack to the running stack (S1). Thin glue over `hermes config set`, `mmctl` and the Mattermost API.
 
-Usage: deftfolk_configure.py hermes|mattermost   (run through `deploy/bin/deftfolk`, which sets the environment)
+Usage: deftfolk_configure.py hermes|mattermost|check-jobs   (run through `deploy/bin/deftfolk`, which sets the environment)
 """
 import json
 import os
@@ -163,6 +163,9 @@ def configure_hermes():
         prune_jobs(name, {job["name"] for job in spec.get("jobs", [])})
         for job in spec.get("jobs", []):
             apply_job(name, job, mm)
+        resume_jobs(name, recurring(spec))
+    for line in paused_jobs(pack):
+        print(f"deftfolk: warning: {line}", file=sys.stderr)
     print("deftfolk: Hermes restarted with the crew pack")
 
 
@@ -206,8 +209,14 @@ def github_server(spec, readonly):
 def list_jobs(profile):
     """Scheduled jobs of a profile by name. Fails loudly when the list cannot be read or parsed (never guesses "none",
     which would create duplicates)."""
+    return {name: job_id for name, (job_id, _) in job_states(profile).items()}
+
+
+def job_states(profile, tries=30):
+    """Scheduled jobs of a profile: name -> (id, state), the state from `hermes cron list --all`'s badge (`active`,
+    `paused`, `completed`, `disabled`). Fails loudly like `list_jobs`."""
     result = None
-    for _ in range(30):  # the gateway needs a few seconds after the restart
+    for _ in range(tries):  # the gateway needs a few seconds after the restart
         result = subprocess.run(["podman", "exec", "-u", "10000", "-e", "HERMES_HOME=/opt/data", f"{POD}-hermes", "hermes",
                                  "-p", profile, "cron", "list", "--all"], capture_output=True, text=True)
         if result.returncode == 0:
@@ -216,7 +225,8 @@ def list_jobs(profile):
     if result is None or result.returncode != 0:
         sys.exit(f"deftfolk: cannot list scheduled jobs for {profile}; nothing was created or removed")
     listing = ANSI.sub("", result.stdout)
-    jobs = dict((name, jid) for jid, name in re.findall(r"^\s*([0-9a-f]{8,})\s+\[[^\]]*\]\s*\n\s*Name:\s*(\S+)", listing, re.M))
+    jobs = {name: (jid, state) for jid, state, name in
+            re.findall(r"^\s*([0-9a-f]{8,})\s+\[([^\]]*)\]\s*\n\s*Name:\s*(\S+)", listing, re.M)}
     headers = JOB_HEADER.findall(listing)
     if len(headers) != len(jobs) or (not headers and "No scheduled jobs" not in listing):
         sys.exit(f"deftfolk: cannot parse the scheduled jobs of {profile}; nothing was created or removed")
@@ -229,6 +239,47 @@ def prune_jobs(profile, wanted):
         if name not in wanted:
             hermes("-p", profile, "cron", "remove", job_id)
             print(f"deftfolk: removed job {name} from {profile} (not in the pinned crew pack)")
+
+
+def recurring(spec):
+    """The recurring jobs a profile should have running: every job in the pinned pack except one-time jobs (a paused
+    welcome message stays paused; it ran where the backup was taken)."""
+    return {job["name"] for job in spec.get("jobs", []) if not job.get("repeat")}
+
+
+def resume_jobs(profile, wanted):
+    """`hermes import --routines-paused` (restore, D-85) pauses every job ("Paused by the transfer"), and `cron edit`
+    does not resume one. Configure is where the owner says this machine runs the crew, and it refuses while the stop
+    switch is on, so here every paused job of the pinned pack is resumed at its next scheduled time."""
+    for name, (job_id, state) in sorted(job_states(profile).items()):
+        if state == "paused" and name in wanted:
+            hermes("-p", profile, "cron", "resume", job_id)
+            print(f"deftfolk: resumed job {name} for {profile}")
+
+
+def paused_jobs(pack=None, tries=1):
+    """Warnings for recurring pack jobs that are paused, or whose profile's jobs cannot be read. Read-only."""
+    pack = pack or json.loads((CREW / "hermes/profiles.json").read_text())
+    warnings = []
+    for profile, spec in pack["profiles"].items():
+        wanted = recurring(spec)
+        if not wanted:
+            continue
+        try:
+            states = job_states(profile, tries)
+        except SystemExit:
+            warnings.append(f"cannot read the scheduled jobs of {profile}")
+            continue
+        for name in sorted(wanted):
+            if states.get(name, ("", ""))[1] == "paused":
+                warnings.append(f"job {name} of {profile} is paused; run 'deftfolk configure' to resume it")
+    return warnings
+
+
+def check_jobs():
+    """`deftfolk heartbeat`: say which expected jobs are paused (after a restore, or by hand). Warns, never fails."""
+    for line in paused_jobs():
+        print(f"deftfolk: warning: {line}", file=sys.stderr)
 
 
 def cron_toolsets(toolsets):
@@ -345,4 +396,4 @@ def configure_mattermost():
 
 
 if __name__ == "__main__":
-    {"hermes": configure_hermes, "mattermost": configure_mattermost}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
+    {"hermes": configure_hermes, "mattermost": configure_mattermost, "check-jobs": check_jobs}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()

@@ -308,7 +308,7 @@ deploy/bin/deftfolk contribute status    # upstream contributions and what each 
 deploy/bin/deftfolk sre ask "QUESTION"   # only if the experimental SRE agent is installed
 ```
 
-The Temporal web UI (`127.0.0.1:8233`) shows every workflow in progress and what it waits on. The Hermes dashboard (`127.0.0.1:9119`, password-protected) shows the board and sessions. Both listen only on the Mac's loopback.
+The Temporal web UI (`127.0.0.1:8233`) shows every workflow in progress and what it waits on; it is read-only (D-140). The Hermes dashboard (`127.0.0.1:9119`, password-protected) shows the board and sessions. Both listen only on the Mac's loopback.
 
 ## How Deftfolk relates to tools you already use
 
