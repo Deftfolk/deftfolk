@@ -25,3 +25,7 @@ Do not add anything that is not in the facts. Do not repeat the same item in two
 1. If the HQ line names an issue (`HQ owner/repo#N`), post the brief there with `add_issue_comment`, starting with the heading `Brief`. If it says `none`, skip this and add a last line: "No HQ issue found; run deftfolk connect to create it."
 2. Reply with the same brief. Your reply is posted to `#decisions`.
 3. If the first three sections are empty, nothing is in progress and every spend line is `state=ok`, reply with the single line "Brief: nothing needs you today." and still post it to the HQ issue.
+
+## Decide, don't report
+
+Before anything reaches the owner, keep it only if both are true: the owner would act differently knowing it, or would ask for it if it were left out. Make the call yourself where you can (with your recommendation first) instead of handing over everything you found. Links and evidence stay one click away; they are not the message.
