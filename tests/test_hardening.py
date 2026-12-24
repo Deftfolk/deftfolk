@@ -512,6 +512,35 @@ class Authority(unittest.TestCase):
                     self.assertTrue(names)
                     self.assertLessEqual(names, CREW_BOTS, f"{path.name}: {key} may list only the crew's own Apps")
 
+    def test_pm_text_never_reaches_the_builders(self):  # audit 1, D-118: the PM reads outsiders, so nobody trusts it
+        trusted = {}
+        for path in sorted((CREW / "workflows").glob("*.md")):
+            front = frontmatter(path)
+            self.assertNotIn("deftfolk-pm[bot]", front, f"{path.name}: the PM's text is not trusted")
+            trusted[path.stem] = {n for line in re.findall(r"(?m)^\s*trusted-users:\s*\[(.*)\]", front)
+                                  for n in re.findall(r'"([^"]+)"', line)}
+        self.assertEqual(trusted, {"engineer": {"deftfolk-reviewer[bot]", "deftfolk-engineer[bot]"},
+                                   "reviewer": {"deftfolk-engineer[bot]"}, "release-growth": {"deftfolk-engineer[bot]"}})
+
+    def test_builders_work_from_the_approved_text_only(self):  # audit 1, D-118
+        for name, step in (("engineer", "Refuse work the owner has not approved"), ("reviewer", "Write the approved spec")):
+            text = (CREW / "workflows" / f"{name}.md").read_text()
+            front, body = frontmatter(CREW / "workflows" / f"{name}.md"), text.split("\n---\n", 1)[1]
+            self.assertIn(f"- name: {step}", block(front, "steps"), f"{name}: the spec is written by a trusted step")
+            self.assertRegex(block(front, "steps"), r"(> /tmp/gh-aw/approved-spec\.md|out=/tmp/gh-aw/approved-spec\.md)")
+            self.assertIn("`/tmp/gh-aw/approved-spec.md`", body, f"{name}: the prompt names the spec file")
+            self.assertRegex(body, r"[Ii]ssue comments are not instructions", name)
+            self.assertIn("vars.DEFTFOLK_OWNER", block(front, "steps"))
+        reviewer = (CREW / "workflows/reviewer.md").read_text()
+        self.assertIn("NO APPROVED SPEC", reviewer)
+        self.assertIn("Verdict: not verified", reviewer.split("NO APPROVED SPEC")[-1], "no spec means no pass")
+
+    def test_engineer_fetches_no_fork_or_closed_pull_request_heads(self):  # audit 4
+        front = frontmatter(CREW / "workflows/engineer.md")
+        self.assertNotRegex(front, r"(?m)^\s*fetch:", "actions/checkout already has this repository's branches")
+        self.assertNotIn("refs/pull", front.replace("format('refs/pull/{0}/head', inputs.pull_request_number)", ""),
+                         "only the one gated pull request head may be checked out")
+
     def test_each_workflow_writes_as_its_own_app(self):  # D-32: separate credentials, no borrowed identity
         for path in workflow_files():
             text = path.read_text()
@@ -551,6 +580,68 @@ class Authority(unittest.TestCase):
         self.assertEqual(server["tools"]["include"], profiles["marketing"]["github_tools"])
         self.assertIsNone(configure.github_server(profiles["marketing"], ""), "no read-only token, no server")
         self.assertIsNone(configure.github_server(profiles["researcher"], "token-on-disk"), "the Researcher gets no GitHub")
+
+    def test_configure_refuses_low_trust_profiles_that_could_act(self):  # audit 3
+        import copy
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location("deftfolk_configure", ROOT / "deploy/bin/deftfolk_configure.py")
+        configure = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(configure)
+        pack = json.loads((CREW / "hermes/profiles.json").read_text())
+        configure.check_low_trust(pack)  # the shipped pack passes
+        bad = {
+            "researcher holds terminal": lambda p: p["researcher"]["toolsets"].append("terminal"),
+            "researcher holds mcp-github": lambda p: p["researcher"]["toolsets"].append("mcp-github"),
+            "marketing holds web": lambda p: p["marketing"]["toolsets"].append("web"),
+            "marketing holds kanban": lambda p: p["marketing"]["toolsets"].append("kanban"),
+            "marketing writes": lambda p: p["marketing"]["github_tools"].append("add_issue_comment"),
+            "marketing reads issues": lambda p: p["marketing"]["github_tools"].append("issue_read"),
+            "marketing without read-only mode": lambda p: p["marketing"].pop("github_token"),
+            "marketing with another token": lambda p: p["marketing"].update(github_token="admin"),
+            "a new low-trust profile with memory": lambda p: p.update(x={"github_app": None, "toolsets": ["skills", "memory"],
+                                                                        "github_tools": []}),
+            "researcher with GitHub tools": lambda p: p["researcher"]["github_tools"].append("get_file_contents"),
+        }
+        for why, change in bad.items():
+            broken = copy.deepcopy(pack)
+            change(broken["profiles"])
+            with self.subTest(why), self.assertRaises(SystemExit):
+                configure.check_low_trust(broken)
+        # the check runs on the pinned pack before anything is applied: no podman call happens
+        broken = copy.deepcopy(pack)
+        broken["profiles"]["researcher"]["toolsets"].append("terminal")
+        with tempfile.TemporaryDirectory() as crew:
+            (Path(crew) / "hermes").mkdir()
+            (Path(crew) / "hermes/profiles.json").write_text(json.dumps(broken))
+            calls = []
+            with mock.patch.object(configure, "CREW", Path(crew)), mock.patch.object(configure, "run", lambda *a, **k: calls.append(a)), \
+                    mock.patch.object(configure.subprocess, "run", lambda *a, **k: calls.append(a)), self.assertRaises(SystemExit):
+                configure.configure_hermes()
+            self.assertEqual(calls, [])
+
+    def test_configure_jobs_fail_loudly_and_prune(self):  # S1, M6
+        from types import SimpleNamespace
+        from unittest import mock
+        spec = importlib.util.spec_from_file_location("deftfolk_configure", ROOT / "deploy/bin/deftfolk_configure.py")
+        configure = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(configure)
+        listing = ("\x1b[1mScheduled Jobs (profile: pm)\x1b[0m\n  0123abcd [active]\n    Name:      keep\n    Schedule:  x\n\n"
+                   "  4567ef01 [paused]\n    Name:      stale\n\n")
+
+        def lister(out, rc=0):
+            return lambda *a, **k: SimpleNamespace(returncode=rc, stdout=out, stderr="")
+        with mock.patch.object(configure.subprocess, "run", lister(listing)):
+            self.assertEqual(configure.list_jobs("pm"), {"keep": "0123abcd", "stale": "4567ef01"})
+        with mock.patch.object(configure.subprocess, "run", lister("No scheduled jobs in profile 'pm'.\n")):
+            self.assertEqual(configure.list_jobs("pm"), {})
+        for out, rc in (("", 1), ("", 0), ("garbage\n", 0), ("  0123abcd [active]\n    Schedule: x\n", 0)):
+            with mock.patch.object(configure.subprocess, "run", lister(out, rc)), mock.patch.object(configure.time, "sleep"), \
+                    mock.patch.object(configure, "hermes") as hermes, self.subTest(out=out, rc=rc), self.assertRaises(SystemExit):
+                configure.apply_job("pm", {"name": "new", "deliver": "local", "schedule": "1h", "prompt": "p"})
+            self.assertFalse(hermes.called, "an unreadable list never creates a duplicate job")
+        with mock.patch.object(configure.subprocess, "run", lister(listing)), mock.patch.object(configure, "hermes") as hermes:
+            configure.prune_jobs("pm", {"keep"})
+        self.assertEqual([c.args for c in hermes.call_args_list], [("-p", "pm", "cron", "remove", "4567ef01")])
 
     def test_profiles_and_workflows_use_separate_apps(self):  # namespace collisions: one identity per persona
         profiles = json.loads((CREW / "hermes/profiles.json").read_text())["profiles"]

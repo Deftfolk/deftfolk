@@ -49,6 +49,8 @@ def events(repo):
 def main():
     ds.TOKEN = ds.profile_token()
     repos = os.environ.get("DEFTFOLK_REPOS", "").split()
+    if not repos:
+        return  # nothing connected yet: an empty seen-set as baseline would make the first connected repo's history "new"
     path = os.path.join(os.environ.get("HERMES_HOME") or "/tmp", "activity_seen.json")
     try:
         seen = set(json.load(open(path, encoding="utf-8")))

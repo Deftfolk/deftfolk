@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Starts the stack at login (M5): `podman machine start` (an already running machine is fine), then `deftfolk up`,
+     which runs the pinned release. Install: replace REPO and HOME (and DEFTFOLK_DIR if the instance is elsewhere),
+     copy to ~/Library/LaunchAgents, then `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.deftfolk.up.plist`. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.deftfolk.up</string>
+  <key>ProgramArguments</key>
+  <array><string>/bin/sh</string><string>-c</string><string>podman machine start >/dev/null 2>&amp;1; podman machine inspect --format '{{.State}}' | grep -qx running &amp;&amp; exec REPO/deploy/bin/deftfolk up</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string><key>HOME</key><string>HOME</string><key>DEFTFOLK_DIR</key><string>HOME/.deftfolk</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>StandardErrorPath</key><string>/tmp/deftfolk-up.log</string>
+</dict>
+</plist>

@@ -204,7 +204,7 @@ Two things must change first:
 
 ## What to build next, in order
 
-1. **Customer zero prerequisites:** repository visibility or plan. ~~Running the crew from a release.~~ Done (D-119): `deftfolk upgrade <tag>`.
+1. **Customer zero prerequisites:** repository visibility or plan. ~~Running the crew from a release.~~ Done (D-119): `deftfolk upgrade --latest` (or a tag).
 2. ~~**The front door:** the #decisions vs #crew split, the one-shape decision posts, and the spec-ready notice (J2).~~ Done (D-114).
 3. ~~**J0 and J1:** onboarding and set-direction, so the first hour feels like meeting a crew, not configuring one.~~ Done (D-115).
 4. **The business side:** the HQ repository, Product's research (J9), then Marketing (J10) and Sales (J11).

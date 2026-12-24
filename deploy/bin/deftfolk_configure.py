@@ -17,6 +17,16 @@ CREW = Path(os.environ.get("CREW_DIR") or REPO / "crew")  # the pinned release (
 DIR = Path(os.environ.get("DEFTFOLK_DIR", Path.home() / ".deftfolk"))
 SECRETS = DIR / "secrets"
 POD = "deftfolk"
+# Audit 3: a profile with no GitHub App reads outsiders' text (web pages, public posts), so it may hold only these
+# toolsets. Anything else would hand untrusted input a way to act; configure refuses the whole pack before applying it.
+LOW_TRUST_TOOLSETS = {
+    "researcher": {"skills", "todo", "web", "search", "browser", "delegation"},
+    "marketing": {"skills", "todo", "mcp-github"},  # only through the read-only token, with READ_ONLY_REPO_TOOLS (D-123)
+}
+LOW_TRUST_DEFAULT = {"skills", "todo"}
+READ_ONLY_REPO_TOOLS = {"get_file_contents", "get_latest_release", "get_release_by_tag", "list_releases"}
+ANSI = re.compile(r"\x1b\[[0-9;]*m")
+JOB_HEADER = re.compile(r"^\s*([0-9a-f]{8,})\s+\[[^\]]*\]\s*$", re.M)
 
 
 def env_file(path):
@@ -54,8 +64,31 @@ def fill(value, models):
     return value
 
 
+def check_low_trust(pack):
+    """Refuse a pack whose low-trust profiles (`github_app: null`) hold toolsets or GitHub tools beyond the allowlist."""
+    problems = []
+    for name, spec in pack["profiles"].items():
+        if spec.get("github_app"):
+            continue
+        toolsets, tools, token = set(spec.get("toolsets", [])), set(spec.get("github_tools", [])), spec.get("github_token")
+        extra = toolsets - LOW_TRUST_TOOLSETS.get(name, LOW_TRUST_DEFAULT)
+        if extra:
+            problems.append(f"{name} holds {', '.join(sorted(extra))}")
+        if token not in (None, "read-only"):
+            problems.append(f"{name} holds GitHub token mode {token!r}")
+        if "mcp-github" in toolsets and token != "read-only":
+            problems.append(f"{name} holds mcp-github without the read-only token")
+        if tools - READ_ONLY_REPO_TOOLS:
+            problems.append(f"{name} holds GitHub tools {', '.join(sorted(tools - READ_ONLY_REPO_TOOLS))}")
+        if tools and "mcp-github" not in toolsets:
+            problems.append(f"{name} lists GitHub tools without the read-only GitHub server")
+    if problems:
+        sys.exit("deftfolk: refusing the crew pack: low-trust profiles (no GitHub App) may not act: " + "; ".join(problems))
+
+
 def configure_hermes():
     pack = json.loads((CREW / "hermes/profiles.json").read_text())
+    check_low_trust(pack)  # before anything is applied
     models = json.loads((DIR / "config/models.json").read_text())
     endpoint = env_file(SECRETS / "endpoint.env")
     mm = env_file(SECRETS / "mattermost.env")
@@ -124,6 +157,7 @@ def configure_hermes():
         print(f"deftfolk: configured profile {name}")
     run(["podman", "restart", f"{POD}-hermes"])
     for name, spec in pack["profiles"].items():
+        prune_jobs(name, {job["name"] for job in spec.get("jobs", [])})
         for job in spec.get("jobs", []):
             apply_job(name, job, mm)
     print("deftfolk: Hermes restarted with the crew pack")
@@ -143,6 +177,34 @@ def github_server(spec, readonly):
         return {**server, "args": ["stdio", "--read-only"],
                 "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}", "GITHUB_TOOLSETS": "repos"}}
     return None
+
+
+def list_jobs(profile):
+    """Scheduled jobs of a profile by name. Fails loudly when the list cannot be read or parsed (never guesses "none",
+    which would create duplicates)."""
+    result = None
+    for _ in range(30):  # the gateway needs a few seconds after the restart
+        result = subprocess.run(["podman", "exec", "-u", "10000", "-e", "HERMES_HOME=/opt/data", f"{POD}-hermes", "hermes",
+                                 "-p", profile, "cron", "list", "--all"], capture_output=True, text=True)
+        if result.returncode == 0:
+            break
+        time.sleep(2)
+    if result is None or result.returncode != 0:
+        sys.exit(f"deftfolk: cannot list scheduled jobs for {profile}; nothing was created or removed")
+    listing = ANSI.sub("", result.stdout)
+    jobs = dict((name, jid) for jid, name in re.findall(r"^\s*([0-9a-f]{8,})\s+\[[^\]]*\]\s*\n\s*Name:\s*(\S+)", listing, re.M))
+    headers = JOB_HEADER.findall(listing)
+    if len(headers) != len(jobs) or (not headers and "No scheduled jobs" not in listing):
+        sys.exit(f"deftfolk: cannot parse the scheduled jobs of {profile}; nothing was created or removed")
+    return jobs
+
+
+def prune_jobs(profile, wanted):
+    """M6: remove scheduled jobs the pinned pack no longer has, so a rollback or a removed job leaves nothing behind."""
+    for name, job_id in sorted(list_jobs(profile).items()):
+        if name not in wanted:
+            hermes("-p", profile, "cron", "remove", job_id)
+            print(f"deftfolk: removed job {name} from {profile} (not in the pinned crew pack)")
 
 
 def cron_toolsets(toolsets):
@@ -187,16 +249,7 @@ def apply_job(profile, job, mm=None):
         flags += ["--no-agent"]
     for skill in job.get("skills", []):
         flags += ["--skill", skill]
-    listing = ""
-    for _ in range(30):  # the gateway needs a few seconds after the restart
-        result = subprocess.run(["podman", "exec", "-u", "10000", "-e", "HERMES_HOME=/opt/data", f"{POD}-hermes", "hermes",
-                                 "-p", profile, "cron", "list", "--all"], capture_output=True, text=True)
-        if result.returncode == 0:
-            listing = result.stdout
-            break
-        time.sleep(2)
-    jobs = dict((name, jid) for jid, name in re.findall(r"^\s*([0-9a-f]{8,})\s+\[[^\]]*\]\s*\n\s*Name:\s*(\S+)", listing, re.M))
-    job_id = jobs.get(job["name"])
+    job_id = list_jobs(profile).get(job["name"])  # S1: an unreadable list fails loudly instead of duplicating the job
     if job.get("repeat"):  # one-time jobs run once per install: never edited, never recreated
         marker = f"/opt/data/profiles/{profile}/.once-{job['name']}"
         done = subprocess.run(["podman", "exec", f"{POD}-hermes", "test", "-e", marker]).returncode == 0

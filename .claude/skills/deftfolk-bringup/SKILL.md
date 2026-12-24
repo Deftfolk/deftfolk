@@ -26,10 +26,11 @@ Follow these steps in order. **Stop at every "Owner:" step** and wait for the ow
 - **Owner:** create a read-only fine-grained token (administration, contents, pull requests, commit statuses, checks: read) for the connected repositories, saved as `secrets/gh-readonly.token` (D-87).
 
 ## 4. Start and configure
-- Pin the crew release (D-119): `deploy/bin/deftfolk upgrade <tag>` fetches the tag, runs its `make check` and pins it under `$DEFTFOLK_DIR/releases/`. The crew never runs from this working copy; `DEFTFOLK_CREW_REF=worktree` is for development only. Later upgrades use the same command and roll back on failure.
-- `deploy/bin/deftfolk up`, then wait until `deploy/bin/deftfolk status` shows `mattermost ping: HTTP 200`.
-- `deploy/bin/deftfolk mattermost-setup`, then `deploy/bin/deftfolk configure`.
-- Check: `deploy/bin/deftfolk heartbeat` prints `healthy`.
+- Pin the release (D-119): `deploy/bin/deftfolk upgrade --latest` pins the full 40-character SHA of `origin/main` (there is no release tag yet; later, `upgrade <tag>` or `upgrade <40-character SHA>` work too, never a branch name or short SHA). It refuses anything not reachable from `origin/main`, runs this working copy's tests on the candidate in a clean environment, pins it under `$DEFTFOLK_DIR/releases/`, and on an existing install also runs `up`, `mattermost-setup`, `configure` and `refresh`, rolling back on failure. The crew and the stack (`up`, `configure`, `connect`, `refresh`, `mattermost-setup`) always run from the pinned release, so a `git pull` here changes nothing live; `DEFTFOLK_CREW_REF=worktree` is for development only.
+- First install only: `deploy/bin/deftfolk up`, then wait until `deploy/bin/deftfolk status` shows `mattermost ping: HTTP 200`.
+- First install only: `deploy/bin/deftfolk mattermost-setup`, then `deploy/bin/deftfolk configure`.
+- Check: `deploy/bin/deftfolk heartbeat` prints `healthy` (it reports unhealthy while nothing is pinned).
+- **Owner:** install `deploy/launchd/dev.deftfolk.up.plist` (starts the Podman machine and the stack at login): replace `REPO` and `HOME`, and edit `DEFTFOLK_DIR` if the instance is not `$HOME/.deftfolk`.
 
 ## 5. Owner: access from phone and laptop
 - **Owner:** Tailscale on the free Personal plan with a personal identity (D-97). Mac mini: `brew install tailscale && sudo brew services start tailscale && sudo tailscale up`.
@@ -40,14 +41,14 @@ Follow these steps in order. **Stop at every "Owner:" step** and wait for the ow
 - **Owner:** `sudo pmset -a autorestart 1 sleep 0`; keep FileVault on (D-60).
 - Inside the Podman machine: `podman machine ssh -- systemctl --user enable --now podman-restart.service` and `podman machine ssh -- loginctl enable-linger $(whoami)`.
 - **Owner:** create the backup bucket and set `RESTIC_REPOSITORY` (and `RESTIC_ENV_FILE` with its credentials) in `config.env`. Run `deploy/bin/deftfolk backup` once and confirm it succeeds.
-- **Owner:** create a heartbeat check (healthchecks.io or similar), set `HEARTBEAT_URL`, and install `deploy/launchd/dev.deftfolk.heartbeat.plist`.
+- **Owner:** create a heartbeat check (healthchecks.io or similar), set `HEARTBEAT_URL`, and install `deploy/launchd/dev.deftfolk.heartbeat.plist` (edit `REPO`, `HOME` and `DEFTFOLK_DIR` in it, as for every plist here).
 
 ## 7. Connect a repository
 - The repository must be public on GitHub Free (D-75) and have `AGENTS.md` plus a CI job named `test` that passes on the default branch.
 - **Owner:** install the persona Apps on that repository (selected repositories only).
 - `deploy/bin/deftfolk plan OWNER/REPO`; show the owner the planned changes. **Owner:** confirm.
-- `deploy/bin/deftfolk connect OWNER/REPO`, then `deploy/bin/deftfolk check OWNER/REPO` exits 0.
-- **Owner:** install `deploy/launchd/dev.deftfolk.refresh.plist` (weekly refresh, D-99).
+- `deploy/bin/deftfolk connect OWNER/REPO` (it runs `configure` afterwards, so the crew sees the repository), then `deploy/bin/deftfolk check OWNER/REPO` exits 0.
+- **Owner:** install `deploy/launchd/dev.deftfolk.refresh.plist` (weekly refresh, D-99), with `REPO`, `HOME` and `DEFTFOLK_DIR` edited.
 
 ## 8. Verify
 - Ask `@chief-of-staff` and `@pm` in `#decisions` who they are; both answer as themselves.

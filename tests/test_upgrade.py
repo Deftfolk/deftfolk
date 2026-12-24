@@ -1,32 +1,38 @@
-"""D-119: the crew runs from a pinned release, and `deftfolk upgrade` tests a ref before switching to it.
+"""D-119: the crew and the stack run from a pinned release, and `deftfolk upgrade` tests a ref before switching to it.
 
-Offline: git, make, podman and the configure step are fakes on PATH; nothing touches the live stack.
+Offline: the source is a real local git repository; make, podman, curl and the configure and connect steps are fakes on
+PATH. Nothing touches the live stack.
 """
 import os
+import re
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
-CLI = Path(__file__).resolve().parents[1] / "deploy/bin/deftfolk"
+ROOT = Path(__file__).resolve().parents[1]
+CLI = ROOT / "deploy/bin/deftfolk"
+TOKEN = "ghp_" + "A1b2" * 9
 FAKES = {
-    # clone remembers the source; checkout copies <source>/<ref>/ in; rev-parse derives a sha from the ref
-    "git": r'''[ "$1" = clone ] && { echo "$3" > "$4/.src"; exit 0; }
-d="$2"; shift 2; while [ "${1#-}" != "$1" ] || [ "$1" = advice.detachedHead=false ]; do shift; done
-case "$1" in
-  checkout) ref="${@: -1}"; ref="${ref%^\{commit\}}"; src="$(cat "$d/.src")"
-            [ -d "$src/$ref" ] || exit 1; cp -R "$src/$ref/." "$d/"; echo "$ref" > "$d/.ref" ;;
-  rev-parse) printf '%s' "$(cat "$d/.ref")" | shasum | cut -c1-12 ;;
-  *) exit 1 ;;
-esac''',
-    "make": r'''[ ! -e "$2/crew/FAILS_TESTS" ]''',
-    "podman": r'''echo "podman $*" >> "$LOG"; [ "$1 $2" != "kube play" ] || cat > "$LOG.pod"''',
+    # The trusted tests: runs under env -i, so it logs next to itself. Fails when the candidate says so.
+    "make": r'''log="$(dirname "$0")/../make.log"; { echo "ARGS $*"; env | sort | sed 's/^/ENV /'; } > "$log"
+rel=""; for a in "$@"; do case "$a" in CHECK_RELEASE=*) rel="${a#CHECK_RELEASE=}" ;; esac; done
+[ -n "$rel" ] || exit 2
+if [ -e "$rel/crew/FAILS_TESTS" ]; then echo "FAIL: test_x"; echo "leaked ''' + TOKEN + r''' in a traceback"; exit 1; fi''',
+    "podman": r'''echo "podman $*" >> "$LOG"
+case "$1 $2" in "kube play") cat > "$LOG.pod" ;; "pod ps") echo Running ;; "ps --filter") echo deftfolk-x ;; esac''',
+    "curl": r'''echo "curl $*" >> "$LOG"''',
     "openssl": "echo 00",
-    # intercept only the configure step; every other python3 call is the real interpreter
-    "python3": r'''case "$1" in *deftfolk_configure.py) echo "configure $CREW_DIR" >> "$LOG"; [ ! -e "$CREW_DIR/BREAKS_CONFIGURE" ]; exit ;; esac
+    # intercept only the configure and connect steps; every other python3 call is the real interpreter
+    "python3": r'''case "$1" in
+  *deftfolk_configure.py) echo "configure-$2 $CREW_DIR $1" >> "$LOG"; [ "$2" != hermes ] || [ ! -e "$CREW_DIR/BREAKS_CONFIGURE" ]; exit ;;
+  *deftfolk_connect.py) echo "connect $2 $3 $CREW_DIR" >> "$LOG"; exit ;;
+esac
 exec "$REAL_PY" "$@"''',
 }
+GIT = ["git", "-c", "user.name=t", "-c", "user.email=t@example.org", "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false"]
 
 
 class Upgrade(unittest.TestCase):
@@ -34,8 +40,8 @@ class Upgrade(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         root = Path(tmp.name).resolve()
-        self.home, self.src, fakes = root / "home", root / "src", root / "bin"
-        for d in (self.home / "secrets/hermes-apps", fakes):
+        self.root, self.home, self.src, fakes = root, root / "home", root / "src", root / "bin"
+        for d in (self.home / "secrets/hermes-apps", fakes, self.src):
             d.mkdir(parents=True)
         (self.home / "config.env").write_text("HERMES_IMAGE=localhost/hermes:test\n")
         (self.home / "secrets/mattermost.env").write_text("MM_DB_PASSWORD=x\n")
@@ -44,15 +50,37 @@ class Upgrade(unittest.TestCase):
             (fakes / name).chmod(0o755)
         self.log = root / "log"
         self.env = {**os.environ, "PATH": f"{fakes}:{os.environ['PATH']}", "DEFTFOLK_DIR": str(self.home),
-                    "DEFTFOLK_SOURCE": str(self.src), "LOG": str(self.log), "REAL_PY": sys.executable}
-        self.env.pop("DEFTFOLK_CREW_REF", None)
+                    "DEFTFOLK_SOURCE": str(self.src), "LOG": str(self.log), "REAL_PY": sys.executable,
+                    "GH_TOKEN": TOKEN, "DEFTFOLK_MODEL_API_KEY": "sk-" + "x" * 40}
+        for k in ("DEFTFOLK_CREW_REF", "DEFTFOLK_DELEGATED", "CREW_DIR"):
+            self.env.pop(k, None)
+        self.git("init", "-q", "-b", "main")
 
-    def release(self, ref, *markers):
-        crew = self.src / ref / "crew"
+    def git(self, *args):
+        return subprocess.run([*GIT, "-C", str(self.src), *args], capture_output=True, text=True, check=True).stdout.strip()
+
+    def release(self, ref, *markers, branch="main", tag=True):
+        """Commit a release (crew pack plus this tree's deploy/, its pod YAML marked with the ref) and tag it."""
+        if branch != "main":
+            self.git("checkout", "-q", "-B", branch, "main")
+        for part in ("crew", "deploy"):
+            shutil.rmtree(self.src / part, ignore_errors=True)
+        shutil.copytree(ROOT / "deploy", self.src / "deploy")
+        with open(self.src / "deploy/kube/deftfolk.yaml", "a") as f:
+            f.write(f"\n# release {ref}\n")
+        crew = self.src / "crew"
         (crew / "hermes").mkdir(parents=True)
         (crew / "hermes/profiles.json").write_text('{"profiles": {}}')
         for m in markers:
             (crew / m).write_text("")
+        (self.src / "Makefile").write_text("check:\n\ttouch CANDIDATE_MAKEFILE_RAN\n")
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", ref)
+        if tag:
+            self.git("tag", ref)
+        sha = self.git("rev-parse", "HEAD")
+        self.git("checkout", "-q", "-f", "main")
+        return sha
 
     def cli(self, *args, **env):
         self.log.write_text("")
@@ -64,25 +92,63 @@ class Upgrade(unittest.TestCase):
     def upgrade_ok(self, ref):
         r = self.cli("upgrade", ref)
         self.assertEqual(r.returncode, 0, r.stderr)
+        return r
 
-    def test_pin_is_used_for_mounts(self):
+    def logged(self, prefix):
+        return [line for line in self.log.read_text().splitlines() if line.startswith(prefix)]
+
+    def test_pin_is_used_for_mounts_and_the_stack(self):
         self.release("v1")
-        self.assertIn("no crew release pinned", self.cli("up").stderr, "nothing runs from the working copy by default")
+        for cmd in ("up", "configure", "refresh", "mattermost-setup"):
+            r = self.cli(cmd)
+            self.assertNotEqual(r.returncode, 0, cmd)
+            self.assertIn("deploy/bin/deftfolk upgrade --latest", r.stderr, f"{cmd}: name the one-time command")
+        self.assertIn("upgrade --latest", self.cli("connect", "o/r").stderr)
         self.upgrade_ok("v1")
         self.assertTrue(self.pin().startswith("v1@"))
         r = self.cli("up")
         self.assertEqual(r.returncode, 0, r.stderr)
-        mounts = [line for line in Path(f"{self.log}.pod").read_text().splitlines() if "hostPath" in line and "crew" in line]
+        pod = Path(f"{self.log}.pod").read_text()
+        self.assertIn("# release v1", pod, "H2: the pod YAML comes from the pinned release, not the working copy")
+        mounts = [line for line in pod.splitlines() if "hostPath" in line and "crew" in line]
         self.assertTrue(mounts)
-        release = str(self.home / "releases" / self.pin() / "crew")
-        self.assertTrue(all(release in line for line in mounts), mounts)
+        release = self.home / "releases" / self.pin()
+        self.assertTrue(all(str(release / "crew") in line for line in mounts), mounts)
+        self.cli("configure")
+        self.assertEqual(self.logged("configure-hermes"),
+                         [f"configure-hermes {release}/crew {release}/deploy/bin/deftfolk_configure.py"],
+                         "configure runs from the pinned release")
         self.assertIn(f"crew release: {self.pin()}", self.cli("status").stdout)
+        self.assertFalse((self.home / "releases" / self.pin() / "CANDIDATE_MAKEFILE_RAN").exists())
+
+    def test_connect_configures_afterwards(self):  # M4: DEFTFOLK_REPOS reaches Hermes only through configure
+        self.release("v1")
+        self.upgrade_ok("v1")
+        r = self.cli("connect", "o/r")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = [line.split()[0] for line in self.log.read_text().splitlines() if line.startswith(("connect", "configure"))]
+        self.assertEqual(lines, ["connect", "configure-hermes"])
+        self.cli("plan", "o/r")
+        self.assertFalse(self.logged("configure"), "plan changes nothing")
 
     def test_worktree_escape_hatch_is_explicit(self):
         r = self.cli("up", DEFTFOLK_CREW_REF="worktree")
         self.assertEqual(r.returncode, 0, r.stderr)
-        self.assertIn(str(CLI.parents[2] / "crew/personas"), Path(f"{self.log}.pod").read_text())
+        self.assertIn(str(ROOT / "crew/personas"), Path(f"{self.log}.pod").read_text())
         self.assertIn("worktree", self.cli("status", DEFTFOLK_CREW_REF="worktree").stdout)
+
+    def test_trusted_tests_run_on_the_candidate_without_secrets(self):  # audit 3
+        self.release("v1")
+        self.upgrade_ok("v1")
+        make = (self.root / "make.log").read_text().splitlines()
+        args = make[0].split()
+        self.assertEqual(args[1:4], ["-C", str(ROOT), "check"], "the working copy's Makefile and tests, never the candidate's")
+        self.assertRegex(args[4], r"^CHECK_RELEASE=.*/releases/\.fetch\.")
+        names = {line[4:].split("=", 1)[0] for line in make if line.startswith("ENV ")}
+        self.assertLessEqual(names, {"PATH", "HOME", "LANG", "PWD", "SHLVL", "_", "OLDPWD"}, "only PATH and an empty HOME")
+        home = next(line.split("=", 1)[1] for line in make if line.startswith("ENV HOME="))
+        self.assertNotEqual(home, os.environ.get("HOME"))
+        self.assertNotIn(TOKEN, "\n".join(make))
 
     def test_refuses_a_ref_whose_tests_fail(self):
         self.release("v1")
@@ -92,31 +158,129 @@ class Upgrade(unittest.TestCase):
         r = self.cli("upgrade", "v2")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("conformance tests failed", r.stderr)
+        self.assertIn("FAIL: test_x", r.stderr, "the end of the log is shown")
+        self.assertNotIn(TOKEN, r.stderr, "token-shaped strings are redacted")
+        self.assertIn("[REDACTED]", r.stderr)
         self.assertEqual(self.pin(), before)
-        self.assertNotIn("configure", self.log.read_text())
+        self.assertFalse(self.logged("configure"))
         self.assertFalse(list((self.home / "releases").glob("v2*")))
+        self.assertFalse(list((self.home / "releases").glob(".fetch*")), "the clone and its log are deleted")
 
     def test_upgrade_applies_and_rolls_back(self):
+        (self.home / "config.env").write_text("HERMES_IMAGE=localhost/hermes:test\nCONNECTED_REPOS=\"o/r\"\n")
         self.release("v1")
         self.release("v2")
         self.release("v3", "BREAKS_CONFIGURE")
         self.upgrade_ok("v1")
         self.upgrade_ok("v2")
         self.assertTrue(self.pin().startswith("v2@"))
-        self.assertIn("kube play", self.log.read_text(), "new mounts need a new pod")
-        self.assertIn(f"configure {self.home}/releases/{self.pin()}/crew", self.log.read_text())
+        text = self.log.read_text()
+        self.assertIn("kube play", text, "new mounts need a new pod")
+        self.assertIn("# release v2", Path(f"{self.log}.pod").read_text())
+        # M2: up, wait for Mattermost, mattermost-setup, configure, then refresh the connected repositories
+        steps = [line.split()[0] for line in text.splitlines() if re.match(r"(podman kube|curl|configure|connect)", line)]
+        self.assertEqual(steps, ["podman", "curl", "configure-mattermost", "configure-hermes", "connect"])
+        self.assertIn(f"configure-hermes {self.home}/releases/{self.pin()}/crew", text)
+        self.assertIn(f"connect connect o/r {self.home}/releases/{self.pin()}/crew", text)
         r = self.cli("upgrade", "v3")
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("rolled back", r.stderr)
         self.assertTrue(self.pin().startswith("v2@"))
-        configured = [line for line in self.log.read_text().splitlines() if line.startswith("configure")]
+        configured = self.logged("configure-hermes")
         self.assertEqual([c.split("/releases/")[1].split("@")[0] for c in configured], ["v3", "v2"])
+        self.assertIn("# release v2", Path(f"{self.log}.pod").read_text(), "the rollback renders the old release's YAML")
 
-    def test_bad_refs(self):
-        for ref in ("", "../x", "-x", "missing"):
-            self.assertNotEqual(self.cli("upgrade", ref).returncode, 0, ref)
+    def test_latest_pins_origin_main_by_full_sha(self):  # H1: no tag exists yet
+        self.release("v1", tag=False)
+        sha = self.release("v2", tag=False)
+        self.upgrade_ok("--latest")
+        self.assertEqual(self.pin(), f"main@{sha[:12]}")
+        self.upgrade_ok(sha)
+        self.assertEqual(self.pin(), f"commit@{sha[:12]}")
+
+    def test_bad_refs(self):  # audit 3: only a tag or a full SHA reachable from origin/main
+        good = self.release("v1")
+        unmerged = self.release("vbad", branch="feature")
+        for ref, why in (("", "usage"), ("../x", "usage"), ("-x", "usage"), ("missing", "not a tag or commit"),
+                         ("feature", "not a tag or commit"), ("main", "not a tag or commit"),
+                         (good[:12], "full 40-character"), (good[:7], "full 40-character"),
+                         ("vbad", "not reachable from origin/main"), (unmerged, "not reachable from origin/main"),
+                         ("f" * 40, "not a tag or commit")):
+            r = self.cli("upgrade", ref)
+            self.assertNotEqual(r.returncode, 0, ref)
+            self.assertIn(why, r.stderr, ref)
         self.assertFalse((self.home / "crew-current").exists())
+        self.assertFalse((self.root / "make.log").exists(), "nothing unreachable is ever tested or run")
         self.assertNotEqual(self.cli("upgrade", "v1", DEFTFOLK_CREW_REF="worktree").returncode, 0)
+
+    def test_heartbeat_needs_a_pin(self):  # M3
+        r = self.cli("heartbeat")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("upgrade --latest", r.stderr)
+        self.release("v1")
+        self.upgrade_ok("v1")
+        r = self.cli("heartbeat")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn("healthy", r.stdout)
+
+    def test_delegation_does_not_recurse(self):
+        self.release("v1")
+        self.upgrade_ok("v1")
+        r = self.cli("configure", DEFTFOLK_DELEGATED="1")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"{ROOT}/deploy/bin/deftfolk_configure.py", self.log.read_text(),
+                      "an already delegated call runs where it is")
+
+
+class ReleaseCheck(unittest.TestCase):  # audit 3: trusted tests on the candidate's crew/ and deploy/ only
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "tests"))
+        self.addCleanup(sys.path.remove, str(ROOT / "tests"))
+        import release_check
+        self.rc = release_check
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cand, self.out = Path(tmp.name) / "cand", Path(tmp.name) / "out"
+        for name, text in (("crew/hermes/profiles.json", "{}"), ("deploy/bin/deftfolk", "x"), ("tests/test_evil.py", "evil"),
+                           ("Makefile", "check:\n\tevil\n"), ("office/product.py", "evil")):
+            (self.cand / name).parent.mkdir(parents=True, exist_ok=True)
+            (self.cand / name).write_text(text)
+
+    def test_overlay_takes_only_crew_and_deploy_from_the_candidate(self):
+        self.rc.build(self.cand, self.out)
+        self.assertEqual((self.out / "crew/hermes/profiles.json").read_text(), "{}")
+        self.assertEqual((self.out / "deploy/bin/deftfolk").read_text(), "x")
+        self.assertFalse((self.out / "tests/test_evil.py").exists())
+        self.assertEqual((self.out / "Makefile").read_text(), (ROOT / "Makefile").read_text())
+        self.assertEqual((self.out / "office/product.py").read_text(), (ROOT / "office/product.py").read_text())
+        self.assertTrue((self.out / "tests/test_upgrade.py").exists())
+        self.assertFalse((self.out / ".local").exists(), "no local instance data in the overlay")
+
+    def test_symlinks_in_a_release_are_refused(self):
+        (self.cand / "crew/leak").symlink_to(Path.home())
+        with self.assertRaises(SystemExit):
+            self.rc.build(self.cand, self.out)
+
+    def test_only_an_explicit_make_variable_selects_a_candidate(self):  # D-119: an inherited value never does
+        explicit = subprocess.run(["make", "-n", "-C", str(ROOT), "check", "CHECK_RELEASE=/x"], capture_output=True, text=True)
+        self.assertIn('tests/release_check.py "/x"', explicit.stdout)
+        inherited = subprocess.run(["make", "-n", "-C", str(ROOT), "check"], capture_output=True, text=True,
+                                   env={**os.environ, "CHECK_RELEASE": "/x", "CREW_DIR": "/y"})
+        self.assertNotIn("release_check", inherited.stdout)
+        self.assertIn("CREW_DIR= python3 -m unittest", inherited.stdout)
+
+
+class LaunchAgents(unittest.TestCase):  # M3, M5
+    def test_every_agent_sets_the_instance_directory(self):
+        plists = sorted((ROOT / "deploy/launchd").glob("*.plist"))
+        self.assertIn("dev.deftfolk.up.plist", [p.name for p in plists])
+        for p in plists:
+            self.assertIn("<key>DEFTFOLK_DIR</key>", p.read_text(), p.name)
+        up = (ROOT / "deploy/launchd/dev.deftfolk.up.plist").read_text().split("<key>ProgramArguments</key>")[1]
+        self.assertLess(up.index("podman machine start"), up.index("deftfolk up"))
+        skill = (ROOT / ".claude/skills/deftfolk-bringup/SKILL.md").read_text()
+        for needle in ("upgrade --latest", "dev.deftfolk.up.plist", "DEFTFOLK_DIR"):
+            self.assertIn(needle, skill)
 
 
 if __name__ == "__main__":

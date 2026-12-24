@@ -27,8 +27,19 @@ load() {
 PIN="$DEFTFOLK_DIR/crew-current"
 crew_dir() {  # the physical path, so the pod's mounts name one release and change only through 'up'
   if [ "${DEFTFOLK_CREW_REF:-}" = worktree ]; then echo "$REPO/crew"; else (cd -P "$PIN/crew" 2>/dev/null && pwd) || echo "$PIN/crew"; fi; }
-need_crew() { [ -f "$CREW_DIR/hermes/profiles.json" ] || die "no crew release pinned; run 'deftfolk upgrade <tag>' (development: DEFTFOLK_CREW_REF=worktree)"; }
+NO_PIN="no crew release pinned. Run once: $REPO/deploy/bin/deftfolk upgrade --latest (or upgrade <tag>; development: DEFTFOLK_CREW_REF=worktree)"
+need_crew() { [ -f "$CREW_DIR/hermes/profiles.json" ] || die "$NO_PIN"; }
 pinned() { if [ "${DEFTFOLK_CREW_REF:-}" = worktree ]; then echo "worktree $REPO (development)"; else basename "$(readlink "$PIN" 2>/dev/null || echo none)"; fi; }
+# H2: the stack itself (pod YAML, image, configure and connect) also comes from the pinned release, so a 'git pull' of
+# this working copy never changes live behaviour and a rollback renders the old release's own files. The working copy
+# keeps upgrade, status, stop/resume, backup/restore, expose and heartbeat. DEFTFOLK_DELEGATED stops any recursion.
+delegate() {
+  [ "${DEFTFOLK_DELEGATED:-}" != 1 ] && [ "${DEFTFOLK_CREW_REF:-}" != worktree ] || return 0
+  local rel; rel="$(cd -P "$PIN" 2>/dev/null && pwd)" || die "$NO_PIN"
+  [ -x "$rel/deploy/bin/deftfolk" ] || die "the pinned release $(basename "$rel") has no deploy/bin/deftfolk; run 'deftfolk upgrade --latest'"
+  [ "$rel" != "$REPO" ] || return 0
+  DEFTFOLK_DELEGATED=1 DEFTFOLK_DIR="$DEFTFOLK_DIR" exec "$rel/deploy/bin/deftfolk" "$@"
+}
 hx() { podman exec -u 10000 -e HERMES_HOME=/opt/data "$POD-hermes" hermes "$@"; }
 
 render() {  # fill ${VAR} placeholders in the pod definition from the environment, refusing unset ones
@@ -77,7 +88,13 @@ cmd_status() {
 }
 
 cmd_configure() { load; need_crew; ! stopped || die "the stop switch is on; run 'deftfolk resume' first"; python3 "$REPO/deploy/bin/deftfolk_configure.py" hermes; }
-cmd_connect() { load; need_crew; [ -n "${2:-}" ] || die "usage: deftfolk $1 owner/repo"; python3 "$REPO/deploy/bin/deftfolk_connect.py" "$1" "$2"; }
+cmd_connect() {
+  load; need_crew; [ -n "${2:-}" ] || die "usage: deftfolk $1 owner/repo"; python3 "$REPO/deploy/bin/deftfolk_connect.py" "$1" "$2"
+  [ "$1" = connect ] || return 0
+  # M4: Hermes learns the repository list (DEFTFOLK_REPOS) only from configure, which re-reads config.env
+  DEFTFOLK_DIR="$DEFTFOLK_DIR" "$REPO/deploy/bin/deftfolk" configure \
+    || die "connected $2, but configure failed; run 'deftfolk configure' so the crew sees it"
+}
 cmd_refresh() {  # D-99: keep every connected repository at the crew pack and renew workflow stop-after
   load; need_crew; local rc=0
   for r in ${CONNECTED_REPOS:-}; do python3 "$REPO/deploy/bin/deftfolk_connect.py" connect "$r" || rc=1; done
@@ -85,19 +102,45 @@ cmd_refresh() {  # D-99: keep every connected repository at the crew pack and re
 }
 cmd_mattermost_setup() { load; need_crew; python3 "$REPO/deploy/bin/deftfolk_configure.py" mattermost; }
 
-apply() { DEFTFOLK_DIR="$DEFTFOLK_DIR" "$REPO/deploy/bin/deftfolk" up && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$REPO/deploy/bin/deftfolk" configure; }  # new mounts need a new pod
-cmd_upgrade() {  # D-119: fetch a release, run its conformance tests, then switch the pin and configure; roll back on failure
-  load; local ref="${1:-}" src tmp sha dest prev
-  [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$ref" != *..* ]] || die "usage: deftfolk upgrade <tag or commit>"
+wait_mattermost() {  # the first live upgrade hit a connection reset: Mattermost needs a while after the pod starts
+  local i; for i in $(seq 1 60); do
+    curl -sf -m 5 -o /dev/null "http://127.0.0.1:$MM_HOST_PORT/api/v4/system/ping" && return 0; sleep 3; done
+  echo "deftfolk: Mattermost did not answer its ping" >&2; return 1; }
+apply() {  # new mounts need a new pod; mattermost-setup covers new profiles; refresh gives connected repositories the release's workflows
+  local cli="$REPO/deploy/bin/deftfolk"
+  DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" up && wait_mattermost && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" mattermost-setup \
+    && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" configure && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" refresh
+}
+redact() {  # token-shaped strings never reach the terminal
+  sed -E 's/(gh[pousr]_|github_pat_|sk-|xox[abpr]-|glpat-|AKIA)[A-Za-z0-9_-]{8,}/[REDACTED]/g; s/[A-Za-z0-9+\/_=-]{32,}/[REDACTED]/g; s/-----BEGIN[^-]*-----/[REDACTED]/g'; }
+cmd_upgrade() {  # D-119: fetch a release, run the trusted conformance tests on it, then switch the pin and apply; roll back on failure
+  load; local ref="${1:-}" src tmp sha dest prev name want home log kind
   [ "${DEFTFOLK_CREW_REF:-}" != worktree ] || die "unset DEFTFOLK_CREW_REF to run from a release"
   ! stopped || die "the stop switch is on; run 'deftfolk resume' first"
+  # Audit 3: only a tag, a full 40-character commit SHA, or --latest (origin/main's full SHA). Never a branch name.
+  if [ "$ref" = --latest ]; then kind=latest name=main
+  elif [[ "$ref" =~ ^[0-9a-f]{40}$ ]]; then kind=commit name=commit
+  elif [[ "$ref" =~ ^[0-9a-fA-F]{4,39}$ ]]; then die "use the full 40-character commit SHA, not $ref"
+  elif [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$ref" != *..* ]]; then kind=tag name="$ref"
+  else die "usage: deftfolk upgrade <tag> | <40-character commit SHA> | --latest"; fi
   src="${DEFTFOLK_SOURCE:-$(git -C "$REPO" remote get-url origin 2>/dev/null || echo "$REPO")}"
   mkdir -p "$DEFTFOLK_DIR/releases"; tmp="$(mktemp -d "$DEFTFOLK_DIR/releases/.fetch.XXXXXX")"
-  git clone --quiet "$src" "$tmp" && git -C "$tmp" -c advice.detachedHead=false checkout --quiet --detach "$ref^{commit}" \
-    || { rm -rf "$tmp"; die "cannot fetch $ref from $src"; }
-  sha="$(git -C "$tmp" rev-parse --short=12 HEAD)"
-  make -C "$tmp" check >"$tmp.log" 2>&1 || { rm -rf "$tmp"; die "conformance tests failed for $ref (log: $tmp.log); pin unchanged: $(pinned)"; }
-  rm -f "$tmp.log"; dest="$DEFTFOLK_DIR/releases/${ref//\//_}@$sha"
+  git clone --quiet "$src" "$tmp" || { rm -rf "$tmp"; die "cannot clone $src"; }
+  case "$kind" in latest) want="origin/main" ;; commit) want="$ref" ;; tag) want="refs/tags/$ref" ;; esac
+  sha="$(git -C "$tmp" rev-parse --verify --quiet "$want^{commit}")" && [[ "$sha" =~ ^[0-9a-f]{40}$ ]] \
+    || { rm -rf "$tmp"; die "$ref is not a tag or commit in $src"; }
+  git -C "$tmp" merge-base --is-ancestor "$sha" origin/main \
+    || { rm -rf "$tmp"; die "$ref ($sha) is not reachable from origin/main of $src; only merged work can be pinned"; }
+  git -C "$tmp" -c advice.detachedHead=false checkout --quiet --detach "$sha" || { rm -rf "$tmp"; die "cannot check out $sha"; }
+  # The tests are this working copy's, run on the candidate's crew/ and deploy/; the candidate's Makefile never runs.
+  # No secrets: a clean environment with only PATH and an empty HOME.
+  home="$(mktemp -d)"; log="$tmp.log"
+  if ! env -i PATH="$PATH" HOME="$home" LANG=C.UTF-8 make -C "$REPO" check CHECK_RELEASE="$tmp" >"$log" 2>&1; then
+    echo "deftfolk: last 30 lines of the test log:" >&2; tail -n 30 "$log" | redact >&2
+    rm -rf "$tmp" "$home" "$log"
+    die "conformance tests failed for $ref; pin unchanged: $(pinned). If this working copy is behind, 'git pull' it first."
+  fi
+  rm -rf "$home" "$log"; dest="$DEFTFOLK_DIR/releases/${name//\//_}@${sha:0:12}"
   if [ -d "$dest" ]; then rm -rf "$tmp"; else mv "$tmp" "$dest"; fi
   prev="$(readlink "$PIN" 2>/dev/null || true)"
   ln -sfn "$dest" "$PIN"
@@ -211,6 +254,7 @@ cmd_expose() {  # D-88: private HTTPS for Mattermost on the owner's tailnet only
 cmd_heartbeat() {  # off-machine health check: ping only when the stack is healthy, so silence means trouble
   load
   local ok=1
+  [ -f "$CREW_DIR/hermes/profiles.json" ] || { echo "deftfolk: $NO_PIN" >&2; ok=0; }  # M3: nothing pinned is not healthy
   local want="postgres mattermost hermes" pod_ok="Running"
   if stopped; then want="postgres mattermost"; pod_ok="Degraded"; fi  # stopped on purpose (Hermes down) is not a failure
   [ "$(podman pod ps --filter "name=^$POD\$" --format '{{.Status}}')" = "$pod_ok" ] || ok=0
@@ -232,7 +276,9 @@ usage: deftfolk <command>
   up                 start the stack (podman kube play)
   down               stop the stack, keep data
   status             crew release, pod, containers, Mattermost, board
-  upgrade REF        fetch a release tag (or commit), run its tests, then pin it and configure; rolls back on failure
+  upgrade REF        pin a release: a tag, a full 40-character commit SHA, or --latest (origin/main); it must be
+                     reachable from origin/main and pass this copy's tests, then up, mattermost-setup, configure and
+                     refresh run; rolls back on failure
   configure          apply crew/hermes/profiles.json to Hermes
   mattermost-setup   create owner, team, channels and one bot per profile
   stop | resume      stop switch: disable agent workflows and Hermes, or bring them back
@@ -249,6 +295,7 @@ Development only: DEFTFOLK_CREW_REF=worktree runs the crew from this working cop
 EOF
 }
 
+case "${1:-help}" in build|up|configure|mattermost-setup|connect|plan|check|refresh) delegate "$@" ;; esac
 case "${1:-help}" in
   build) cmd_build ;; up) cmd_up ;; down) cmd_down ;; status) cmd_status ;;
   configure) cmd_configure ;; mattermost-setup) cmd_mattermost_setup ;;
