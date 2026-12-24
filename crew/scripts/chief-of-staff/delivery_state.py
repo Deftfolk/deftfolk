@@ -213,7 +213,142 @@ def review_outcome(state, body):
     return "insufficient-evidence", stated
 
 
-def pr_facts(repo, pr):
+# D-148: the engineering evidence contract. The Engineer's pull request body carries one table row per numbered
+# acceptance criterion of the approved spec; this check reads the spec's numbers and the table's rows, with no model,
+# and a missing or unknown row makes the review `insufficient-evidence` with a stated reason. The pull request body is
+# untrusted: parsing is strict and bounded, only the rendered (visible) text counts, and the reason is built from fixed
+# phrases and integers only, never from the body. A complete table only lets the Reviewer's verdict through; whether a
+# criterion is met stays the Reviewer's call (D-101).
+EVIDENCE_HEADING = "## Acceptance criteria evidence"
+EVIDENCE_HEADER = ("criterion", "evidence", "result")
+EVIDENCE_RESULTS = ("pass", "fail", "not run")
+MAX_EVIDENCE_TEXT = 65536  # GitHub's own limit for an issue or pull request body
+MAX_EVIDENCE_ROWS = 50
+MAX_EVIDENCE_CELL = 400
+MAX_CRITERION = 99
+SPEC_CRITERIA = re.compile(r"(?i)^ {0,3}(?:#{1,6}[ \t]+)?(?:\*\*|__)?acceptance criteria(?:\*\*|__)?[ \t]*:?[ \t]*(?:\*\*|__)?[ \t]*$")
+SPEC_ITEM = re.compile(r"^ {0,3}(\d{1,3})[.)][ \t]+\S")
+SECTION_END = re.compile(r"^ {0,3}(?:#{1,6}(?:[ \t]|$)|\*\*|__)")  # the next heading or bold label (**Out of scope**)
+EVIDENCE_TITLE = re.compile(r"(?i)^ {0,3}#{2,3}[ \t]+acceptance criteria evidence[ \t]*#*[ \t]*$")
+TABLE_ROW = re.compile(r"^ {0,3}\|.*\|[ \t]*$")
+SEPARATOR = re.compile(r"^:?-{3,}:?$")
+CRITERION_CELL = re.compile(r"^#?(\d{1,3})$")
+TEST_REF = re.compile(r"^[\w./@+-]{1,200}::[\w .\[\]():/=+#-]{1,200}$")  # file::test name
+UNTESTABLE = re.compile(r"(?i)^not testable:[ \t]*(\S.{9,})$")  # a stated reason of at least ten characters
+
+
+def visible_lines(text):
+    """The lines GitHub renders as text: HTML comments (even unterminated) and fenced code blocks are dropped, so a
+    table hidden from the owner, or shown only as code, cannot count as evidence."""
+    text = re.sub(r"<!--.*?(?:-->|\Z)", "", text.replace("\r\n", "\n").replace("\r", "\n"), flags=re.S)
+    out, fence = [], None
+    for line in text.split("\n"):
+        m = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if fence:
+            if m and m.group(1)[0] == fence[0] and len(m.group(1)) >= len(fence) and not line.strip(" `~"):
+                fence = None
+            continue
+        if m:
+            fence = m.group(1)
+            continue
+        out.append(line)
+    return out
+
+
+def spec_criteria(spec):
+    """The numbers of the spec's acceptance criteria: the top-level numbered items under its `Acceptance criteria`
+    heading or bold label, up to the next heading or bold label. Empty when the spec has none (D-148 then does not
+    apply and the Reviewer alone decides)."""
+    lines = visible_lines((spec or "")[:MAX_EVIDENCE_TEXT])
+    start = next((i for i, line in enumerate(lines) if SPEC_CRITERIA.match(line)), None)
+    if start is None:
+        return []
+    numbers = []
+    for line in lines[start + 1:]:
+        item = SPEC_ITEM.match(line)
+        if item:
+            if 0 < int(item.group(1)) <= MAX_CRITERION and int(item.group(1)) not in numbers:
+                numbers.append(int(item.group(1)))
+        elif SECTION_END.match(line):
+            break
+    return numbers
+
+
+def cells(line):
+    """A table row's cells, or None when the row is malformed: an escaped pipe, or anything but three cells."""
+    inner = line.strip()[1:-1]
+    if "\\|" in inner:
+        return None
+    parts = [c.strip() for c in inner.split("|")]
+    return parts if len(parts) == 3 and all(len(c) <= MAX_EVIDENCE_CELL for c in parts) else None
+
+
+def plain(cell):
+    """A cell without the emphasis or code marks a writer may wrap around a whole value."""
+    return cell.strip().strip("*_`").strip()
+
+
+def evidence_check(spec, body):
+    """D-148: does the pull request body carry one evidence row for each numbered criterion of the approved spec?
+    Returns (status, reason): `ok`, `n/a` (the spec has no numbered criteria) or `insufficient` with a reason made of
+    fixed text and criterion numbers only, at most 160 characters."""
+    wanted = spec_criteria(spec)
+    if not wanted:
+        return "n/a", "the approved spec has no numbered acceptance criteria"
+    if len(body or "") > MAX_EVIDENCE_TEXT:
+        return "insufficient", f"the pull request body is longer than {MAX_EVIDENCE_TEXT} characters"
+    lines = visible_lines(body or "")
+    titles = [i for i, line in enumerate(lines) if EVIDENCE_TITLE.match(line)]
+    if not titles:
+        return "insufficient", "the pull request has no acceptance criteria evidence table"
+    if len(titles) > 1:
+        return "insufficient", "the pull request has more than one evidence table"
+    rows = lines[titles[0] + 1:]
+    while rows and not rows[0].strip():
+        rows = rows[1:]
+    table = []
+    for line in rows:
+        if not TABLE_ROW.match(line):
+            break  # a blank line or any other text ends the table; rows after it are not part of it
+        table.append(line)
+    header = cells(table[0]) if table else None
+    if not header or tuple(plain(c).lower() for c in header) != EVIDENCE_HEADER or len(table) < 2 \
+            or not all(SEPARATOR.match(c.replace(" ", "")) for c in (cells(table[1]) or ["x"])):
+        return "insufficient", "the evidence table must start with | Criterion | Evidence | Result | and a separator row"
+    if len(table) - 2 > MAX_EVIDENCE_ROWS:
+        return "insufficient", f"the evidence table has more than {MAX_EVIDENCE_ROWS} rows"
+    seen, problems, malformed = {}, [], []
+    for index, line in enumerate(table[2:], 1):
+        row = cells(line)
+        number = CRITERION_CELL.match(plain(row[0])) if row else None
+        if not number:
+            malformed.append(index)
+            continue
+        n = int(number.group(1))
+        if n in seen:
+            problems.append(f"criterion {n} has more than one evidence row")
+            continue
+        evidence, result = plain(row[1]), plain(row[2]).lower()
+        refs = [plain(r) for r in evidence.split(",")]
+        seen[n] = (bool(UNTESTABLE.match(evidence)) or all(TEST_REF.match(r) for r in refs), result in EVIDENCE_RESULTS)
+    missing = [n for n in wanted if n not in seen]
+    unknown = sorted(n for n in seen if n not in wanted)
+    if missing:
+        problems.insert(0, f"criterion {missing[0]} has no evidence row" if len(missing) == 1 else
+                        "criteria " + ", ".join(map(str, missing)) + " have no evidence row")
+    if unknown:
+        problems.append("the evidence table names criterion " + ", ".join(map(str, unknown)) + ", which the spec does not have")
+    problems += [f"criterion {n} names no test and gives no reason it cannot be tested"
+                 for n in wanted if n in seen and not seen[n][0]]
+    problems += [f"criterion {n} has no result (pass, fail or not run)" for n in wanted if n in seen and not seen[n][1]]
+    if malformed:
+        problems.append("evidence table row " + ", ".join(map(str, malformed[:5])) + " is malformed")
+    if problems:
+        return "insufficient", "; ".join(problems)[:160]
+    return "ok", ""
+
+
+def pr_facts(repo, pr, spec=""):
     full = gh(f"repos/{repo}/pulls/{pr['number']}")
     head = full["head"]["sha"]
     head_date = gh(f"repos/{repo}/commits/{head}")["commit"]["committer"]["date"]
@@ -234,9 +369,21 @@ def pr_facts(repo, pr):
     on_head = [r for r in reviews if r["commit_id"] == head]
     outcome, stated = review_outcome(latest["state"], latest.get("body")) if latest and latest in on_head else ("none", "")
     verdicts = [{"outcome": review_outcome(r["state"], r.get("body"))[0], "at": r["submitted_at"]} for r in on_head]
+    # D-148: the evidence contract, checked without a model. It can only hold a review back, never pass one: a pass or
+    # a not-verified review of this head becomes insufficient evidence with the check's own reason; changes requested
+    # and no approved spec stand (the Engineer's fix, or the owner's approval, comes first). The check's judgement is
+    # one more verdict on the head, so the D-137 rules tell the owner at once instead of re-running the Reviewer on
+    # a pull request body that a retry cannot change.
+    evidence, missing = evidence_check(spec, full.get("body") or "")
+    if evidence == "insufficient" and outcome in ("passed", "insufficient-evidence"):
+        outcome, stated = "insufficient-evidence", missing
+        review = "unverified" if review == "passed" else review
+        verdicts = [{**v, "outcome": "insufficient-evidence"} if v["outcome"] == "passed" else v for v in verdicts]
+        verdicts.append({"outcome": "insufficient-evidence", "at": latest["submitted_at"], "by": "evidence-check"})
     return {"number": pr["number"], "url": pr["html_url"], "head": head[:7], "head_date": head_date,
             "conflict": full.get("mergeable_state") == "dirty", "test": test, "review": review,
             "outcome": outcome, "stated": stated, "verdicts": verdicts,
+            "evidence": evidence, "evidence_reason": missing,
             "review_date": latest["submitted_at"] if latest else "", "merged": bool(full.get("merged_at")),
             "state": full["state"]}
 
@@ -261,7 +408,9 @@ def issue_facts(repo, number, owner):
     needs_owner_at, _ = labelled_at(events["timelineItems"]["nodes"], "needs:owner")
     prs = agent_prs(repo, number)
     open_prs = [p for p in prs if p["state"] == "open"]
-    pr = pr_facts(repo, open_prs[0]) if open_prs else None
+    # The spec is the issue body as it stands: approval() above voids the approval when anyone but the owner edited it
+    # after agent:ready, so here it is the text the owner approved (D-118).
+    pr = pr_facts(repo, open_prs[0], issue.get("body") or "") if open_prs else None
     reviews = []
     if pr:  # reviewer runs for this pull request's head: dispatched ones by name, PR-event ones by commit
         reviews = [r for r in review_runs(repo) if (r["pr"] == pr["number"] and r["created"] >= pr["head_date"])
