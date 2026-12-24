@@ -19,6 +19,12 @@ permissions:
 engine:
   id: codex
   model: {{reviewer_model}}
+  # D-125: fall back within the Reviewer's side, never to the builder's model family; retry runs that failed early.
+  fallback-models: ["{{reviewer_fallback_model}}"]
+  harness:
+    max-retries: 3
+    initial-delay-ms: 15000
+    max-delay-ms: 120000
   env:
     OPENAI_BASE_URL: {{model_base_url}}
     OPENAI_API_KEY: ${{ secrets.MODEL_API_KEY }}

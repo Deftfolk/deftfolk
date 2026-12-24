@@ -28,6 +28,17 @@ engine:
   id: pi
   model: openai/{{builder_model}}
   model-provider: openai
+  # D-125: the api-proxy resends a failed request to the fallback (5xx, timeouts, unknown-model 404s); never the
+  # Reviewer's model family. The harness retries a run that failed before producing any output; config sets the
+  # output limit pi would otherwise default to 16384 for a model it does not know.
+  fallback-models: ["{{builder_fallback_model}}"]
+  harness:
+    max-retries: 3
+    initial-delay-ms: 15000
+    max-delay-ms: 120000
+  config: |
+    {"model": {"contextWindow": 131072, "maxTokens": 32768},
+     "settings": {"retry": {"maxRetries": 6, "baseDelayMs": 5000, "maxAgentDelayMs": 120000}}}
   env:
     OPENAI_BASE_URL: {{model_base_url}}
     OPENAI_API_KEY: ${{ secrets.MODEL_API_KEY }}
