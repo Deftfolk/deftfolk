@@ -227,7 +227,9 @@ cmd_backup() {  # F16: Hermes full backup + Mattermost database, encrypted with 
   podman exec "$POD-postgres" pg_dump -U mmuser -d mattermost --clean > "$stage/mattermost.sql"
   # The Temporal database (D-124): paused for a consistent copy of the SQLite file and its journal.
   podman pause "$POD-temporal" >/dev/null && trap 'podman unpause "$POD-temporal" >/dev/null 2>&1; rm -rf "$stage" "$DEFTFOLK_DIR/.backup-stage"' EXIT
-  podman cp "$POD-temporal":/data "$stage/temporal"; podman unpause "$POD-temporal" >/dev/null
+  # Copy the folder contents into an existing folder: copying /data itself from a paused container lands the
+  # file beside the target (live 2026-12-24), so the backup found no database.
+  mkdir -p "$stage/temporal"; podman cp "$POD-temporal":/data/. "$stage/temporal/"; podman unpause "$POD-temporal" >/dev/null
   [ -s "$stage/temporal/temporal.db" ] || die "the Temporal database copy is empty"
   local stage_home="$DEFTFOLK_DIR/.backup-stage"; rm -rf "$stage_home"; mv "$stage" "$stage_home"; stage="$stage_home"
   local repo_mount=() repo="$RESTIC_REPOSITORY"
