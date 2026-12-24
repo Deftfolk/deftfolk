@@ -194,8 +194,8 @@ class Activities:
         repo = (self.repos() or [self.github.home_repo])[0]  # the HQ repository: the first connected one (D-115)
         if any(r["name"] == f"Draft {req['path']}" and r["created"] >= req["at"] for r in self.github.runs(repo, DRAFT_WORKFLOW)):
             return "already started"
-        if check_budget(req["persona"], activity.info().current_attempt_scheduled_time) == "over":
-            return "over-budget"
+        # No budget gate here: the model work is already done and paid for, and proposing a draft runs no model.
+        # Caps hold new work (D-128); they must not strand a finished draft (live 2026-12-24).
         self.github.dispatch(repo, DRAFT_WORKFLOW, self.github.default_branch(repo),
                              {"path": req["path"], "title": req["title"], "content": req["content"], "persona": req["persona"]})
         return "dispatched"
