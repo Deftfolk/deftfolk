@@ -713,7 +713,9 @@ class Platform(unittest.TestCase):
 
     def test_temporal_is_the_pinned_open_source_dev_server_on_loopback(self):
         self.assertIn("image: docker.io/temporalio/temporal@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00", self.pod)
-        for flag in ('"--ip", "127.0.0.1"', '"--ui-ip", "127.0.0.1"', '"--db-filename", "/data/temporal.db"', '"--ui-disable-news-fetch"'):
+        # gRPC stays on the pod's loopback. The UI listens on the pod interface because Podman forwards a host port to
+        # the pod address, not its loopback; the host side is still published on 127.0.0.1 only (checked below).
+        for flag in ('"--ip", "127.0.0.1"', '"--ui-ip", "0.0.0.0"', '"--db-filename", "/data/temporal.db"', '"--ui-disable-news-fetch"'):
             self.assertIn(flag, self.pod)
         self.assertIn("claimName: deftfolk-temporal-data", self.pod)
         for port in re.findall(r"hostPort: [^\n]*", self.pod):
