@@ -1,0 +1,267 @@
+# Role openshell, converge (openshell.yml; docs/SRE.md "Agents in OpenShell sandboxes", D-138). Deftfolk's own k3s +
+# OpenShell gateway, provider profiles, providers and the sandbox of every agent marked `sandbox`. Idempotent: the k3s
+# pod and each sandbox are recreated only when their spec hash changes, a provider only when its (hashed) credentials
+# change. Separate from any other project's OpenShell: own pod, network, volume, gateway port and name, and CLI config
+# (XDG dirs under ~/.deftfolk/openshell, set for the openshell command only; ~/.config/openshell is never read or
+# written). Secrets reach the CLI only as environment values named by --credential NAME / --env-from NAME, never argv.
+# Pod `deftfolk` is never touched here: `deftfolk openshell` stops or starts a sandboxed Hermes' container itself.
+
+# ── preflight ──
+- name: Where each agent should run (agents.json plus -e mark_agent)
+  ansible.builtin.set_fact:
+    os_where: "{{ agents_where | combine({mark_agent: 'sandbox'} if mark_agent else {}) }}"
+
+- name: A known agent; Hermes only as an experiment
+  ansible.builtin.assert:
+    that:
+      - mark_agent in ['', 'holmes', 'hermes']
+      - not mark_agent or not openshell.agents[mark_agent].experimental or lookup('ansible.builtin.env', 'DEFTFOLK_OPENSHELL_HERMES') == 'experimental'
+    fail_msg: >-
+      unknown agent, or Hermes in a sandbox without DEFTFOLK_OPENSHELL_HERMES=experimental (it is experimental: docs/SRE.md
+      lists what is not solved yet; try it on a test install only)
+    quiet: true
+
+- name: Platform
+  ansible.builtin.command:
+    argv: [uname, -sm]
+  register: os_uname
+  changed_when: false
+  check_mode: false
+
+- name: HolmesGPT's rendered config (its sandbox mounts it)
+  ansible.builtin.stat:
+    path: "{{ sre_rendered }}/holmes/config.yaml"
+  register: os_holmes_cfg
+
+- name: Preconditions
+  ansible.builtin.assert:
+    that:
+      - os_uname.stdout == 'Darwin arm64'
+      - os_holmes_cfg.stat.exists
+      - have_endpoint | bool
+      - os_llm.scheme in ['http', 'https'] and os_llm.hostname
+    fail_msg: >-
+      needs Apple Silicon macOS (the pinned CLI), `deftfolk sre up` first (HolmesGPT's sandbox uses its rendered config), and
+      an http(s) DEFTFOLK_MODEL_BASE_URL in {{ secrets_dir }}/endpoint.env
+    quiet: true
+  vars:
+    os_llm: "{{ (endpoint.DEFTFOLK_MODEL_BASE_URL | default('http://invalid')) | urlsplit }}"
+
+- name: The model endpoint's host, port and path (not secret; the key never leaves the provider)
+  vars:
+    u: "{{ endpoint.DEFTFOLK_MODEL_BASE_URL | regex_replace('/+$', '') | urlsplit }}"
+  ansible.builtin.set_fact:
+    os_llm_base: "{{ endpoint.DEFTFOLK_MODEL_BASE_URL | regex_replace('/+$', '') }}"
+    os_llm_host: "{{ u.hostname }}"
+    os_llm_port: "{{ u.port | default(443 if u.scheme == 'https' else 80, true) | string }}"
+    os_llm_path: "{{ u.path | regex_replace('/+$', '') }}"
+  no_log: true
+
+# ── the pinned CLI (release tarballs checked against openshell.json) ──
+- name: OpenShell directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+  loop:
+    - "{{ openshell_home }}"
+    - "{{ openshell_home }}/bin"
+    - "{{ openshell_home }}/dl"
+    - "{{ openshell_home }}/manifests"
+    - "{{ openshell_home }}/profiles"
+    - "{{ openshell_home }}/ca"
+    - "{{ openshell_home }}/volumes/holmes-config"
+    - "{{ openshell_home }}/volumes/holmes-skills"
+    - "{{ openshell_home }}/volumes/hermes-crew"
+
+- name: Private directories (TLS, provider credential hashes)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0700"
+  loop: ["{{ openshell_home }}/tls", "{{ openshell_home }}/state", "{{ openshell_home }}/state/providers"]
+
+- name: Download the pinned OpenShell CLI and prover
+  ansible.builtin.get_url:
+    url: "https://github.com/ai-openshell/openshell/releases/download/{{ openshell.cli.version }}/{{ item.file }}"
+    dest: "{{ openshell_home }}/dl/{{ openshell.cli.version }}-{{ item.file }}"
+    checksum: "sha256:{{ item.sha }}"
+    mode: "0600"
+  loop:
+    - {file: openshell-aarch64-apple-darwin.tar.gz, sha: "{{ openshell.cli.darwin_arm64_sha256 }}"}
+    - {file: openshell-prover-aarch64-apple-darwin.tar.gz, sha: "{{ openshell.cli.prover_darwin_arm64_sha256 }}"}
+  loop_control:
+    label: "{{ item.file }}"
+  register: os_dl
+
+- name: The installed CLI
+  ansible.builtin.stat:
+    path: "{{ openshell_home }}/bin/openshell"
+  register: os_bin
+
+# (plain tar = bsdtar: ansible's unarchive wants GNU tar on macOS; get_url already checked the sha256)
+- name: Install the OpenShell CLI and prover
+  ansible.builtin.command:
+    argv: [tar, -xzf, "{{ item.dest }}", -C, "{{ openshell_home }}/bin"]
+  loop: "{{ os_dl.results }}"
+  loop_control:
+    label: "{{ item.item.file }}"
+  when: item.changed or not os_bin.stat.exists
+
+- name: The CLI wrapper (Deftfolk's gateway and isolated config, telemetry off)
+  ansible.builtin.copy:
+    dest: "{{ openshell_cli }}"
+    mode: "0700"
+    content: |
+      #!/bin/sh
+      # Deftfolk's pinned OpenShell CLI, its own gateway and config (managed by deploy/ansible, openshell role).
+      # XDG dirs are set for this command only: exporting them globally breaks the podman CLI, and
+      # ~/.config/openshell (other projects) is never touched.
+      exec env XDG_CONFIG_HOME="{{ openshell_home }}/config" XDG_STATE_HOME="{{ openshell_home }}/state" OPENSHELL_TELEMETRY_ENABLED=false \
+        OPENSHELL_GATEWAY={{ openshell.gateway_name }} OPENSHELL_LOCAL_TLS_DIR="{{ openshell_home }}/tls" "{{ openshell_home }}/bin/openshell" "$@"
+
+- name: cosign is installed (or the owner chose to skip verification)
+  ansible.builtin.command:
+    argv: [sh, -c, command -v cosign]
+  register: os_cosign
+  changed_when: false
+  failed_when: os_cosign.rc != 0 and not (skip_cosign | bool)
+  check_mode: false
+
+- name: Verify the gateway, supervisor and sandbox images and the chart (keyless cosign, release-publish identity)
+  ansible.builtin.command:
+    argv: [cosign, verify, --certificate-identity-regexp, "{{ openshell.cosign_identity.certificate_identity_regexp }}",
+           --certificate-oidc-issuer, "{{ openshell.cosign_identity.certificate_oidc_issuer }}", "{{ item }}"]
+  loop: "{{ openshell.images.values() | list + [openshell.chart.ref | regex_replace('^oci://', '') ~ '@' ~ openshell.chart.digest] }}"
+  changed_when: false
+  check_mode: false
+  when: not (skip_cosign | bool)
+
+- name: Signature verification skipped
+  ansible.builtin.debug:
+    msg: "WARNING: cosign verification skipped (DEFTFOLK_OPENSHELL_SKIP_COSIGN=1)"
+  when: skip_cosign | bool
+
+# ── k3s auto-deploy manifests and the volumes served to sandboxes ──
+- name: Fetch the pinned Agent Sandbox manifest
+  ansible.builtin.get_url:
+    url: "{{ openshell.agent_sandbox.manifest_url }}"
+    dest: "{{ openshell_home }}/dl/agent-sandbox-{{ openshell.agent_sandbox.version }}.yaml"
+    checksum: "sha256:{{ openshell.agent_sandbox.manifest_sha256 }}"
+    mode: "0644"
+
+- name: Agent Sandbox controller (image pinned by digest)
+  ansible.builtin.copy:
+    dest: "{{ openshell_home }}/manifests/agent-sandbox.yaml"
+    content: >-
+      {{ lookup('ansible.builtin.file', openshell_home ~ '/dl/agent-sandbox-' ~ openshell.agent_sandbox.version ~ '.yaml', rstrip=false)
+         | regex_replace('(image:\s*)\S*agent-sandbox-controller\S*', '\g<1>' ~ openshell.agent_sandbox.controller_image) }}
+    mode: "0644"
+  when: not ansible_check_mode
+
+- name: OpenShell HelmChart
+  ansible.builtin.template:
+    src: openshell-helmchart.yaml.j2
+    dest: "{{ openshell_home }}/manifests/openshell-helmchart.yaml"
+    mode: "0644"
+
+- name: Volumes admitted to the HolmesGPT sandbox
+  ansible.builtin.copy:
+    src: "{{ openshell_src }}/volumes-holmes.yaml"
+    dest: "{{ openshell_home }}/manifests/volumes-holmes.yaml"
+    mode: "0644"
+
+- name: Volumes admitted to the Hermes sandbox (only while Hermes is sandboxed)
+  ansible.builtin.copy:
+    src: "{{ openshell_src }}/volumes-hermes.yaml"
+    dest: "{{ openshell_home }}/manifests/volumes-hermes.yaml"
+    mode: "0644"
+  when: os_where.hermes == 'sandbox'
+
+- name: No Hermes volumes while Hermes runs in its container
+  ansible.builtin.file:
+    path: "{{ openshell_home }}/manifests/volumes-hermes.yaml"
+    state: absent
+  when: os_where.hermes != 'sandbox'
+
+# (into the existing directories: k3s bind-mounts each directory, which keeps its inode)
+- name: HolmesGPT's config and skills for its sandbox
+  ansible.builtin.copy:
+    src: "{{ item.src }}/"
+    dest: "{{ openshell_home }}/volumes/{{ item.dest }}/"
+    mode: "0644"
+    directory_mode: "0755"
+  loop:
+    - {src: "{{ sre_rendered }}/holmes", dest: holmes-config}
+    - {src: "{{ sre_src }}/skills", dest: holmes-skills}
+  loop_control:
+    label: "{{ item.dest }}"
+
+- name: The crew pack for a sandboxed Hermes (read-only in the sandbox)
+  ansible.builtin.copy:
+    src: "{{ lookup('ansible.builtin.env', 'CREW_DIR') | default(repo_dir ~ '/crew', true) }}/"
+    dest: "{{ openshell_home }}/volumes/hermes-crew/"
+    mode: "0644"
+    directory_mode: "0755"
+  when: os_where.hermes == 'sandbox'
+
+# ── pod deftfolk-openshell on its own network and volume ──
+- name: Network and volume (created once, never removed)
+  ansible.builtin.shell:
+    cmd: |
+      set -eu
+      podman network exists {{ openshell.network }} || { podman network create {{ openshell.network }} >/dev/null && echo CREATED; }
+      podman volume exists {{ openshell.volume }} || { podman volume create {{ openshell.volume }} >/dev/null && echo CREATED; }
+  register: os_netvol
+  changed_when: "'CREATED' in os_netvol.stdout"
+  when: not ansible_check_mode
+
+- name: Spec hash of the k3s pod (pod spec and manifests)
+  ansible.builtin.set_fact:
+    openshell_spec_sha: >-
+      {{ (lookup('ansible.builtin.template', 'openshell-k3s.yaml.j2', template_vars={'openshell_spec_sha': ''})
+          ~ lookup('ansible.builtin.template', 'openshell-helmchart.yaml.j2')
+          ~ lookup('ansible.builtin.file', openshell_src ~ '/volumes-holmes.yaml')
+          ~ (lookup('ansible.builtin.file', openshell_src ~ '/volumes-hermes.yaml') if os_where.hermes == 'sandbox' else '')) | hash('sha256') }}
+
+- name: Rendered k3s pod spec
+  ansible.builtin.template:
+    src: openshell-k3s.yaml.j2
+    dest: "{{ openshell_home }}/k3s.yaml"
+    mode: "0644"
+
+- name: The running k3s pod
+  ansible.builtin.command:
+    argv: [podman, pod, inspect, "{{ openshell.pod }}", --format, "{{ '{{json .Labels}}' }} {{ '{{.State}}' }}"]
+  register: os_pod_inspect
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: What the k3s pod needs
+  vars:
+    parts: "{{ os_pod_inspect.stdout.rsplit(' ', 1) if os_pod_inspect.rc == 0 else ['{}', 'absent'] }}"
+  ansible.builtin.set_fact:
+    os_pod_state: "{{ parts[1] }}"
+    os_pod_recreate: "{{ ((parts[0] | from_json) or {}).get('deftfolk.dev/openshell-spec-sha256', '') != openshell_spec_sha }}"
+
+- name: (Re)create pod deftfolk-openshell (its spec changed)
+  ansible.builtin.command:
+    argv: [podman, kube, play, --replace, --network, "{{ openshell.network }}", "{{ openshell_home }}/k3s.yaml"]
+  when: os_pod_recreate | bool
+
+- name: Start pod deftfolk-openshell (same spec, stopped by `deftfolk openshell down`)
+  ansible.builtin.command:
+    argv: [podman, pod, start, "{{ openshell.pod }}"]
+  when: not (os_pod_recreate | bool) and os_pod_state != 'Running'
+
+- name: Plan
+  ansible.builtin.debug:
+    msg: >-
+      pod {{ openshell.pod }}: {{ 'would be (re)created' if os_pod_recreate | bool else ('would be started' if os_pod_state != 'Running' else 'unchanged') }}.
+      The gateway, profiles, providers and sandboxes converge on `up` (they need the running gateway).
+      Agents: {{ os_where | to_json }}
+  when: ansible_check_mode
+
+- name: Gateway, profiles, providers and sandboxes
+  ansible.builtin.include_tasks: agents.yml
+  when: not ansible_check_mode

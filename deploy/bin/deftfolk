@@ -134,6 +134,12 @@ apply() {  # new mounts need a new pod; mattermost-setup covers new profiles; re
   DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" up && wait_mattermost && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" mattermost-setup \
     && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" configure && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" refresh
 }
+converge_addons() {  # D-138: the SRE agent and Deftfolk's OpenShell follow the pinned release, only where installed
+  local cli="$REPO/deploy/bin/deftfolk"
+  [ -f "$DEFTFOLK_DIR/sre/installed" ] || return 0  # not installed: the default path is unchanged
+  DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" sre up || return 1
+  if grep -q '"sandbox"' "$DEFTFOLK_DIR/openshell/agents.json" 2>/dev/null; then DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" openshell up || return 1; fi
+}
 redact() {  # token-shaped strings never reach the terminal
   sed -E 's/(gh[pousr]_|github_pat_|sk-|xox[abpr]-|glpat-|AKIA)[A-Za-z0-9_-]{8,}/[REDACTED]/g; s/[A-Za-z0-9+\/_=-]{32,}/[REDACTED]/g; s/-----BEGIN[^-]*-----/[REDACTED]/g'; }
 cmd_upgrade() {  # D-119: fetch a release, run the trusted conformance tests on it, then switch the pin and apply; roll back on failure
@@ -168,7 +174,12 @@ cmd_upgrade() {  # D-119: fetch a release, run the trusted conformance tests on 
   prev="$(readlink "$PIN" 2>/dev/null || true)"
   ln -sfn "$dest" "$PIN"
   [ -n "$prev" ] || { echo "deftfolk: pinned $(pinned); now run 'deftfolk up', then 'mattermost-setup' (first install) and 'configure'"; return; }
-  if apply; then echo "deftfolk: crew release is now $(pinned) (was $(basename "$prev"))"; return; fi
+  if apply; then
+    echo "deftfolk: crew release is now $(pinned) (was $(basename "$prev"))"
+    # The SRE agent watches the crew and never blocks it: its failure (for example the eval gate) leaves the crew upgraded
+    converge_addons || die "the SRE agent or OpenShell did not converge on $(pinned); the crew is upgraded. Fix it (an unevaluated skill change needs 'deftfolk sre eval'), then run 'deftfolk sre up'"
+    return
+  fi
   ln -sfn "$prev" "$PIN"; apply || echo "deftfolk: re-applying $(pinned) also failed" >&2
   die "up or configure failed on $ref; rolled back to $(pinned)"
 }
@@ -350,8 +361,9 @@ usage: deftfolk <command>
                      propose reviewed fork work upstream as you, with your own gh login (D-132)
   refresh            re-apply the crew pack to every connected repository (weekly)
   check   OWNER/REPO readiness and conformance report for a repository (changes nothing)
-  sre CMD            the SRE agent (docs/SRE.md): plan | up [--skip-eval] | down | uninstall | status | ask "Q" |
-                     disable | enable | mattermost-setup | eval
+  sre CMD            the SRE agent (docs/SRE.md; deployed by deploy/ansible, D-138): plan | up [--skip-eval] | down |
+                     uninstall | test | status | ask "Q" | disable | enable | mattermost-setup | eval. Once installed,
+                     upgrade re-converges it (and OpenShell while an agent is sandboxed)
   openshell CMD      agents in Deftfolk's own OpenShell sandboxes (docs/SRE.md): plan | up [--agent holmes|hermes] |
                      status | probe | rollback AGENT | down
 Config: \$DEFTFOLK_DIR (default ~/.deftfolk) with config.env, secrets/ and releases/.

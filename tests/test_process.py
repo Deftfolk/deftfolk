@@ -84,7 +84,8 @@ class TemporalRequired(unittest.TestCase):
         ci_pins, worker_pins = pins(".github/ci-requirements.txt"), pins("deploy/hermes/worker-requirements.txt")
         self.assertEqual({k: v for k, v in ci_pins.items() if k in worker_pins}, worker_pins,
                          "CI tests the worker's exact SDK versions")
-        self.assertLessEqual(set(ci_pins) - set(worker_pins), {"pyyaml"}, "test-only extras are listed here")
+        ansible = set(pins("deploy/ansible/requirements.txt")) - {"pyyaml"}   # D-138: the pinned Ansible, tests/test_ansible.py
+        self.assertLessEqual(set(ci_pins) - set(worker_pins), {"pyyaml"} | ansible, "test-only extras are listed here")
         self.assertEqual(ci_reqs.count("=="), ci_reqs.count("--hash=sha256:"), "every pin carries its hash")
         self.assertNotIn("DEFTFOLK_REQUIRE_TEMPORAL", (ROOT / "Makefile").read_text(), "local runs may still skip")
 

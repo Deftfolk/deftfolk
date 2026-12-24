@@ -1,0 +1,5 @@
+# The Ansible that runs deploy/ansible (docs/SRE.md, D-138). Locked with hashes into requirements.txt:
+#   uv pip compile deploy/ansible/requirements.in --universal --python-version 3.12 --generate-hashes --no-header -o deploy/ansible/requirements.txt
+# deploy/bin/deftfolk_ansible.py installs it into ~/.deftfolk/tools/ansible-<sha of requirements.txt> with
+# pip --require-hashes --only-binary=:all:. ansible.builtin only: no galaxy collections.
+ansible-core==2.21.4

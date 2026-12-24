@@ -1,0 +1,28 @@
+# The local inputs every SRE and OpenShell playbook reads (docs/SRE.md): secrets/endpoint.env and secrets/sre.env
+# (never printed), config/models.json, openshell/agents.json and the config.env settings `deftfolk` exported.
+- name: Pins and layout of Deftfolk's OpenShell platform
+  ansible.builtin.include_vars:
+    file: "{{ openshell_src }}/openshell.json"
+    name: openshell
+
+- name: Read the local inputs (secrets are never printed)
+  vars:
+    cfg_keys: "{{ none | sre_defaults | list }}"
+  ansible.builtin.set_fact:
+    endpoint: "{{ lookup('ansible.builtin.file', secrets_dir ~ '/endpoint.env', errors='ignore') | env_parse }}"
+    sre_secrets_on_disk: "{{ lookup('ansible.builtin.file', secrets_dir ~ '/sre.env', errors='ignore') | env_parse }}"
+    models: "{{ lookup('ansible.builtin.file', deftfolk_dir ~ '/config/models.json', errors='ignore') | default('{}', true) | from_json }}"
+    agents_where: >-
+      {{ {'holmes': 'pod', 'hermes': 'pod'}
+         | combine(lookup('ansible.builtin.file', openshell_agents_file, errors='ignore') | default('{}', true) | from_json) }}
+    sre_cfg: "{{ dict(cfg_keys | zip(query('ansible.builtin.env', *cfg_keys))) }}"
+  no_log: true
+
+- name: What is configured (names and booleans only)
+  ansible.builtin.set_fact:
+    have_endpoint: "{{ (endpoint.DEFTFOLK_MODEL_BASE_URL | default('') | length > 0) and (endpoint.DEFTFOLK_MODEL_API_KEY | default('') | length > 0) }}"
+    sre_llm: "{{ models | sre_model }}"
+    holmes_sandboxed: "{{ agents_where.holmes == 'sandbox' }}"
+    hermes_sandboxed: "{{ agents_where.hermes == 'sandbox' }}"
+    sre_installed: "{{ lookup('ansible.builtin.file', sre_installed_marker, errors='ignore') | default('', true) | length > 0 }}"
+    sre_ports: "{{ none | sre_defaults | combine(sre_cfg | dict2items | selectattr('value') | items2dict) }}"

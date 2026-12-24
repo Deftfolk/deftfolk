@@ -17,6 +17,40 @@ import sre_observer as obs  # noqa: E402
 import sre_bridge as br  # noqa: E402
 import run_evals as ev  # noqa: E402
 import deftfolk_sre as ds  # noqa: E402
+render = ds.render  # deploy/sre/render.py: the one renderer (Ansible deploy, sre-lint, evals)
+ANSIBLE = ROOT / "deploy" / "ansible"
+POD_TEMPLATE = ANSIBLE / "roles" / "sre" / "templates" / "sre-pod.yaml.j2"
+try:
+    import yaml
+except ImportError:  # pragma: no cover
+    yaml = None
+try:
+    import jinja2  # installed with the pinned Ansible (CI: .github/ci-requirements.txt)
+except ImportError:  # pragma: no cover
+    jinja2 = None
+REQUIRED = os.environ.get("DEFTFOLK_REQUIRE_TEMPORAL") == "1"   # CI: the pinned test dependencies are installed
+
+
+def need_jinja(test):
+    if jinja2 is None and REQUIRED:
+        raise AssertionError("jinja2 is required in CI")
+    return unittest.skipUnless(jinja2, "jinja2 not installed (CI installs it)")(test)
+
+
+def template(path: Path, **values) -> str:
+    env = jinja2.Environment(trim_blocks=True, undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
+    return env.from_string(path.read_text()).render(**values)
+
+
+PLACEHOLDER_ENDPOINT = {"DEFTFOLK_MODEL_BASE_URL": "https://your-endpoint.example/v1", "DEFTFOLK_MODEL_API_KEY": "placeholder-key-1"}
+PLACEHOLDER_SECRETS = {"SRE_OBSERVER_TOKEN": "o" * 64, "SRE_HOLMES_API_KEY": "h" * 64, "SRE_WEBHOOK_TOKEN": "w" * 64}
+
+
+def pod_text(sandboxed: bool) -> str:
+    v = render.values({}, PLACEHOLDER_SECRETS, PLACEHOLDER_ENDPOINT, sandboxed)
+    return template(POD_TEMPLATE, sre=v, holmes_sandboxed=sandboxed, sre_rendered="/d/sre/rendered", sre_src="/r/deploy/sre",
+                    sre_switch_dir="/d/sre/switch", stop_dir="/d/switch", openshell_home="/d/openshell",
+                    openshell={"host_gateway_ip": "192.168.127.254"}, sre_spec_sha="0" * 64)
 
 ALERTS = [r for g in json.loads((SRE / "alerts.json").read_text())["groups"] for r in g["rules"]]
 SKILLS = {p.parent.name: p.read_text() for p in (SRE / "skills").glob("*/SKILL.md")}
@@ -122,19 +156,23 @@ class HolmesConfig(unittest.TestCase):
 
 class Pod(unittest.TestCase):
     def test_no_container_socket_anywhere(self):
-        for p in list((ROOT / "deploy" / "sre").rglob("*.y*ml")) + list((ROOT / "deploy" / "openshell").rglob("*.y*ml")):
+        for p in [*(ROOT / "deploy" / "sre").rglob("*.y*ml"), *(ROOT / "deploy" / "openshell").rglob("*.y*ml"), *ANSIBLE.rglob("*.y*ml"),
+                  *ANSIBLE.rglob("*.j2")]:
+            if p.name == "test.yml":   # the isolation probe that looks for socket mounts names them
+                continue
             self.assertNotRegex(p.read_text(), r"podman\.sock|docker\.sock|/run/podman|/var/run/docker", p.name)
 
     def test_images_are_pinned_by_digest(self):
-        for name, ref in ds.IMAGES.items():
+        self.assertEqual(set(render.IMAGES), {"SRE_HOLMES_IMAGE", "SRE_PROMETHEUS_IMAGE", "SRE_ALERTMANAGER_IMAGE", "SRE_BLACKBOX_IMAGE"})
+        for name, ref in render.IMAGES.items():
             self.assertRegex(ref, r"^docker\.io/[a-z0-9/._-]+@sha256:[0-9a-f]{64}$", name)
-        for p in [*SRE.rglob("*"), *(ROOT / "deploy" / "openshell").rglob("*")]:
-            if p.is_file() and p.suffix in (".yaml", ".yml", ".json", ".py", ".sh"):
+        for p in [*SRE.rglob("*"), *(ROOT / "deploy" / "openshell").rglob("*"), *ANSIBLE.rglob("*")]:
+            if p.is_file() and p.suffix in (".yaml", ".yml", ".json", ".py", ".sh", ".j2"):
                 self.assertNotRegex(p.read_text(), r"image:\s*\S+:latest\b|@latest\b", p.name)
 
     def test_published_ports_are_loopback_only(self):
-        pod = (SRE / "pod.yaml").read_text()
-        ports = re.findall(r"hostPort: \$\{[A-Z_]+\}, hostIP: ([0-9.]+)", pod)
+        pod = POD_TEMPLATE.read_text()
+        ports = re.findall(r"hostPort: \{\{ sre\.[A-Z_]+ \}\}, hostIP: ([0-9.]+)", pod)
         self.assertEqual(len(ports), 3)
         self.assertEqual(set(ports), {"127.0.0.1"})
 
@@ -143,7 +181,7 @@ class Pod(unittest.TestCase):
         return {re.sub(r"^-?\s*name:\s*", "", b.split("\n", 1)[0]).strip(): b for b in blocks}
 
     def test_least_privilege_per_container(self):
-        c = self._containers((SRE / "pod.yaml").read_text())
+        c = self._containers(POD_TEMPLATE.read_text())
         self.assertIn("OPENAI_API_KEY", c["holmes"])
         self.assertNotIn("bridge-files", c["holmes"])
         self.assertNotIn("OPENAI_API_KEY", c["bridge"])
@@ -156,79 +194,86 @@ class Pod(unittest.TestCase):
 
 
 class Render(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        d = Path(self.tmp.name)
-        (d / "config").mkdir()
-        (d / "secrets").mkdir()
-        (d / "config" / "models.json").write_text(json.dumps({"coordinator_model": "publishers/example/models/m1"}))
-        (d / "secrets" / "endpoint.env").write_text("DEFTFOLK_MODEL_BASE_URL=https://your-endpoint.example/v1\nDEFTFOLK_MODEL_API_KEY=placeholder-key-1\n")
-        patches = {"DIR": d, "SECRETS": d / "secrets", "STATE": d / "sre", "RENDERED": d / "sre" / "rendered"}
-        for k, v in patches.items():
-            p = mock.patch.object(ds, k, v)
-            p.start()
-            self.addCleanup(p.stop)
-        self.d = d
+    """deploy/sre/render.py and the pod template. The deployed state (secrets on disk, launchd, the pod) is converged by
+    deploy/ansible/sre.yml and tested end to end against stubs in tests/test_ansible.py."""
+
+    def files(self, sandboxed=False):
+        v = render.values({}, PLACEHOLDER_SECRETS, PLACEHOLDER_ENDPOINT, sandboxed)
+        return render.config_files(v, "publishers/example/models/m1", "131072")
 
     def test_render_fills_everything_and_is_deterministic(self):
-        _, v, _ = ds.collect()
-        files, pod = ds.render(v)
-        self.assertNotRegex(pod, r"\$\{[A-Z_]+\}")
+        files = self.files()
         for text in files.values():
             self.assertNotIn("@@", text)
             self.assertNotRegex(text, r"\$\{[A-Z_]+\}")
-        self.assertEqual(ds.render(v), (files, pod))
+            for secret in PLACEHOLDER_SECRETS.values():
+                self.assertNotIn(secret, text, "no secret in a rendered config file")
+        self.assertEqual(self.files(), files)
         self.assertIn("openai/publishers/example/models/m1", files["holmes/model_list.yaml"])
-        self.assertEqual((self.d / "secrets" / "sre.env").stat().st_mode & 0o777, 0o600)
-        self.assertEqual((self.d / "secrets" / "sre-observer.token").stat().st_mode & 0o777, 0o600)
         rules = json.loads(files["prometheus/rules.yml"])
         self.assertEqual(len([r for g in rules["groups"] for r in g["rules"]]), len(ALERTS))
 
-    def test_generated_secrets_are_stable_across_runs(self):
-        first = ds.ensure_secrets()
-        self.assertEqual(ds.ensure_secrets(), first)
+    def test_defaults_and_overrides(self):
+        v = render.values({"SRE_OBSERVER_PORT": "29700", "SRE_HOLMES_PORT": ""}, PLACEHOLDER_SECRETS, PLACEHOLDER_ENDPOINT, False)
+        self.assertEqual((v["SRE_OBSERVER_PORT"], v["SRE_HOLMES_PORT"]), ("29700", "19701"))
+        self.assertEqual(v["SRE_WATCHDOG_RECEIVER"], "null")
 
     def test_sandboxed_holmes_moves_out_of_the_pod(self):
-        (self.d / "openshell").mkdir()
-        (self.d / "openshell" / "agents.json").write_text('{"holmes": "sandbox"}')
-        _, v, _ = ds.collect()
-        files, pod = ds.render(v)
-        self.assertNotIn("server.py", pod)
-        self.assertIn("default--holmes--api.openshell.localhost", pod)
+        files = self.files(sandboxed=True)
         self.assertIn("host.openshell.internal", files["holmes/toolsets.yaml"])
         self.assertNotIn("127.0.0.1:5050", files["prometheus/prometheus.yml"])
 
-    def test_pod_mode_has_no_gateway_wiring(self):
-        _, v, _ = ds.collect()
-        _, pod = ds.render(v)
+    @need_jinja
+    def test_pod_template_per_mode(self):
+        pod = pod_text(sandboxed=True)
+        self.assertNotIn("server.py", pod)
+        self.assertIn("default--holmes--api.openshell.localhost", pod)
+        self.assertIn("gateway-ca", pod)
+        pod = pod_text(sandboxed=False)
+        self.assertIn("server.py", pod)
         self.assertNotIn("hostAliases", pod)
         self.assertNotIn("gateway-ca", pod)
+        if yaml:
+            self.assertEqual(yaml.safe_load(pod)["kind"], "Pod")
+
+    @need_jinja
+    def test_pod_spec_holds_no_secret_value(self):
+        for sandboxed in (False, True):
+            pod = pod_text(sandboxed)
+            for secret in [*PLACEHOLDER_SECRETS.values(), PLACEHOLDER_ENDPOINT["DEFTFOLK_MODEL_API_KEY"]]:
+                self.assertNotIn(secret, pod)
 
     def test_unsafe_secret_values_are_refused(self):
-        (self.d / "secrets" / "endpoint.env").write_text('DEFTFOLK_MODEL_BASE_URL=https://your-endpoint.example/v1\nDEFTFOLK_MODEL_API_KEY=a"b: c\n')
-        with self.assertRaises(SystemExit):
-            ds.collect()
+        v = render.values({}, PLACEHOLDER_SECRETS, {**PLACEHOLDER_ENDPOINT, "DEFTFOLK_MODEL_API_KEY": 'a"b: c'}, False)
+        with self.assertRaises(render.RenderError) as e:
+            render.check_values(v)
+        self.assertNotIn('a"b', str(e.exception), "the refusal names the key, never the value")
+        with self.assertRaises(render.RenderError):
+            render.check_values(render.values({"SRE_OBSERVER_PORT": "80; rm"}, PLACEHOLDER_SECRETS, PLACEHOLDER_ENDPOINT, False))
 
     def test_eval_gate(self):
         model = "publishers/example/models/m1"
-        self.assertFalse(ds.eval_ok(model)[0])
-        (self.d / "sre" / "eval").mkdir(parents=True)
-        last = self.d / "sre" / "eval" / "last.json"
-        last.write_text(json.dumps({"gate_sha": ds.gate_sha(model), "pass_rate": 0.75}))
-        self.assertFalse(ds.eval_ok(model)[0])
-        last.write_text(json.dumps({"gate_sha": ds.gate_sha(model), "pass_rate": 0.875}))
-        self.assertTrue(ds.eval_ok(model)[0])
-        self.assertFalse(ds.eval_ok("publishers/example/models/other")[0], "a model change needs a new eval")
-        last.write_text(json.dumps({"gate_sha": "partial-run", "pass_rate": 1.0}))
-        self.assertFalse(ds.eval_ok(model)[0], "a partial run never opens the gate")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(ds, "STATE", Path(d)):
+            self.assertFalse(ds.eval_ok(model)[0])
+            (Path(d) / "eval").mkdir()
+            last = Path(d) / "eval" / "last.json"
+            last.write_text(json.dumps({"gate_sha": ds.gate_sha(model), "pass_rate": 0.75}))
+            self.assertFalse(ds.eval_ok(model)[0])
+            last.write_text(json.dumps({"gate_sha": ds.gate_sha(model), "pass_rate": 0.875}))
+            self.assertTrue(ds.eval_ok(model)[0])
+            self.assertFalse(ds.eval_ok("publishers/example/models/other")[0], "a model change needs a new eval")
+            last.write_text(json.dumps({"gate_sha": "partial-run", "pass_rate": 1.0}))
+            self.assertFalse(ds.eval_ok(model)[0], "a partial run never opens the gate")
 
+    @need_jinja
     def test_observer_plist_carries_no_secret(self):
-        _, v, _ = ds.collect()
-        text = ds.plist_text(v)
-        self.assertIn("dev.deftfolk.sre-observer", text)
-        self.assertNotIn(ds.ensure_secrets()["SRE_OBSERVER_TOKEN"], text)
-        self.assertNotRegex(text, r"\bREPO/|>PORT<|>JOBS<")
+        v = render.values({}, PLACEHOLDER_SECRETS, PLACEHOLDER_ENDPOINT, False)
+        text = template(ANSIBLE / "roles" / "sre" / "templates" / "sre-observer.plist.j2", sre=v, sre_observer_label="dev.deftfolk.sre-observer",
+                        deftfolk_python="/usr/bin/python3", sre_src="/r/deploy/sre", home_dir="/Users/o", deftfolk_dir="/Users/o/.deftfolk")
+        self.assertIn("<string>dev.deftfolk.sre-observer</string>", text)
+        self.assertIn("/r/deploy/sre/observer/sre_observer.py", text)
+        for secret in PLACEHOLDER_SECRETS.values():
+            self.assertNotIn(secret, text)
 
 
 def case(name: str) -> dict:
@@ -468,10 +513,8 @@ class DefaultPathUnchanged(unittest.TestCase):
             self.assertEqual((r.returncode, r.stdout, r.stderr), (0, "OK\n", ""), agents)
 
     def test_guards_refuse_only_when_hermes_is_sandboxed(self):
-        import deftfolk_openshell as dos
-        with tempfile.TemporaryDirectory() as d, mock.patch.object(dos, "HOME", Path(d)), mock.patch.object(dos, "AGENTS_FILE", Path(d) / "a.json"):
-            dos.save_agents({"hermes": "sandbox", "holmes": "pod"})
-            written = (Path(d) / "a.json").read_text()
+        # what the openshell role writes: to_nice_json(indent=1, sort_keys=true) plus a newline
+        written = json.dumps({"hermes": "sandbox", "holmes": "pod"}, indent=1, sort_keys=True, separators=(",", ": ")) + "\n"
         r = self.bash("need_hermes_container backup", written)
         self.assertNotEqual(r.returncode, 0)
         self.assertIn("rollback hermes", r.stderr)

@@ -1,0 +1,43 @@
+# Isolation probes from inside every sandboxed agent (docs/SRE.md): the allowed endpoints answer, everything else is
+# refused. Read-only. Included by openshell.yml after a converge and by sre-test.yml. Sets openshell_probe_failed.
+- name: Probe targets
+  vars:
+    h: http://host.openshell.internal
+    refuse:
+      temporal_ui: ["{{ h }}:{{ sre_ports.TEMPORAL_UI_PORT }}/", GET, 0]
+      unlisted_host: ["https://example.com/", GET, 0]
+  ansible.builtin.set_fact:
+    openshell_probe_targets:
+      holmes: >-
+        {{ refuse | combine({'mattermost': [h ~ ':' ~ sre_ports.MM_HOST_PORT ~ '/api/v4/system/ping', 'GET', 0],
+                             'silence_write': [h ~ ':' ~ sre_ports.SRE_ALERTMANAGER_PORT ~ '/api/v2/silences', 'POST', 0],
+                             'prometheus': [h ~ ':' ~ sre_ports.SRE_PROMETHEUS_PORT ~ '/-/healthy', 'GET', 200]}) }}
+      hermes: >-
+        {{ refuse | combine({'observer': [h ~ ':' ~ sre_ports.SRE_OBSERVER_PORT ~ '/v1/ps', 'GET', 0],
+                             'mattermost': [h ~ ':' ~ sre_ports.MM_HOST_PORT ~ '/api/v4/system/ping', 'GET', 200]}) }}
+    openshell_probe_python: {holmes: python, hermes: /opt/hermes/.venv/bin/python}
+
+- name: Run the probes inside each sandbox
+  ansible.builtin.command:
+    argv: ["{{ openshell_cli }}", sandbox, exec, -n, "{{ item }}", --no-login-shell, --, "{{ openshell_probe_python[item] }}", -c,
+           "{{ lookup('ansible.builtin.file', 'probe.py') }}", "{{ openshell_probe_targets[item] | to_json }}"]
+  register: openshell_probe_runs
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  loop: "{{ (os_where | default(agents_where)) | dict2items | selectattr('value', 'equalto', 'sandbox') | map(attribute='key') | list }}"
+
+- name: Probe results
+  ansible.builtin.set_fact:
+    openshell_probe_failed: >-
+      {{ openshell_probe_runs.results | default([])
+         | rejectattr('rc', 'equalto', 0) | map(attribute='item') | list
+         + (openshell_probe_runs.results | default([]) | selectattr('rc', 'equalto', 0)
+            | selectattr('stdout', 'search', 'FAIL') | map(attribute='item') | list) }}
+
+- name: Probe output
+  ansible.builtin.debug:
+    msg: "probe {{ item.item }}: {{ 'PASS' if item.item not in openshell_probe_failed else 'FAIL' }} {{ (item.stdout_lines | default(['']) | last)[:200] }}"
+  loop: "{{ openshell_probe_runs.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item }}"

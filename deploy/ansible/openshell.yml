@@ -1,0 +1,10 @@
+# Deftfolk's own OpenShell platform and the sandboxed agents (docs/SRE.md, D-138). Idempotent: a re-run with the same
+# inputs reports changed=0. Run only through `deftfolk openshell up [--agent holmes|hermes]` (-e mark_agent=...) and
+# `deftfolk openshell plan` (--check --diff), which `deftfolk upgrade` also calls while an agent is sandboxed.
+- name: Deftfolk OpenShell (converge)
+  hosts: deftfolk
+  gather_facts: false
+  vars:
+    mark_agent: ""
+    skip_cosign: "{{ lookup('ansible.builtin.env', 'DEFTFOLK_OPENSHELL_SKIP_COSIGN') == '1' }}"
+  roles: [inputs, openshell]

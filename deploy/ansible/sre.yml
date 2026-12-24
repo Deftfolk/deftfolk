@@ -1,0 +1,18 @@
+# Deftfolk SRE agent: day 0 install and day 1/2 converge (docs/SRE.md, D-138). Idempotent: a re-run with the same
+# inputs reports changed=0. Run only through `deftfolk sre up` (converge) and `deftfolk sre plan` (--check --diff),
+# which `deftfolk upgrade` also calls when the SRE agent is installed. Never run by hand.
+#
+#   inputs      secrets/endpoint.env, config/models.json, openshell/agents.json, config.env (SRE_* settings)
+#   secrets     secrets/sre.env: the observer token, HolmesGPT API key and webhook token, generated once (0600,
+#               never printed); the sre bot token from `deftfolk sre mattermost-setup`
+#   eval gate   refuses unless the last full eval matches this release (override: -e skip_eval=true, logged)
+#   files       ~/.deftfolk/sre/rendered (config, no secrets) and the rendered pod spec (no secret values)
+#   observer    launchd dev.deftfolk.sre-observer, (re)loaded only when its plist changed or it is not loaded
+#   pod         deftfolk-sre, (re)created only when its spec hash changed; started when stopped
+# The data volume deftfolk-sre-data is created once and never removed here or anywhere in deploy/ansible.
+- name: Deftfolk SRE agent (converge)
+  hosts: deftfolk
+  gather_facts: false
+  vars:
+    skip_eval: false
+  roles: [inputs, sre]
