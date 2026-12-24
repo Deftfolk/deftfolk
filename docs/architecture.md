@@ -47,7 +47,7 @@ Open-source Temporal runs in the pod. `temporal server start-dev` from the offic
 | Workflow | Started by | Does |
 |---|---|---|
 | `OfficeWorkflow` (`office`) | the worker, once | Every 5 minutes: starts a delivery per newly labelled issue, announces new specs once, starts request, draft, reminder and supervisor workflows |
-| `DeliveryWorkflow` (`delivery-<owner>.<repo>-<issue>`) | the office | Reads GitHub facts, applies the pure `rules.decide` (caps, stall, pause, blockers), dispatches the Engineer or Reviewer, tells the owner with options, parks and completes the card |
+| `DeliveryWorkflow` (`delivery-<owner>.<repo>-<issue>`) | the office | Reads GitHub facts, applies the pure `rules.decide` (caps, stall, pause, blockers, and the order the spec declares: Depends on and Touches, D-147), dispatches the Engineer or Reviewer, tells the owner with options, parks and completes the card |
 | `DraftWorkflow` (`draft-<card>`) | the office | The D-123 outbox: one `propose-draft` dispatch per finished outbox card, or one report |
 | `RequestWorkflow` (`request-<card>`) | the office | The progress ledger of a `Request:` card: a `ledger` query, and a note on the card for the Chief of staff |
 | `ReminderWorkflow` (`remind-…`) | a delivery, the office | V2: re-posts a decision still waiting on the owner after 24 and 72 hours, then ends; settled as soon as the owner acts (D-129) |

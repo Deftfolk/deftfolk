@@ -21,6 +21,9 @@ OPTIONS = {
     "stalled": ("check-actions", "check-app", "pause"),
     "card-stuck": ("retry-card", "check-endpoint", "drop-card"),
     "draft-failed": ("check-propose", "propose-yourself"),
+    "dependency-cycle": ("fix-depends", "keep-order"),  # D-147
+    "dependency-missing": ("fix-depends", "keep-order"),
+    "dependency-unreadable": ("fix-depends", "keep-order"),
 }
 SAY = {
     "retry": "Try again with fresh attempts: remove `agent:ready` from the issue and add it again.",
@@ -39,6 +42,9 @@ SAY = {
     "reapprove": "If the issue is as you want it: remove `agent:ready` and add it again yourself; the review runs again.",
     "fix-spec": "If the issue changed or is not what you approved: correct it, then remove and add `agent:ready` again.",
     "pause": "Pause delivery: remove `agent:ready` from the waiting issues until this is fixed.",
+    "fix-depends": "Correct the order: edit the issue's `## Depends on` section to list only `#N`, `owner/repo#N` or `none`; "
+                   "the next poll reads it.",
+    "keep-order": "Leave it: delivery goes on as described above, and issues that change the same files still run one at a time.",
 }
 WAITS = "Nothing retries until you choose."
 # One shape (D-114): why it needs the owner, which link, what happens if they do nothing.
@@ -78,10 +84,17 @@ WHY = {
                        "No draft pull request is opened; ask the persona to redo the card."),
     "draft-failed": ("the draft for {path} was not proposed: the propose-draft run {why}.",
                      "last_run", "No draft pull request is open, and nothing retries until you choose."),
+    # D-147: ordering never waits forever; what it cannot follow is said once and not waited for
+    "dependency-cycle": ("the Depends on sections form a cycle ({cycle}), so {first} goes first and the others wait for it.",
+                         "url", "Delivery goes on in that order."),
+    "dependency-missing": ("the dependency {missing} was not found or cannot be read, so it is not waited for.", "url",
+                           "Delivery goes on without it."),
+    "dependency-unreadable": ("{count} entries under Depends on are not `#N`, `owner/repo#N` or `none`, so they are ignored.",
+                              "url", "Delivery goes on without them."),
 }
 
 
-LONG = {"stated": 120}  # D-137: a review's stated reason gets a little more room, still one quoted line
+LONG = {"stated": 120, "cycle": 120, "missing": 120}  # D-137, D-147: a little more room, still one quoted line
 
 
 def render(m):
