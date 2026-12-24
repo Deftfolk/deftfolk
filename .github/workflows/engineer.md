@@ -134,7 +134,11 @@ safe-outputs:
     title-prefix: "[agent] "
     labels: [agent:review]
     draft: false
-    protected-files: blocked
+    # Package manifests, agent instruction files and .github/ stay blocked; the root README is product documentation the
+    # owner reviews in the pull request (live: #63's README link was refused).
+    protected-files:
+      policy: blocked
+      exclude: ["/README.md"]
     github-token-for-extra-empty-commit: app
   close-pull-request:
     target: ${{ inputs.pull_request_number }}
@@ -146,7 +150,11 @@ safe-outputs:
     required-title-prefix: "[agent] "
     required-author: app/deftfolk-engineer
     required-labels: [agent:review]
-    protected-files: blocked
+    # Package manifests, agent instruction files and .github/ stay blocked; the root README is product documentation the
+    # owner reviews in the pull request (live: #63's README link was refused).
+    protected-files:
+      policy: blocked
+      exclude: ["/README.md"]
     fallback-as-pull-request: false
     github-token-for-extra-empty-commit: app
   add-labels:
