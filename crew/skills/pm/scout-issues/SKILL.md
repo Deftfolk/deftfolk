@@ -1,6 +1,6 @@
 ---
 name: scout-issues
-description: Pick, each week, at most three upstream issues worth the owner's time per approved project, and recommend one with evidence. Use in the scheduled upstream-scout job, or in the upstream-assess job when it lists `SCOUT card=ID`; the prompt lists `UPSTREAM owner/repo fork=... profile=... why_i_use_it=...` blocks with ranked candidate issues.
+description: Pick, each week, at most three upstream issues worth the owner's time per approved project, and recommend one with evidence. Use in the scheduled upstream-scout job, or when working a card titled "Scout: upstream issues", whose FACTS comment starts with `SCOUT card=ID`; the facts list `UPSTREAM owner/repo fork=... profile=... why_i_use_it=...` blocks with ranked candidate issues.
 ---
 
 # Scout upstream issues
@@ -27,7 +27,7 @@ Your reply is posted to the owner's `#decisions` channel under the heading **Ups
 - at most two **alternatives**, one line each with the link and the reason it ranks lower;
 - **Your next step**: the one upstream action the owner takes themselves from their own account, as the profile's rules require (for example "ask a maintainer to accept and assign it to you"). You never take it.
 
-If the facts start with `SCOUT card=ID`, the owner asked for this shortlist: finish that card with `kanban_complete`, `task_id` set to that id, `result` set to your whole reply, and a one-line `summary`, and say so plainly when no project has a pick instead of staying silent. Otherwise, if the facts say `SCOUT none`, or no project has a pick, reply with exactly `[SILENT]`. If a project or the whole list says `unavailable`, reply with that one line for it. A `skip` line needs the owner only when it says the owner has not written why they use the project: then say that once.
+If you are working a `Scout: upstream issues` card, the owner asked for this shortlist now: the `upstream-assess` job put the facts in your card's comment that starts `FACTS from upstream_facts.py` (read it with `kanban_show`). Finish your card with `kanban_complete`, `result` set to your whole reply, and a one-line `summary`; the `answers` job posts it to `#decisions`. Say so plainly when no project has a pick instead of staying silent. Create no other card. Otherwise, if the facts say `SCOUT none`, or no project has a pick, reply with exactly `[SILENT]`. If a project or the whole list says `unavailable`, reply with that one line for it. A `skip` line needs the owner only when it says the owner has not written why they use the project: then say that once.
 
 ## Check before you hand off
 

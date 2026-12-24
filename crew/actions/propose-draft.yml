@@ -69,5 +69,77 @@ jobs:
           existing=$(gh api "repos/$REPO/contents/$DRAFT_PATH?ref=$branch" --jq .sha 2>/dev/null || true)
           gh api -X PUT "repos/$REPO/contents/$DRAFT_PATH" -f message="Draft: $DRAFT_TITLE" -f branch="$branch" \
             -f content="$(base64 -w0 /tmp/draft.md)" ${existing:+-f sha="$existing"} >/dev/null
+          python3 - <<'PY'
+          # Pull request body, built from the path, persona, title and content only (no model). Every piece of the draft or the
+          # title is untrusted: one line, length-limited, Markdown escaped and @-mentions broken.
+          import os, re
+          MD = re.compile(r'([\\"`*_{}\[\]()<>#+!|~])')
+          def shown(text, n=200):
+              text = " ".join("".join(c if c.isprintable() else " " for c in (text or "")).split())
+              text = text[:n] + ("..." if len(text) > n else "")
+              return MD.sub(r"\\\1", text).replace("@", "@\u200b")
+          def section(md, name):
+              m = re.search(r"(?ms)^##\s+" + re.escape(name) + r"\s*$(.*?)(?=^##\s|\Z)", md)
+              return m.group(1).strip() if m else ""
+          def first(text):
+              return next((l.strip() for l in text.splitlines() if l.strip()), "")
+          path, persona = os.environ["DRAFT_PATH"], os.environ["PERSONA"]
+          title, md = os.environ["DRAFT_TITLE"], os.environ["DRAFT_CONTENT"]
+          folder = path.split("/")[1] if path.count("/") > 1 else ""
+          code = f"`{path}`" if re.fullmatch(r"hq/[A-Za-z0-9._/-]+", path) else shown(path, 120)
+          summary, limits = [], []
+          if path == "hq/goals.md":
+              kind = "The project's direction: its mission and goals"
+              merge = "replaces hq/goals.md. The weekly plan and new specs follow it from then on; nothing is built by merging."
+          elif folder == "research":
+              kind = "A research brief written by the Researcher from public web pages"
+              merge = (f"adds {path} to the project's records. It starts no work: specs, assessments or contributions happen "
+                       "only when you ask for them.")
+              rec = section(md, "Recommendation")
+              if rec:
+                  summary.append("Recommendation: " + shown(first(rec), 300))
+              picks = re.findall(r"(?m)^###\s+([A-Za-z0-9][\w.-]*/[\w.-]+)", section(md, "Candidates"))
+              if picks:
+                  summary.append("Candidates: " + ", ".join(shown(p, 100) for p in picks[:5]))
+              read, snip = len(re.findall(r"\[read\]", md)), len(re.findall(r"\[snippet\]|\bunverified\b", md))
+              if "Page extraction was unavailable" in md or (snip and not read):
+                  limits.append("Every claim rests on search-result snippets: the Researcher could not read the pages themselves.")
+              elif snip > read:
+                  limits.append(f"Most claims ({snip} of {snip + read}) rest on search-result snippets or are unverified, not on pages read.")
+          elif folder == "upstreams":
+              project = path[len("hq/upstreams/"):-3]
+              kind = "A contribution profile for a public project Deftfolk does not own"
+              merge = (f"adds {path}: the record of how that project accepts contributions. It does not start contributing: to "
+                       "have the crew watch the project, also add its section to hq/upstreams.md with your fork and, in your own "
+                       "words, why you use it. Nothing is written to the upstream project, now or later, except by you.")
+              m = re.search(r"(?mi)^\**Recommendation:?\**:?\s*(.+)$", md)
+              if m:
+                  why = md[m.end():].strip().splitlines()
+                  summary.append("Recommendation: " + shown(m.group(1), 40) + (" - " + shown(why[0], 250) if why and why[0].strip() else ""))
+              for name in ("Project facts", "AI-usage policy", "Sign-off"):
+                  line = first(section(md, name))
+                  if line:
+                      summary.append(f"{name}: " + shown(line.lstrip("-* "), 250))
+          elif folder == "designs":
+              kind = "A design document from Product"
+              merge = f"adds {path} and accepts the design as the record later work follows. It builds nothing; a spec comes only when you ask."
+              rec = section(md, "Recommendation")
+              if rec:
+                  summary.append("Recommendation: " + shown(first(rec), 300))
+          elif folder == "marketing":
+              kind = "A marketing draft (positioning, a launch plan or an announcement)"
+              merge = f"adds {path}. Nothing is published: you post or publish it yourself."
+          else:
+              kind = "A draft document"
+              merge = f"adds or replaces {path}. It starts no work."
+          lines = [f"**What this is:** {kind}, proposed as {code} by the {persona} crew member.", "",
+                   f"**What asked for it:** the work card \"{shown(title, 120)}\".", ""]
+          if summary:
+              lines += ["**In short:**"] + [f"- {s}" for s in summary] + [""]
+          if limits:
+              lines += ["**Limits:**"] + [f"- {l}" for l in limits] + [""]
+          lines += [f"**Merging it** {merge}", "", "You can edit the file in this pull request before merging, or close it to drop the draft."]
+          open("/tmp/body.md", "w").write("\n".join(lines) + "\n")
+          PY
           gh pr create -R "$REPO" --base "$BASE" --head "$branch" --title "[draft] $DRAFT_TITLE" \
-            --body "Draft from the $PERSONA crew member. Edit it as you like; merging it approves it." --label "draft"
+            --body-file /tmp/body.md --label "draft"

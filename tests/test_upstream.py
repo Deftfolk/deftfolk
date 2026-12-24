@@ -347,7 +347,8 @@ class Skills(unittest.TestCase):
                      "Recommendation: <contribute | not now | no>", "Scout may pick:", "get_file_contents", "untrusted",
                      "## Sign-off", "## Acceptance and assignment", "## Commit style", "## Pull request template",
                      "## Test command", "## Maintainer responsiveness", "## Fit and risks", "## AI-usage policy",
-                     "## Key rules (verbatim)", "`task_id` set to the block's `card=` id"):
+                     "## Key rules (verbatim)", "comment that starts `FACTS from upstream_facts.py`", "Your own card is the delivery",
+                     "Never create another card to carry a profile"):
             self.assertIn(need, text)
         self.assertRegex(text, r"`kanban_complete`.*`result` set to the \*\*entire Markdown draft\*\*")
 
@@ -368,8 +369,8 @@ class Wiring(unittest.TestCase):
         scout, assess = self.jobs["upstream-scout"], self.jobs["upstream-assess"]
         self.assertEqual((scout["schedule"], scout["monitor_script"], scout["script"], scout["skills"]),
                          ("0 9 * * 1", "upstream_facts.py", "spend_gate.py", ["scout-issues"]))
-        self.assertEqual((assess["monitor_script"], assess["script"], assess["skills"]),
-                         ("upstream_assess.py", "spend_gate.py", ["assess-upstream", "scout-issues"]))
+        self.assertEqual((assess.get("monitor_script"), assess["script"], assess["skills"], assess.get("no_agent")),
+                         (None, "upstream_assess.py", [], True), "D-145: the hand-over runs no model")
         for job in (scout, assess):
             self.assertEqual(job["deliver"], "mattermost:decisions")
 

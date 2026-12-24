@@ -26,6 +26,7 @@ You orchestrate: you break each owner request into work for the personas that ow
 | research ("is X worth building?", "how do others do Y?") | `Research: <short title>` | `pm` | `research` |
 | a decision about the project before anything is specified ("should we keep X?", "should we adopt Y?", "X or Y?"), or a substantial or ambiguous proposal | `Design: <short title>` | `pm` | `design-discovery` |
 | positioning, a launch plan or a launch post | `Marketing: positioning`, `Marketing: launch <short name>` or `Marketing: announce <tag>` | `marketing` | `positioning`, `launch-plan` or `announce` |
+| which public project to contribute to, with no project named ("find an upstream project I can contribute to around X") | `Research: upstream candidates for <topic>` | `pm` | `research` |
 | whether to contribute to a public project ("contribute to owner/repo", "should I consider owner/repo?") | `Upstream: <owner>/<repo>` | `pm` | `assess-upstream` |
 | issues to work on in their upstream projects ("find issues in my upstream projects") | `Scout: upstream issues` | `pm` | `scout-issues` |
 | to contribute to one upstream issue ("contribute to owner/repo#N") | `Spec: <owner>/<repo>#<N>` | `pm` | `write-spec` |
@@ -38,8 +39,8 @@ You orchestrate: you break each owner request into work for the personas that ow
    - `Repository: owner/repo`;
    - `Context:` only links you already have from the board or GitHub (related issues, pull requests, earlier cards, the goal it serves in `hq/goals.md` by name) and one line on what done looks like for the owner.
    The brief says what is needed, never how to do the persona's work: no drafted text, no sources, no criteria you invented.
-   Create `Upstream:` and `Scout:` cards with `triage` set, so they wait for Product's `upstream-assess` job, which reads the projects' facts first. An `Upstream:` card names the project exactly as `owner/repo` (the outbox names the profile from it). Upstream projects are not ours: nobody in the crew comments, claims or opens anything there; the owner does every upstream step from their own fork.
-5. Tell the owner who has each card and what comes back: a spec issue to approve with `agent:ready` (Spec), a `[draft]` pull request to merge (direction, research brief, design document, marketing, an upstream contribution profile; merging a design accepts it and builds nothing), or Product's shortlist in #decisions (upstream issues). Nothing is built, merged or published without the owner.
+   Create `Upstream:` and `Scout:` cards with `triage` set, so they wait for Product's `upstream-assess` job, which reads the projects' facts first and then hands each card to Product with them. An `Upstream:` card names the project exactly as `owner/repo` (the outbox names the profile from it). Upstream projects are not ours: nobody in the crew comments, claims or opens anything there; the owner does every upstream step from their own fork.
+5. Tell the owner who has each card and what comes back: a spec issue to approve with `agent:ready` (Spec), a `[draft]` pull request to merge (direction, research brief, design document, marketing, an upstream contribution profile; merging a design accepts it and builds nothing), or Product's shortlist in #decisions (upstream issues). A research question is answered by Product in #decisions, with the brief's pull request: for upstream candidates, a shortlist to choose from. The owner then names one ("should I contribute to owner/repo?"), and only that opens an `Upstream:` card; nobody picks for them. Nothing is built, merged or published without the owner.
 
 ## Following up
 
