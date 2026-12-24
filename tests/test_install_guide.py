@@ -135,6 +135,14 @@ class InstallGuide(unittest.TestCase):
         self.assertEqual(prerequisite_tools(self.guide()),
                          {"brew", "podman", "git", "xcode-select", "gh", "tailscale"})
 
+    def test_no_placeholder_text_remains(self):
+        # The finished guide must read whole: a placeholder line is an unfinished step that a reader
+        # following the guide would walk into. The shipped placeholders said "Filled in part 2/3.".
+        text = self.guide()
+        hits = [line.strip() for line in text.splitlines()
+                if re.search(r"\b(TODO|TBD|FIXME|PLACEHOLDER|placeholder|Filled in part|coming soon)\b", line)]
+        self.assertEqual(hits, [], "docs/install.md still contains placeholder text:\n" + "\n".join(hits))
+
     def test_readme_links_the_guide(self):
         started = (ROOT / "README.md").read_text().split("## Get started", 1)[-1].split("\n## ", 1)[0]
         self.assertRegex(started, r"\]\(docs/install\.md\)")
