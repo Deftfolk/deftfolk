@@ -56,5 +56,9 @@
   "draft": {
     "color": "c5def5",
     "description": "Business draft from the crew; merging it approves it"
+  },
+  "upstream:proposed": {
+    "color": "0052cc",
+    "description": "Proposed upstream by the owner (deftfolk contribute); the crew's part is done"
   }
 }

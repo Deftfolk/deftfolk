@@ -101,7 +101,7 @@ Each feature exists because a flow step or a rule needs it. "Done when" is the a
 | F17 | Research before building | A proposal from the owner, engineering or users becomes a sourced research brief with a recommendation, in the HQ repository, before any spec is written |
 | F18 | Marketing drafts | Positioning, website copy and a launch plan exist as drafts in the HQ or site repository; each release gets a launch post draft. The owner publishes |
 | F19 | Sales pipeline | An ideal customer profile and a pipeline of prospects from public sources live in the private HQ repository, with outreach and follow-up drafts. Nothing is sent by an agent |
-| F20 | Upstream contributions | For any public GitHub project, the owner gets a contribution profile to approve by merging (rules quoted, AI-usage policy, sign-off, responsiveness, and contribute, not now or no), and a weekly shortlist of the most useful issues with evidence. Read-only upstream: the owner publishes every upstream action from their own fork. Status: Phase A built and tested offline (D-131) |
+| F20 | Upstream contributions | For any public GitHub project, the owner gets a contribution profile to approve by merging (rules quoted, AI-usage policy, sign-off, responsiveness, and contribute, not now or no), and a weekly shortlist of the most useful issues with evidence. Read-only upstream: the owner publishes every upstream action from their own fork. Then a spec in the crew's fork, the normal build and independent review there, an explainer for the owner, and `deftfolk contribute` to propose, push review rounds and reply as the owner, with maintainer feedback turned into review rounds. Status: Phases A to C built and tested offline (D-131, D-132) |
 
 ## After v1
 

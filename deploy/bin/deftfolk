@@ -14,6 +14,9 @@ STOP_DIR="$DEFTFOLK_DIR/switch"  # mounted read-only into the Temporal worker: i
 STOP_FILE="$STOP_DIR/stopped"
 VOLUMES="deftfolk-mm-db deftfolk-mm-data deftfolk-hermes-data deftfolk-temporal-data"
 stopped() { [ -f "$STOP_FILE" ]; }
+workflows_of() {  # D-132: a contribution fork carries only the Engineer and Reviewer (config/upstreams.json)
+  if python3 -c 'import json,sys; sys.exit(0 if sys.argv[1] in json.load(open(sys.argv[2])) else 1)' "$1" "$DEFTFOLK_DIR/config/upstreams.json" 2>/dev/null
+  then echo "engineer.lock.yml reviewer.lock.yml"; else echo "$AGENT_WORKFLOWS"; fi; }
 wait_state() {  # repo workflow wanted: GitHub applies enable/disable with a short delay, so read back a few times
   local s i; for i in 1 2 3 4 5 6; do s="$(gh api "repos/$1/actions/workflows/$2" --jq .state 2>/dev/null || echo unknown)"
     [ "$s" = "$3" ] && { echo "$s"; return; }; sleep 2; done; echo "$s"; }  # audit B2: the stop switch survives up, configure and restore
@@ -103,8 +106,8 @@ cmd_status() {
 }
 
 cmd_configure() { load; need_crew; ! stopped || die "the stop switch is on; run 'deftfolk resume' first"; python3 "$REPO/deploy/bin/deftfolk_configure.py" hermes; }
-cmd_connect() {
-  load; need_crew; [ -n "${2:-}" ] || die "usage: deftfolk $1 owner/repo"; python3 "$REPO/deploy/bin/deftfolk_connect.py" "$1" "$2"
+cmd_connect() {  # D-132: connect Org/fork --upstream owner/repo connects a contribution fork
+  load; need_crew; [ -n "${2:-}" ] || die "usage: deftfolk $1 owner/repo [--upstream owner/repo]"; python3 "$REPO/deploy/bin/deftfolk_connect.py" "$@"
   [ "$1" = connect ] || return 0
   # M4: Hermes learns the repository list (DEFTFOLK_REPOS) only from configure, which re-reads config.env
   DEFTFOLK_DIR="$DEFTFOLK_DIR" "$REPO/deploy/bin/deftfolk" configure \
@@ -175,7 +178,7 @@ cmd_stop() {  # stop switch (F7, AT-15): no new agent runs, bots silent; Matterm
     [ "$(podman inspect -f '{{.State.Running}}' "$POD-$c" 2>/dev/null || echo false)" = false ] || { echo "deftfolk: FAILED to stop $c" >&2; failed=1; }
   done
   for r in ${CONNECTED_REPOS:-}; do
-    for w in $AGENT_WORKFLOWS; do
+    for w in $(workflows_of "$r"); do
       gh workflow disable "$w" --repo "$r" >/dev/null 2>&1 || true  # already disabled is fine; the read-back decides
       state="$(wait_state "$r" "$w" disabled_manually)"
       if [ "$state" != disabled_manually ]; then echo "deftfolk: FAILED to disable $w in $r (state: $state)" >&2; failed=1; fi
@@ -195,7 +198,7 @@ cmd_resume() {
   # D-128: a worker over its spend cap stays disabled; 'deftfolk spend' re-enables it when its window resets
   held="$(python3 "$REPO/deploy/bin/deftfolk_spend.py" held)" || die "cannot read the spend holds; the stop switch stays on"
   for r in ${CONNECTED_REPOS:-}; do
-    for w in $AGENT_WORKFLOWS; do
+    for w in $(workflows_of "$r"); do
       case " $(echo $held) " in *" $w "*) echo "deftfolk: $w in $r stays disabled: over its spend cap"; continue ;; esac
       gh workflow enable "$w" --repo "$r" >/dev/null 2>&1 || true
       state="$(wait_state "$r" "$w" active)"
@@ -328,6 +331,11 @@ usage: deftfolk <command>
   heartbeat          health check; pings HEARTBEAT_URL when healthy
   plan    OWNER/REPO what connecting a repository would change (changes nothing)
   connect OWNER/REPO connect a public repository: labels, CODEOWNERS, workflows, secrets, branch protection
+  connect ORG/FORK --upstream OWNER/REPO
+                     connect a contribution fork of a project you do not control (D-132): crew files on
+                     deftfolk/base (made the default branch), main kept as the upstream mirror
+  contribute status | publish FORK#PR | push FORK#PR | reply UPSTREAM#PR [--yes]
+                     propose reviewed fork work upstream as you, with your own gh login (D-132)
   refresh            re-apply the crew pack to every connected repository (weekly)
   check   OWNER/REPO readiness and conformance report for a repository (changes nothing)
 Config: \$DEFTFOLK_DIR (default ~/.deftfolk) with config.env, secrets/ and releases/.
@@ -341,5 +349,6 @@ case "${1:-help}" in
   configure) cmd_configure ;; mattermost-setup) cmd_mattermost_setup ;;
   stop) cmd_stop ;; resume) cmd_resume ;; spend) cmd_spend "${2:-}" ;; backup) cmd_backup ;; restore) cmd_restore ;; expose) cmd_expose ;; heartbeat) cmd_heartbeat ;;
   connect|plan|check) cmd_connect "$@" ;; refresh) cmd_refresh ;; upgrade) cmd_upgrade "${2:-}" ;;
+  contribute) shift; DEFTFOLK_DIR="$DEFTFOLK_DIR" python3 "$REPO/deploy/bin/deftfolk_contribute.py" "$@" ;;
   *) cmd_help ;;
 esac

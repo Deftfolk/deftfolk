@@ -30,6 +30,17 @@ CONFIG = DIR / "config"
 SPEND = DIR / "spend"
 TIMEOUT = 60  # seconds per GitHub read
 CACHE_DAYS = 40
+FORK_WORKFLOWS = {"engineer.lock.yml", "reviewer.lock.yml"}  # D-132: a contribution fork has no release workflow
+
+
+def repos_with(workflow, repos):
+    """The connected repositories that carry this workflow: contribution forks (config/upstreams.json) only carry the
+    Engineer and Reviewer, so the release persona is neither metered nor held there."""
+    try:
+        forks = set(json.loads((CONFIG / "upstreams.json").read_text()))
+    except (OSError, ValueError):
+        forks = set()
+    return [r for r in repos if workflow in FORK_WORKFLOWS or r not in forks]
 
 
 def owner_timezone():
@@ -97,7 +108,7 @@ def read_github(repos, now, tz, cache):
     records, unavailable, unmetered = [], {}, {}
     for persona, workflow in spend.WORKFLOWS.items():
         try:
-            for repo in repos:
+            for repo in repos_with(workflow, repos):
                 for run in runs_since(repo, workflow, since):
                     if run.get("status") != "completed":
                         continue  # still running: counted when it finishes; max-ai-credits bounds it meanwhile
@@ -171,7 +182,7 @@ def enforce(budgets, held, repos, tz, sleep=time.sleep, is_stopped=stopped):
         if not workflow:
             continue
         if b.state == "over":
-            for repo in repos:  # every run: a newly connected repository or a manual enable is disabled again
+            for repo in repos_with(workflow, repos):  # every run: a newly connected repository or a manual enable is disabled again
                 if set_workflow(repo, workflow, False, sleep) != "disabled_manually":
                     lines.append(f"FAILED to disable {workflow} in {repo}")
                     failed = True
@@ -186,10 +197,10 @@ def enforce(budgets, held, repos, tz, sleep=time.sleep, is_stopped=stopped):
                 lines.append(f"{b.persona}: back under its caps, but the stop switch is on; {workflow} stays disabled")
                 continue
             ok = True
-            for repo in repos:
+            for repo in repos_with(workflow, repos):
                 state = set_workflow(repo, workflow, True, sleep)
                 if is_stopped():  # stop ran meanwhile: it wins, and this enable is undone at once
-                    for r in repos:
+                    for r in repos_with(workflow, repos):
                         set_workflow(r, workflow, False, sleep)
                     lines.append(f"{b.persona}: the stop switch went on while re-enabling; {workflow} disabled again")
                     ok = False

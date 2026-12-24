@@ -4,8 +4,16 @@ Usage (through `deploy/bin/deftfolk`, which sets the environment):
   deftfolk_connect.py check   owner/repo   readiness and conformance report; changes nothing
   deftfolk_connect.py plan    owner/repo   what connect would change; changes nothing
   deftfolk_connect.py connect owner/repo   apply labels, files, secrets, variables and branch protection
+  ... connect Org/fork --upstream owner/repo   fork mode (D-132): a contribution fork of a project the owner does not
+                                             control; recorded in config/upstreams.json, so later runs need no flag
 
 Every check runs before any change, so a refused repository is left untouched (AT-03).
+
+Fork mode (D-132): the fork's `main` stays a pure mirror of upstream `main`. The crew's files live on `deftfolk/base`
+(upstream main plus the crew overlay), which becomes the fork's default branch, because `workflow_dispatch` only runs
+workflows on the default branch and Engineer pull requests target the default branch. No release workflow, outbox or
+HQ issue in a fork, and no required `test` check: the Engineer and Reviewer run the project's test command from the
+approved spec, which Product takes from the contribution profile.
 """
 import base64
 import json
@@ -29,6 +37,11 @@ REQUIRED_CHECK = "test"
 GH_AW_VERSION = "v1.4.8"
 ACTIONS_APP_ID = 15368  # GitHub Actions
 WORKFLOW_APPS = {"engineer": "ENGINEER", "reviewer": "REVIEWER", "release-growth": "RELEASE_GROWTH"}  # gh-aw workflows that act through an App
+FORK_WORKFLOWS = ("engineer", "reviewer")  # D-132: releases and the draft outbox belong upstream and to the HQ repository
+BASE_BRANCH = "deftfolk/base"
+UPSTREAMS = DIR / "config/upstreams.json"
+FORK_DEFAULTS = {"base": BASE_BRANCH, "accepted_label": "state:accepted", "forbidden_paths": [".github/"],
+                 "commit_types": ["feat", "fix", "docs", "test", "refactor", "perf", "build", "ci", "chore"]}
 REFRESH_BEFORE = timedelta(days=10)  # recompile when a workflow's stop-after is this close (gh-aw stop-after: +720h)
 
 
@@ -60,6 +73,25 @@ def env_file(path):
         return {}
     pairs = (l.split("=", 1) for l in path.read_text().splitlines() if "=" in l and not l.lstrip().startswith("#"))
     return {k.strip(): v.split(" #")[0].strip() for k, v in pairs}
+
+
+def upstreams():
+    """config/upstreams.json: contribution forks and their upstream, owner-edited and local (D-132)."""
+    return json.loads(UPSTREAMS.read_text()) if UPSTREAMS.exists() else {}
+
+
+def fork_profile(slug):
+    entry = upstreams().get(slug)
+    return {**FORK_DEFAULTS, **entry} if entry else None
+
+
+def record_upstream(slug, upstream):
+    """Add or update a fork's entry, keeping every value the owner edited."""
+    data = upstreams()
+    data[slug] = {**FORK_DEFAULTS, **data.get(slug, {}), "upstream": upstream}
+    UPSTREAMS.parent.mkdir(parents=True, exist_ok=True)
+    UPSTREAMS.write_text(json.dumps(data, indent=2, sort_keys=True) + "\n")
+    os.chmod(UPSTREAMS, 0o600)
 
 
 # ---------- GitHub App identity (for the installation conformance check, NT-14) ----------
@@ -106,10 +138,20 @@ def owner_login():
     return run(["gh", "api", "user", "--jq", ".login"]).stdout.strip()
 
 
-def required_apps():
+def required_apps(fork=False):
     profiles = json.loads((CREW / "hermes/profiles.json").read_text())["profiles"]
     hermes_apps = {p["github_app"] for p in profiles.values() if p.get("github_app")}
-    return sorted(hermes_apps | set(WORKFLOW_APPS))
+    return sorted(hermes_apps | (set(FORK_WORKFLOWS) if fork else set(WORKFLOW_APPS)))
+
+
+def workflow_apps(fork=False):
+    return {k: v for k, v in WORKFLOW_APPS.items() if not fork or k in FORK_WORKFLOWS}
+
+
+def fork_files(files):
+    """Fork mode keeps only the Engineer and Reviewer workflows (and their shared imports and action pins)."""
+    dropped = tuple(f".github/workflows/{name}." for name in WORKFLOW_APPS if name not in FORK_WORKFLOWS)
+    return {k: v for k, v in files.items() if not k.startswith(dropped)}
 
 
 def spend_settings():
@@ -212,7 +254,9 @@ def codeowners(owner):
     return f"# Owner review is required for every file, including workflows and these rules (D-34).\n* @{owner}\n/.github/ @{owner}\n"
 
 
-def protection_body(owner):
+def protection_body(owner, fork=False):
+    if fork:  # D-132: no CI job named `test` in an upstream project; owner-only merge and code owner review stay
+        return {**protection_body(owner), "required_status_checks": None}
     return {
         # Audit A7: the required check must come from GitHub Actions, not any App that can post a check named "test".
         "required_status_checks": {"strict": False, "checks": [{"context": REQUIRED_CHECK, "app_id": ACTIONS_APP_ID}]},
@@ -257,12 +301,17 @@ class Report:
             print(f"  {mark} {what}" + (f": {detail}" if detail else ""))
 
 
-def preflight(slug, rep, connected):
+def preflight(slug, rep, connected, upstream=None):
     """Checks that must pass before anything is changed. Returns repo metadata."""
     repo = gh_api(f"repos/{slug}", check=False)
     if repo is None:
         rep.add(False, "repository exists and is visible to you", slug)
         return None
+    if upstream:  # D-132: only the crew's own fork of exactly that project, with issues for the specs
+        parent = (repo.get("parent") or {}).get("full_name", "")
+        rep.add(bool(repo.get("fork")) and parent.lower() == upstream.lower(), f"fork of {upstream}",
+                f"{slug} is a fork of {parent}" if parent else f"{slug} is not a fork")
+        rep.add(bool(repo.get("has_issues")), "issues enabled on the fork", "the specs live there")
     org = repo["owner"]
     plan = (gh_api(f"orgs/{org['login']}", check=False) or {}).get("plan", {}).get("name") if org["type"] == "Organization" \
         else (gh_api("user", check=False) or {}).get("plan", {}).get("name")
@@ -277,16 +326,19 @@ def preflight(slug, rep, connected):
     actions = gh_api(f"repos/{slug}/actions/permissions", check=False) or {}
     rep.add(bool(actions.get("enabled")), "GitHub Actions enabled")
     branch = repo["default_branch"]
-    rep.add(gh_api(f"repos/{slug}/contents/AGENTS.md?ref={branch}", check=False) is not None,
-            "AGENTS.md with build and test instructions", "the Engineer follows it")
-    head = gh_api(f"repos/{slug}/commits/{branch}", check=False) or {}
-    runs = (gh_api(f"repos/{slug}/commits/{head.get('sha', branch)}/check-runs?check_name={REQUIRED_CHECK}", check=False) or {}).get("check_runs", [])
-    rep.add(any(r.get("conclusion") == "success" for r in runs), f"CI check '{REQUIRED_CHECK}' passes on {branch}",
-            "add a CI job named 'test' that runs the tests" if not runs else runs[0].get("conclusion") or runs[0].get("status"))
+    if upstream:  # main mirrors upstream and never gets crew files; build and test rules come from the profile
+        rep.add(None, "build and test instructions", "from the contribution profile's test command (approved specs carry it)")
+    else:
+        rep.add(gh_api(f"repos/{slug}/contents/AGENTS.md?ref={branch}", check=False) is not None,
+                "AGENTS.md with build and test instructions", "the Engineer follows it")
+        head = gh_api(f"repos/{slug}/commits/{branch}", check=False) or {}
+        runs = (gh_api(f"repos/{slug}/commits/{head.get('sha', branch)}/check-runs?check_name={REQUIRED_CHECK}", check=False) or {}).get("check_runs", [])
+        rep.add(any(r.get("conclusion") == "success" for r in runs), f"CI check '{REQUIRED_CHECK}' passes on {branch}",
+                "add a CI job named 'test' that runs the tests" if not runs else runs[0].get("conclusion") or runs[0].get("status"))
     # App installations: required Apps reach this repository; no App is installed beyond the connected set (NT-14).
     allowed = set(connected) | {slug}
     perms_pack = {k: v for k, v in json.loads((CREW / "apps.json").read_text()).items() if not k.startswith("_")}
-    needed = required_apps()
+    needed = required_apps(fork=bool(upstream))
     for app in sorted(perms_pack):
         if not (SECRETS / "apps" / f"{app}.json").exists():
             rep.add(False if app in needed else None, f"App {app}", f"missing secrets/apps/{app}.json")
@@ -297,9 +349,11 @@ def preflight(slug, rep, connected):
             rep.add(False, f"App {app}", f"cannot read installation: {e}")
             continue
         problems = []
-        if inst.get("repository_selection") != "selected":
-            problems.append("installed on all repositories; choose selected repositories")
-        extra = sorted(set(repos) - allowed)
+        everywhere = inst.get("repository_selection") == "all"
+        if everywhere:  # D-132: the owner's choice, so a new contribution fork needs no manual installation step
+            rep.add(None, f"App {app} is installed on all repositories",
+                    "allowed (D-132); its permissions are still checked against crew/apps.json")
+        extra = [] if everywhere else sorted(set(repos) - allowed)
         if extra:
             problems.append(f"installed on repositories that are not connected: {', '.join(extra)}")
         granted, want = inst.get("permissions", {}), perms_pack[app]
@@ -318,7 +372,7 @@ def preflight(slug, rep, connected):
         else:
             if under:
                 problems.append(f"missing permissions for later use: {', '.join(f'{k}:{want[k]}' for k in under)}")
-            rep.add(False if (extra or over or "administration" in granted or inst.get("repository_selection") != "selected") else None,
+            rep.add(False if (extra or over or "administration" in granted) else None,
                     f"App {app} (not used yet)", "; ".join(problems) or "no excess access")
     for name in ("endpoint.env",):
         rep.add((SECRETS / name).exists(), f"secrets/{name}")
@@ -330,18 +384,27 @@ def remote_file(slug, path, ref):
     return base64.b64decode(r["content"]).decode() if r and "content" in r else None
 
 
-def diff_state(slug, repo, owner):
+def diff_state(slug, repo, owner, upstream=None):
     """Return the list of changes connect would make."""
     changes = []
+    fork = bool(upstream)
     have = {l["name"]: l for l in gh_api(f"repos/{slug}/labels?per_page=100")}
     for name, spec in {k: v for k, v in json.loads((CREW / "labels.json").read_text()).items() if not k.startswith("_")}.items():
         cur = have.get(name)
         if not cur or cur["color"].lower() != spec["color"] or (cur.get("description") or "") != spec["description"]:
             changes.append(("label", name, spec))
     branch = repo["default_branch"]
-    files = {".github/CODEOWNERS": codeowners(owner), **compiled_workflows(),
-             # plain Actions workflows without a model, such as propose-draft (D-115)
-             **{f".github/workflows/{f.name}": f.read_text() for f in sorted((CREW / "actions").glob("*.yml"))}}
+    if fork:  # D-132: the crew's files and protection live on deftfolk/base, the fork's default branch
+        branch = BASE_BRANCH
+        if gh_api(f"repos/{slug}/branches/{urllib.request.quote(BASE_BRANCH, safe='')}", check=False) is None:
+            changes.append(("branch", BASE_BRANCH, f"create from {repo['default_branch']}"))
+        if repo["default_branch"] != BASE_BRANCH:
+            changes.append(("default-branch", BASE_BRANCH, f"was {repo['default_branch']}; main stays the upstream mirror"))
+        files = {".github/CODEOWNERS": codeowners(owner), **fork_files(compiled_workflows())}
+    else:
+        files = {".github/CODEOWNERS": codeowners(owner), **compiled_workflows(),
+                 # plain Actions workflows without a model, such as propose-draft (D-115)
+                 **{f".github/workflows/{f.name}": f.read_text() for f in sorted((CREW / "actions").glob("*.yml"))}}
     leaks = endpoint_leaks(files) if not repo.get("private") else []
     if leaks:  # D-113: outside the generated workflows, the model endpoint never reaches a public repository
         die(f"{slug} is public, and these files would publish the model endpoint: {', '.join(leaks[:3])}.")
@@ -353,21 +416,23 @@ def diff_state(slug, repo, owner):
         if not same:
             changes.append(("file", path, text))
     secrets = {s["name"] for s in json.loads(run(["gh", "secret", "list", "-R", slug, "--json", "name"]).stdout)}
-    for name in ["MODEL_API_KEY"] + [f"{p}_APP_PRIVATE_KEY" for p in WORKFLOW_APPS.values()]:
+    for name in ["MODEL_API_KEY"] + [f"{p}_APP_PRIVATE_KEY" for p in workflow_apps(fork).values()]:
         changes.append(("secret", name, "set" if name in secrets else "add"))  # always refreshed: values are unreadable
     vars_ = {v["name"]: v["value"] for v in json.loads(run(["gh", "variable", "list", "-R", slug, "--json", "name,value"]).stdout)}
-    for app, prefix in WORKFLOW_APPS.items():
+    if fork and vars_.get("DEFTFOLK_UPSTREAM") != upstream:
+        changes.append(("variable", "DEFTFOLK_UPSTREAM", upstream))
+    for app, prefix in workflow_apps(fork).items():
         cid = json.loads((SECRETS / "apps" / f"{app}.json").read_text())["client_id"]
         if vars_.get(f"{prefix}_APP_CLIENT_ID") != cid:
             changes.append(("variable", f"{prefix}_APP_CLIENT_ID", cid))
     if vars_.get("DEFTFOLK_OWNER") != owner:  # the Engineer's own approval gate checks against it (audit A2)
         changes.append(("variable", "DEFTFOLK_OWNER", owner))
     connected = os.environ.get("CONNECTED_REPOS", "").strip('"').split()
-    if (not connected or connected[0] == slug) and not hq_issue(slug, owner):
+    if not fork and (not connected or connected[0] == slug) and not hq_issue(slug, owner):
         changes.append(("hq-issue", HQ_TITLE, "create and pin"))
-    cur = gh_api(f"repos/{slug}/branches/{branch}/protection", check=False)
-    if not protection_matches(cur, owner):
-        changes.append(("protection", branch, protection_body(owner)))
+    cur = gh_api(f"repos/{slug}/branches/{urllib.request.quote(branch, safe='')}/protection", check=False)
+    if not protection_matches(cur, owner, require_check=not fork):
+        changes.append(("protection", branch, protection_body(owner, fork)))
     return changes
 
 
@@ -387,29 +452,29 @@ def hq_issue(slug, owner):
     return None
 
 
-def protection_matches(cur, owner):
+def protection_matches(cur, owner, require_check=True):
     if not cur:
         return False
     rev = cur.get("required_pull_request_reviews") or {}
     rest = cur.get("restrictions") or {}
     checks = (cur.get("required_status_checks") or {}).get("checks") or []
-    return ({"context": REQUIRED_CHECK, "app_id": ACTIONS_APP_ID} in checks
+    return ((not require_check or {"context": REQUIRED_CHECK, "app_id": ACTIONS_APP_ID} in checks)
             and rev.get("require_code_owner_reviews") and rev.get("require_last_push_approval")
             and rev.get("dismiss_stale_reviews") and rev.get("required_approving_review_count", 0) >= 1
             and [u["login"] for u in rest.get("users", [])] == [owner] and not rest.get("apps") and not rest.get("teams")
             and not (cur.get("allow_force_pushes") or {}).get("enabled") and not (cur.get("allow_deletions") or {}).get("enabled"))
 
 
-def conformance(slug, repo, owner, rep):
+def conformance(slug, repo, owner, rep, upstream=None):
     """Post-connect state check (AT-02)."""
-    for kind, name, _ in diff_state(slug, repo, owner):
+    for kind, name, _ in diff_state(slug, repo, owner, upstream):
         if kind != "secret":
             rep.add(False, f"{kind} {name}", "differs from the crew pack; run deftfolk connect")
     secrets = {s["name"] for s in json.loads(run(["gh", "secret", "list", "-R", slug, "--json", "name"]).stdout)}
-    for name in ["MODEL_API_KEY"] + [f"{p}_APP_PRIVATE_KEY" for p in WORKFLOW_APPS.values()]:
+    for name in ["MODEL_API_KEY"] + [f"{p}_APP_PRIVATE_KEY" for p in workflow_apps(bool(upstream)).values()]:
         rep.add(name in secrets, f"secret {name} present")
     wfs = {w["path"]: w["state"] for w in gh_api(f"repos/{slug}/actions/workflows?per_page=100")["workflows"]}
-    for app in WORKFLOW_APPS:
+    for app in workflow_apps(bool(upstream)):
         state = wfs.get(f".github/workflows/{app}.lock.yml")
         ok = True if state == "active" else None if state == "disabled_manually" else False
         rep.add(ok, f"workflow {app}", "active" if ok else "stopped by deftfolk stop" if ok is None else state or "missing")
@@ -417,8 +482,12 @@ def conformance(slug, repo, owner, rep):
 
 # ---------- apply ----------
 
-def apply(slug, repo, owner, changes):
-    branch = repo["default_branch"]
+def apply(slug, repo, owner, changes, upstream=None):
+    branch = BASE_BRANCH if upstream else repo["default_branch"]
+    for kind, name, spec in changes:
+        if kind == "branch":  # D-132: deftfolk/base starts as the mirror's tip; publish keeps it in step with upstream
+            sha = gh_api(f"repos/{slug}/commits/{repo['default_branch']}")["sha"]
+            gh_api(f"repos/{slug}/git/refs", "POST", {"ref": f"refs/heads/{name}", "sha": sha})
     for kind, name, spec in changes:
         if kind == "label":
             exists = gh_api(f"repos/{slug}/labels/{urllib.request.quote(name, safe='')}", check=False) is not None
@@ -452,12 +521,16 @@ def apply(slug, repo, owner, changes):
             run(["gh", "secret", "set", name, "-R", slug], input=value)
         elif kind == "variable":
             run(["gh", "variable", "set", name, "-R", slug, "--body", spec])
+        elif kind == "default-branch":  # after the files: dispatch and Engineer pull requests use the default branch
+            gh_api(f"repos/{slug}", "PATCH", {"default_branch": name})
         elif kind == "protection":
-            gh_api(f"repos/{slug}/branches/{branch}/protection", "PUT", spec)
+            gh_api(f"repos/{slug}/branches/{urllib.request.quote(branch, safe='')}/protection", "PUT", spec)
         elif kind == "hq-issue":
             issue = gh_api(f"repos/{slug}/issues", "POST", {"title": HQ_TITLE, "body": HQ_BODY})
             run(["gh", "api", "graphql", "-f", "query=mutation($id:ID!){pinIssue(input:{issueId:$id}){issue{number}}}",
                  "-f", f"id={issue['node_id']}"], check=False)
+    if upstream:
+        record_upstream(slug, upstream)
     remember(slug)
 
 
@@ -471,32 +544,53 @@ def remember(slug):
     CONFIG.write_text(re.sub(r"^CONNECTED_REPOS=.*$", line, text, flags=re.M) if m else text.rstrip("\n") + "\n" + line + "\n")
 
 
+SLUG = re.compile(r"[\w.-]+/[\w.-]+")
+
+
+def parse(argv):
+    """mode, slug, upstream. A fork recorded in config/upstreams.json stays in fork mode without the flag (refresh)."""
+    args = list(argv)
+    upstream = None
+    if "--upstream" in args:
+        i = args.index("--upstream")
+        upstream = args[i + 1] if i + 1 < len(args) else ""
+        del args[i:i + 2]
+        if not SLUG.fullmatch(upstream or ""):
+            die("--upstream takes owner/repo")
+    if len(args) != 2 or args[0] not in ("check", "plan", "connect") or not SLUG.fullmatch(args[1]):
+        die("usage: deftfolk connect|plan|check owner/repo [--upstream owner/repo]")
+    recorded = (fork_profile(args[1]) or {}).get("upstream")
+    if upstream and recorded and upstream.lower() != recorded.lower():
+        die(f"{args[1]} is recorded as a fork of {recorded} in {UPSTREAMS}; edit that file to change it")
+    return args[0], args[1], upstream or recorded
+
+
 def main():
-    if len(sys.argv) != 3 or sys.argv[1] not in ("check", "plan", "connect") or not re.fullmatch(r"[\w.-]+/[\w.-]+", sys.argv[2]):
-        die("usage: deftfolk connect|plan|check owner/repo")
-    mode, slug = sys.argv[1], sys.argv[2]
+    mode, slug, upstream = parse(sys.argv[1:])
     connected = os.environ.get("CONNECTED_REPOS", "").split()
     rep = Report()
-    repo = preflight(slug, rep, connected)
+    repo = preflight(slug, rep, connected, upstream)
     if repo is None or rep.failed:
         rep.show(f"deftfolk: {slug} is not ready; nothing was changed")
         sys.exit(1)
     owner = owner_login()
     if mode == "check":
-        conformance(slug, repo, owner, rep)
+        conformance(slug, repo, owner, rep, upstream)
         rep.show(f"deftfolk: readiness of {slug}")
         sys.exit(1 if rep.failed else 0)
-    changes = diff_state(slug, repo, owner)
+    changes = diff_state(slug, repo, owner, upstream)
     if mode == "plan":
+        if upstream:
+            print(f"fork mode: {slug} contributes to {upstream}; crew files on {BASE_BRANCH}, main stays the mirror")
         rep.show(f"deftfolk: readiness of {slug}")
         print("planned changes:" if changes else "no changes")
         for kind, name, spec in changes:
-            print(f"  {kind} {name}" + (f" ({spec})" if kind in ("secret", "hq-issue") else ""))
+            print(f"  {kind} {name}" + (f" ({spec})" if kind in ("secret", "hq-issue", "branch", "default-branch") else ""))
         return
-    apply(slug, repo, owner, changes)
+    apply(slug, repo, owner, changes, upstream)
     print(f"deftfolk: connected {slug} ({len(changes)} changes)")
     rep2 = Report()
-    conformance(slug, repo, owner, rep2)
+    conformance(slug, gh_api(f"repos/{slug}"), owner, rep2, upstream)
     rep2.show(f"deftfolk: conformance of {slug}")
     sys.exit(1 if rep2.failed else 0)
 

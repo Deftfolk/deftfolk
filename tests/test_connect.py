@@ -93,8 +93,18 @@ class ConnectTests(unittest.TestCase):
 
     def test_unused_app_with_excess_access_still_fails(self):  # NT-14 applies to every App
         fx = Fixture()
-        fx.installs["release-growth"] = ({"repository_selection": "all", "permissions": dict(PACK["release-growth"])}, [SLUG])
+        fx.installs["release-growth"] = ({"repository_selection": "selected",
+                                          "permissions": {**PACK["release-growth"], "administration": "read"}}, [SLUG])
         self.assertTrue(any("release-growth" in w for w, _ in self.failures(fx)))
+
+    def test_all_repositories_is_a_warning_not_a_failure(self):  # D-132 amends NT-14's selected-repositories rule
+        fx = Fixture()
+        fx.installs = {a: ({"repository_selection": "all", "permissions": dict(p)}, [SLUG, "Org/other"]) for a, p in PACK.items()}
+        rep = fx.run(self.secrets)
+        self.assertEqual([i for i in rep.items if i[0] is False], [])
+        self.assertTrue(any(ok is None and "all repositories" in w for ok, w, _ in rep.items))
+        fx.installs["pm"] = ({"repository_selection": "all", "permissions": {**PACK["pm"], "contents": "write"}}, [SLUG])
+        self.assertTrue(any(w == "App pm" for w, _ in self.failures(fx)), "permissions are still checked")
 
     def test_over_permission_and_administration_fail(self):
         fx = Fixture()
@@ -114,7 +124,7 @@ class ConnectTests(unittest.TestCase):
         perms = {k: v for k, v in PACK["release-growth"].items() if k != "checks"}
         fx.installs["release-growth"] = ({"repository_selection": "selected", "permissions": perms}, [SLUG])
         used = [a for a in connect.required_apps() if a != "release-growth"]
-        with mock.patch.object(connect, "required_apps", lambda: used):
+        with mock.patch.object(connect, "required_apps", lambda fork=False: used):
             self.assertEqual(self.failures(fx), [])
 
     def test_missing_permission_on_required_app_fails(self):  # S5: release-growth is required once its workflow ships

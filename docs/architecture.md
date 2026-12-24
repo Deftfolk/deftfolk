@@ -52,12 +52,28 @@ Open-source Temporal runs in the pod. `temporal server start-dev` from the offic
 | `RequestWorkflow` (`request-<card>`) | the office | The progress ledger of a `Request:` card: a `ledger` query, and a note on the card for the Chief of staff |
 | `ReminderWorkflow` (`remind-…`) | a delivery, the office | V2: re-posts a decision still waiting on the owner after 24 and 72 hours, then ends; settled as soon as the owner acts (D-129) |
 | `SupervisorWorkflow` (`supervise-<card>`) | the office | Re-queues a persona card Hermes gave up on for a transient reason, with backoff and within budget, then tells the owner once (D-129) |
+| `ContributionWorkflow` (`contribution-<owner>.<repo>-<n>`) | the office, from `config/contributions.json` | Watches one upstream pull request the owner opened with `deftfolk contribute publish`, read-only; maintainer feedback opens a `Review round:` card for Product; reminds the owner; ends on merge or close (D-132) |
 
 Activities do all I/O: the facts reads from `delivery_state.py`, GitHub writes with a short-lived token of the Chief of staff's App minted in the worker, the board through the Hermes CLI, and posts to #decisions and #crew. Every dispatch re-reads the owner's approval and checks the stop flag first, so a workflow holds no authority. `process_status.py` gives the brief and operators a read-only view over the HTTP API. The brief, weekly review, feedback and activity feed stay Hermes cron jobs, and backup and refresh stay under launchd (D-124 says why).
 
 Temporal guarantees that things happen; it is not the record. GitHub and the board are the audit trail, and Temporal's history is kept 30 days for debugging (the worker sets the retention at start). Workflows are plain code, so coordination spends no model tokens; a model wakes only when a persona has work (D-129).
 
 **Upgrades and workflow versions.** `deftfolk upgrade` restarts the worker with new code while workflows are mid-flight, and Temporal replays each one's history through the new code. A change that adds, removes or reorders a command (an activity, timer, child workflow or signal) must be gated with `workflow.patched(<id>)`, so runs that started on older code keep their path, or must start only in new runs. The office, delivery and request loops continue as new about once a day, so history stays bounded and every run picks up current code at a safe point; a patch can be deprecated once no run older than it remains. `tests/record_histories.py` records histories from the previous release into `tests/histories/`, and `make check` replays them against the current code with Temporal's `Replayer`; a nondeterministic change fails it before release (D-129).
+
+### Upstream contribution mode (D-131, D-132)
+
+The owner contributes to public projects they do not control. Deftfolk reads those projects and never writes to them with a crew identity.
+
+| Step | Where | Who acts | Authority |
+|---|---|---|---|
+| Assess a project, shortlist issues | `hq/upstreams/`, #decisions | Product (`assess-upstream`, `scout-issues`) | read-only upstream; profile merged by the owner (D-131) |
+| Spec an upstream issue | the crew's fork `Deftfolk/<repo>` | Product (`write-spec`, "From an upstream issue") | spec issue in the fork; the owner adds `agent:ready` |
+| Build and review | the fork's `deftfolk/base` (its default branch; `main` mirrors upstream) | Engineer, Reviewer | unchanged D-108 and D-118 gates; the Reviewer runs the profile's test command |
+| Explain | the fork pull request | Product (`explain-change`) | a comment by the PM App in the fork |
+| Propose, push a round, reply | upstream | **the owner**, `deftfolk contribute publish`, `push` or `reply` on the Mac | the owner's own `gh` login; plan printed and confirmed; one signed-off, owner-authored Conventional Commit; never a force-push |
+| Watch feedback | upstream pull request | `ContributionWorkflow` | read-only token; opens a `Review round:` card (`review-to-fix-spec`); Product writes a fix spec and drafted replies in the fork |
+
+`connect --upstream` records the fork in `config/upstreams.json` (accepted label, forbidden paths) and the owner's command records each proposal in `config/contributions.json`. The worker reads both through its read-only config mount, so the crew can neither add a contribution nor change a fork's rules.
 
 ### Moving from v1 to the target
 

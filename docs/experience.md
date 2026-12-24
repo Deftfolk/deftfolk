@@ -187,7 +187,15 @@ Start: Mattermost ("should I contribute to ai-openshell/openshell?", "find issue
 4. Every Monday, Product's `upstream-scout` job ranks each watched project's open issues by a documented score, and `scout-issues` posts to **#decisions** at most three per project, recommending one with why it is useful, that it can land, its risk and its fit with the owner's use. It refuses design-first and CI or workflow issues unless the profile allows them. Asking "find issues in my upstream projects" gets the same shortlist now.
 5. The owner takes the next step upstream themselves (for example asking a maintainer to accept and assign the issue). Nothing in Phase A writes upstream.
 
-Support: `conversation` (routing), `assess-upstream`, `scout-issues`, `upstream_facts.py`, the outbox contract. Offline-tested. **Gap:** later phases: the Engineer working in the owner's fork from the owner-approved issue text, and drafting the pull request and review replies for the owner to publish.
+Then, once the owner has an issue (D-132):
+
+6. The owner says "contribute to owner/repo#N". The Chief of staff routes a `Spec: owner/repo#N` card; Product writes the spec **in the crew's fork** (`Deftfolk/<repo>`, connected with `deftfolk connect Deftfolk/<repo> --upstream owner/repo`), quoting the upstream issue and carrying the project's test command. **#decisions**: "Spec ready". The owner adds `agent:ready`.
+7. The Engineer builds on the fork's `deftfolk/base`, the Reviewer checks it independently, and Product posts an explainer on the fork pull request. **#decisions**: "ready to propose upstream" with the exact command.
+8. The owner reads the explainer, makes sure the upstream issue is accepted and assigned to them, and runs `deftfolk contribute publish Deftfolk/<repo>#<pr>`. It shows exactly what it will do, then, as the owner, opens the upstream pull request with one signed-off commit authored by them, filled from the project's template.
+9. Maintainers review. The office opens a review round: Product writes a fix spec and drafted replies in the fork; the owner approves the spec; the crew builds and reviews the fix; **#decisions**: "run `deftfolk contribute push …` and `deftfolk contribute reply …`". The owner runs them. Reminders follow after 1 and 3 days while maintainers wait.
+10. On merge or close, #crew says so and the contribution ends. `deftfolk contribute status` shows every open contribution and what it waits on.
+
+Support: `conversation` (routing), `assess-upstream`, `scout-issues`, `write-spec`, `explain-change`, `review-to-fix-spec`, `upstream_facts.py`, `ContributionWorkflow`, `deftfolk contribute`, the outbox contract. Offline-tested; not yet run live.
 
 ## Customer zero: Deftfolk builds Deftfolk
 
@@ -217,7 +225,7 @@ Two things must change first:
 | J9 research | Product, Researcher | `conversation`, `research`, `deep-research` (D-116), outbox contract | Exists offline (D-123); outbox workflow and live test pending |
 | J10 marketing | Marketing (low-trust profile, read-only GitHub, D-121, D-123) | `positioning`, `launch-plan`, `announce`; outbox contract to `propose-draft` | Exists offline; outbox workflow and live test pending |
 | J11 sales | Sales | `ideal-customer`, `pipeline`, `outreach-draft` | **Missing** |
-| J12 upstream | Chief of staff (routes), Product | `conversation`, `assess-upstream`, `scout-issues`, `upstream_facts.py`, outbox contract | Phase A exists offline (D-131); live test pending |
+| J12 upstream | Chief of staff (routes), Product, Engineer, Reviewer, the owner's `deftfolk contribute` | `conversation`, `assess-upstream`, `scout-issues`, `write-spec`, `explain-change`, `review-to-fix-spec`, `upstream_facts.py`, `ContributionWorkflow`, outbox contract | Phases A to C exist offline (D-131, D-132); live test pending |
 
 ## What to build next, in order
 

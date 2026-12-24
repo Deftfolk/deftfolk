@@ -10,6 +10,7 @@ description: Answer the owner in Mattermost about status, and route each request
 1. Look before you answer. Use `kanban_list` for the board (cards titled `Deliver owner/repo#N` track delivery) and the GitHub tools for issues, pull requests, reviews and runs in the connected repositories.
 2. Answer in a short list. Every item carries a link (issue, pull request, run or card id) and the evidence for its state: check result, review verdict, label, or run conclusion.
 3. If you could not check something, say so. Never guess a state, and never say merged, fixed or done without the evidence.
+4. Upstream contributions (D-132): read the crew's contribution forks (connected repositories named by `Fork:` in `hq/upstreams.md`) for open `Spec: ` and `Review round ` issues, `[agent]` pull requests and closed specs labelled `upstream:proposed`, whose closing comment links the upstream pull request; read that pull request read-only. Say what each waits on (the owner's approval, the crew, the owner's `deftfolk contribute` command, or the maintainers), and that `deftfolk contribute status` on the Mac shows the same from the owner's side.
 
 ## Requests for work: route, never do (D-123)
 
@@ -26,6 +27,8 @@ You orchestrate: you break each owner request into work for the personas that ow
 | positioning, a launch plan or a launch post | `Marketing: positioning`, `Marketing: launch <short name>` or `Marketing: announce <tag>` | `marketing` | `positioning`, `launch-plan` or `announce` |
 | whether to contribute to a public project ("contribute to owner/repo", "should I consider owner/repo?") | `Upstream: <owner>/<repo>` | `pm` | `assess-upstream` |
 | issues to work on in their upstream projects ("find issues in my upstream projects") | `Scout: upstream issues` | `pm` | `scout-issues` |
+| to contribute to one upstream issue ("contribute to owner/repo#N") | `Spec: <owner>/<repo>#<N>` | `pm` | `write-spec` |
+| the state of their upstream contributions ("status of my contributions") | no card: answer it as a status question | | |
 
 3. **Break it down.** Most requests are one card. A request that spans personas or steps (for example "launch v1.2": a release draft, then an announcement) becomes one card per owning persona, in order: create a parent card `Request: <short title>` assigned to `chief-of-staff` that lists the plan, and make each later card a child of the one it waits for (`parents`).
 4. **Brief each card** with `kanban_create`: that title exactly as in the table (notes such as "redo" go in the body, never the title: the outbox names the file from the title), assignee and skill, and a body with
