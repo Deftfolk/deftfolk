@@ -14,6 +14,9 @@ OPTIONS = {
     "stuck changes-requested": ("edit-spec", "take-over", "retry"),
     "failed": ("split", "retry", "close"),
     "review-failed": ("review-yourself", "retry", "close"),
+    "review-insufficient": ("review-yourself", "retry", "close"),  # D-137
+    "review-unavailable": ("retry", "check-actions", "review-yourself"),
+    "review-no-spec": ("reapprove", "fix-spec"),
     "needs-owner": ("edit-spec", "split", "close"),
     "stalled": ("check-actions", "check-app", "pause"),
     "card-stuck": ("retry-card", "check-endpoint", "drop-card"),
@@ -33,6 +36,8 @@ SAY = {
     "drop-card": "Drop it: archive the card on the board.",
     "check-propose": "Open the run's log, and check that the Propose draft workflow is enabled and the Release App is installed.",
     "propose-yourself": "Propose it yourself: open a pull request adding the card's result as the file named above.",
+    "reapprove": "If the issue is as you want it: remove `agent:ready` and add it again yourself; the review runs again.",
+    "fix-spec": "If the issue changed or is not what you approved: correct it, then remove and add `agent:ready` again.",
     "pause": "Pause delivery: remove `agent:ready` from the waiting issues until this is fixed.",
 }
 WAITS = "Nothing retries until you choose."
@@ -50,6 +55,11 @@ WHY = {
     "stuck changes-requested": ("{fix_runs} fix rounds did not satisfy the Reviewer.", "pr_url", WAITS),
     "failed": ("the Engineer ran {runs} times without opening a pull request.", "last_run", WAITS),
     "review-failed": ("the review run failed {attempts} times.", "last_run", WAITS),
+    # D-137: why a review did not decide, told apart; the reason is the Reviewer's own words, quoted and short
+    "review-insufficient": ("the Reviewer could not verify the change, also after one retry: \"{stated}\".", "last_run", WAITS),
+    "review-unavailable": ("the Reviewer ran {attempts} times on this commit without posting a review.", "last_run", WAITS),
+    "review-no-spec": ("the Reviewer could not confirm the spec you approved: \"{stated}\". This is usually an edit "
+                       "after approval or a missing `agent:ready`.", "pr_url", WAITS),
     "stalled": ("a {pending} dispatch started no run for 2 hours.", "url", WAITS),
     "close-superseded": ("an old pull request could not be closed after it was replaced. Close it.", "prs", "Both stay open."),
     "state-unavailable": ("GitHub cannot be read right now, so delivery is paused.", None, "It resumes on its own when GitHub answers."),
@@ -71,6 +81,9 @@ WHY = {
 }
 
 
+LONG = {"stated": 120}  # D-137: a review's stated reason gets a little more room, still one quoted line
+
+
 def render(m):
     """One owner post. Titles are untrusted: quoted, Markdown escaped, mentions broken (D-122)."""
     why, link, then = WHY[m["situation"]]
@@ -80,7 +93,7 @@ def render(m):
     except ValueError:
         pass
     what = activity_feed.shown(title) if title else f"{m.get('repo', 'delivery')}#{m.get('issue', '')}".rstrip("#")
-    fields = {k: activity_feed.shown(str(v), 40)[1:-1] for k, v in m.items() if isinstance(v, (str, int))}
+    fields = {k: activity_feed.shown(str(v), LONG.get(k, 40))[1:-1] for k, v in m.items() if isinstance(v, (str, int))}
     url = m.get(link) if link else None
     url = ", ".join(url) if isinstance(url, list) else url
     command = m.get("command") or ""

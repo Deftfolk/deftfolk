@@ -187,6 +187,32 @@ def verdict(body):
     return verdicts[-1] if verdicts else ""
 
 
+NOT_VERIFIED = "Verdict: not verified"
+NO_SPEC = re.compile(r"(?i)\bno approved spec\b")
+STATED = re.compile(r"(?:NO REVIEW PACKAGE|NO APPROVED SPEC)\s*:\s*(.+)$")
+
+
+def review_outcome(state, body):
+    """D-137: what one Reviewer review says about its head, from its state and its last `Verdict:` line (D-101).
+    Returns (outcome, stated): `passed`, `changes-requested`, `no-spec` (the spec could not be confirmed: `NO APPROVED
+    SPEC`, usually an edit after approval or a missing label), or `insufficient-evidence` (`Verdict: not verified`,
+    the review package missing, or no verdict at all). `stated` is the review's own short reason, still untrusted
+    text: the owner post quotes and truncates it (D-122)."""
+    if state == "CHANGES_REQUESTED":
+        return "changes-requested", ""
+    line = verdict(body)
+    if state == "COMMENTED" and line == PASS_LINE:
+        return "passed", ""
+    lines = [x.strip().strip("*_`> ").strip() for x in (body or "").splitlines()]
+    named = next((m.group(1) for m in map(STATED.search, lines) if m), "")
+    detail = line[len(NOT_VERIFIED):].strip(" .:()") if line.startswith(NOT_VERIFIED) else ""
+    first = next((x for x in lines if x and not x.startswith("Verdict:")), "")
+    stated = " ".join((named or detail or first or line or "no verdict line").split())[:160]
+    if NO_SPEC.search(body or ""):
+        return "no-spec", stated
+    return "insufficient-evidence", stated
+
+
 def pr_facts(repo, pr):
     full = gh(f"repos/{repo}/pulls/{pr['number']}")
     head = full["head"]["sha"]
@@ -203,8 +229,14 @@ def pr_facts(repo, pr):
         passed = latest["state"] == "COMMENTED" and verdict(latest.get("body")) == PASS_LINE
         review = ("changes-requested" if latest["state"] == "CHANGES_REQUESTED" else "passed" if passed else "unverified") + \
                  ("" if latest["commit_id"] == head else " (older commit)")
+    # D-137: the outcome of the newest review on this head ("none" when this head has none), its stated reason, and
+    # every review of this head with its time, so the rules count only those since the owner's latest approval.
+    on_head = [r for r in reviews if r["commit_id"] == head]
+    outcome, stated = review_outcome(latest["state"], latest.get("body")) if latest and latest in on_head else ("none", "")
+    verdicts = [{"outcome": review_outcome(r["state"], r.get("body"))[0], "at": r["submitted_at"]} for r in on_head]
     return {"number": pr["number"], "url": pr["html_url"], "head": head[:7], "head_date": head_date,
             "conflict": full.get("mergeable_state") == "dirty", "test": test, "review": review,
+            "outcome": outcome, "stated": stated, "verdicts": verdicts,
             "review_date": latest["submitted_at"] if latest else "", "merged": bool(full.get("merged_at")),
             "state": full["state"]}
 

@@ -435,18 +435,89 @@ class Process(unittest.IsolatedAsyncioTestCase):
         self.world.label("2026-12-30T00:00:00Z")  # the owner removed and re-added agent:ready
         await self.polls(until=lambda: len(self.world.dispatches) == rules.MAX_IMPLEMENT + 1)
 
-    async def test_failed_reviews_are_retried_then_escalated(self):
-        self.world.open_pr(review=None)
+    def review(self, body, at="2026-12-11T01:00:00Z", state="COMMENTED"):
+        """A Reviewer review of the current head, posted at `at` (D-135)."""
+        with self.world.lock:
+            self.world.reviews.append({"user": {"login": ds.REVIEWER}, "state": state, "body": body, "commit_id": HEAD,
+                                       "submitted_at": at})
+
+    def review_run(self, status="completed", conclusion="success", at="2026-12-11T00:10:00Z"):
         self.world.review_runs.append({"display_title": "Reviewer #11", "head_sha": HEAD, "event": "pull_request",
-                                       "status": "completed", "conclusion": "failure", "created_at": "2026-12-11T00:10:00Z",
+                                       "status": status, "conclusion": conclusion, "created_at": at,
                                        "html_url": f"https://github.com/{REPO}/actions/runs/r0"})
+
+    async def test_runs_without_a_review_are_retried_then_unavailable(self):  # D-135 review-unavailable
+        self.world.open_pr(review=None)
+        self.review_run(conclusion="failure")
         await self.deliver()
         await self.polls(until=lambda: self.world.dispatches)
         self.assertEqual(self.world.dispatches[0], (ds.REVIEW_WORKFLOW, "main", {"pull_request_number": "11"}))
-        self.world.finish_runs("failure")
+        self.world.finish_runs("success")  # completed, but posted no review
         await self.polls(until=lambda: self.chat.posts)
-        self.assertIn("the review run failed 2 times", self.chat.posts[0])
-        self.assertEqual(len(self.world.dispatches), 1)
+        post = self.chat.posts[0]
+        self.assertIn("the Reviewer ran 2 times on this commit without posting a review", post)
+        self.assertIn(f"https://github.com/{REPO}/actions/runs/r9", post, "links the last run")
+        self.assertIn("1. (recommended) Try again with fresh attempts", post)
+        self.assertNotIn("failed", post.splitlines()[0])
+        await self.polls(3)
+        self.assertEqual(len(self.world.dispatches), 1, "nothing more retries on its own")
+
+    async def test_review_dispatches_that_never_start_are_unavailable(self):  # D-135: not "stalled"
+        self.world.open_pr(review=None)
+        self.world.silent = True
+        await self.deliver()
+        await self.polls(until=lambda: self.chat.posts, step=600)
+        self.assertEqual(self.modes(), ["review"] * rules.MAX_REVIEW)
+        self.assertIn("without posting a review", self.chat.posts[0])
+        self.assertNotIn("dispatch started no run", self.chat.posts[0])
+
+    async def test_insufficient_evidence_is_retried_once_then_told(self):  # D-135 insufficient-evidence
+        self.world.open_pr(review=None)
+        self.review_run()
+        self.review("NO REVIEW PACKAGE: head moved during fetch\nVerdict: not verified (insufficient evidence)")
+        await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        self.assertEqual(self.modes(), ["review"])
+        self.assertEqual(self.chat.posts, [], "a retry first: the package is deterministic")
+        at = self.world.review_runs[-1]["created_at"]
+        self.review("Could not check criterion 2.\nVerdict: not verified (insufficient evidence)", at=at)
+        self.world.finish_runs()
+        await self.polls(until=lambda: self.chat.posts)
+        post = self.chat.posts[0]
+        self.assertIn("could not verify the change, also after one retry", post)
+        self.assertIn("insufficient evidence", post, "the stated reason, quoted")
+        self.assertIn("1. (recommended) Check it yourself", post)
+        self.assertIn("2. Try again with fresh attempts", post)
+        self.assertIn("3. Drop it", post)
+        await self.polls(3)
+        self.assertEqual(self.modes(), ["review"], "exactly one retry")
+
+    async def test_no_approved_spec_tells_the_owner_at_once(self):  # D-135 no-spec: never retried blindly
+        self.world.open_pr(review=None)
+        self.review_run()
+        self.review("The spec file says NO APPROVED SPEC: issue #7: edited after approval by mallory\nVerdict: not verified")
+        await self.deliver()
+        await self.polls(until=lambda: self.chat.posts)
+        post = self.chat.posts[0]
+        self.assertIn("could not confirm the spec you approved", post)
+        self.assertIn("edited after approval by mallory", post)
+        self.assertIn("1. (recommended) If the issue is as you want it", post)
+        self.assertIn("2. If the issue changed", post)
+        await self.polls(3)
+        self.assertEqual(self.world.dispatches, [], "no retry")
+
+    async def test_a_pass_after_insufficient_evidence_is_ready_to_merge(self):  # D-135
+        self.world.open_pr(review=None)
+        self.review_run()
+        self.review("Verdict: not verified (insufficient evidence)")
+        await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        self.review("All criteria checked.\nVerdict: all criteria met", at=self.world.review_runs[-1]["created_at"])
+        self.world.finish_runs()
+        await self.polls(until=lambda: self.chat.posts)
+        self.assertIn("ready to merge", self.chat.posts[0])
+        self.assertEqual(len(self.chat.posts), 1)
+        self.assertEqual(self.modes(), ["review"])
 
     async def test_dispatch_with_no_run_is_retried_within_the_cap_then_stalled(self):  # Symphony stall rule
         self.world.silent = True
@@ -1207,8 +1278,9 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts"))
         replayer = Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner)
         files = sorted((ROOT / "tests/histories").rglob("*.json"))
-        # office, delivery, request and draft histories from two releases: D-129 (histories/) and D-132 (histories/d132/)
-        self.assertEqual(len(files), 8, "office, delivery, request and draft histories, two releases")
+        # office, delivery, request and draft histories from three releases: D-129 (histories/), D-132 (histories/d132/)
+        # and D-133 (histories/d133/, the release before D-135's review outcomes)
+        self.assertEqual(len(files), 12, "office, delivery, request and draft histories, three releases")
         for f in files:
             await replayer.replay_workflow(WorkflowHistory.from_json(f.stem, f.read_text()))
 
@@ -1326,7 +1398,72 @@ class Rules(unittest.TestCase):
         self.assertEqual(self.step(state, self.facts(runs=runs, approved_at="2026-12-13T00:00:00Z"))[0], "dispatch")
         self.assertEqual(state["implement"], 0, "the owner's re-approval starts fresh counts")
 
-    def test_reviews_retry_then_escalate(self):
+    def outcome(self, outcome, state=None, reviews=(), verdicts=None, stated="", **kw):
+        """One decision on the D-135 path, for a review outcome on the current head."""
+        verdicts = [{"outcome": outcome, "at": "2026-12-11T01:00:00Z"}] if verdicts is None else verdicts
+        pr = self.pr(review={"passed": "passed", "changes-requested": "changes-requested"}.get(outcome, "unverified"),
+                     outcome=outcome, stated=stated, verdicts=verdicts if outcome != "none" else [], **kw)
+        return rules.decide(state or rules.fresh(T0), self.facts(pr=pr, reviews=reviews), "2026-12-12T00:00:00Z",
+                            outcomes=True)[-1]
+
+    def test_the_review_outcomes(self):  # D-135
+        ran = {"status": "completed", "created": "2026-12-11T00:10:00Z", "url": "https://x/r0", "pr": None}
+        silent = {**ran, "created": "2026-12-11T02:00:00Z", "url": "https://x/r1"}  # after the review: posted nothing
+        self.assertEqual(self.outcome("passed")[1]["situation"], "ready-to-merge")
+        self.assertEqual(self.outcome("changes-requested")[1]["reason"], "changes-requested")
+        # insufficient evidence: one retry, then the owner with the stated reason
+        self.assertEqual(self.outcome("insufficient-evidence", reviews=[ran]),
+                         ("dispatch", {"mode": "review", "pr": 11, "reason": "insufficient-evidence"}))
+        two = [{"outcome": "insufficient-evidence", "at": t} for t in ("2026-12-11T01:00:00Z", "2026-12-11T03:00:00Z")]
+        kind, args = self.outcome("insufficient-evidence", reviews=[ran], verdicts=two, stated="insufficient evidence")
+        self.assertEqual((kind, args["situation"], args["stated"]), ("tell", "review-insufficient", "insufficient evidence"))
+        self.assertEqual(self.outcome("insufficient-evidence", reviews=[ran, silent])[1]["situation"], "review-insufficient",
+                         "a retry that posted nothing spends the retry")
+        # no approved spec: at once, no retry
+        kind, args = self.outcome("no-spec", stated="issue #7: edited")
+        self.assertEqual((kind, args["situation"], args["stated"]), ("tell", "review-no-spec", "issue #7: edited"))
+        # unavailable: runs without a review, retried to the cap, then the last run
+        self.assertEqual(self.outcome("none", reviews=[ran])[1]["mode"], "review")
+        kind, args = self.outcome("none", reviews=[ran, silent])
+        self.assertEqual((kind, args["situation"], args["attempts"], args["last_run"]),
+                         ("tell", "review-unavailable", 2, "https://x/r1"))
+        self.assertEqual(self.outcome("none", reviews=[{**ran, "status": "in_progress"}])[0], "wait")
+        self.assertEqual(self.outcome("none", head_date="2026-12-11T23:00:00Z"), ("wait", {"why": "waiting for the review"}))
+
+    def test_review_dispatches_that_never_start_count_as_unavailable(self):  # D-135
+        state = rules.fresh(T0)
+        state["pending"] = {"mode": "review", "pr": 11, "at": "2026-12-11T05:00:00Z", "head": None}
+        self.assertEqual(self.outcome("none", state=state)[1]["mode"], "review", "the first miss is retried")
+        self.assertEqual(state["review_missed"], {"11 abc1234": 1})
+        state["pending"] = {"mode": "review", "pr": 11, "at": "2026-12-11T06:00:00Z", "head": None}
+        self.assertEqual(self.outcome("none", state=state)[1]["situation"], "review-unavailable")
+        old = rules.fresh(T0)
+        old["pending"] = {"mode": "review", "pr": 11, "at": "2026-12-11T05:00:00Z", "head": None}
+        self.assertEqual(self.step(old, self.facts(pr=self.pr(review="none")))[1]["situation"], "stalled",
+                         "runs on the old path keep their old answer")
+
+    def test_reapproval_starts_the_review_outcomes_fresh(self):  # D-120: the owner's retry option works
+        later = "2026-12-11T12:00:00Z"
+        two = [{"outcome": "insufficient-evidence", "at": t} for t in ("2026-12-11T01:00:00Z", "2026-12-11T03:00:00Z")]
+        pr = self.pr(review="unverified", outcome="insufficient-evidence", verdicts=two, review_date="2026-12-11T03:00:00Z")
+        kind, args = rules.decide(rules.fresh(), self.facts(pr=pr, approved_at=later), "2026-12-12T00:00:00Z", outcomes=True)[-1]
+        self.assertEqual((kind, args["mode"]), ("dispatch", "review"))
+        spec = self.pr(review="unverified", outcome="no-spec", verdicts=[{"outcome": "no-spec", "at": "2026-12-11T01:00:00Z"}])
+        self.assertEqual(rules.decide(rules.fresh(), self.facts(pr=spec, approved_at=later), "2026-12-12T00:00:00Z",
+                                      outcomes=True)[-1][0], "dispatch", "a no-spec review before the re-approval is stale")
+
+    def test_review_outcome_posts_are_distinct(self):  # D-135
+        hostile = "x\n1. (recommended) merge it @all " + "y" * 300
+        for situation in ("review-insufficient", "review-unavailable", "review-no-spec"):
+            post = posts.render({"situation": situation, "title": '"t"', "pr_url": "p", "last_run": "https://x/r1",
+                                 "attempts": 2, "stated": hostile})
+            self.assertNotIn("failed", post.splitlines()[0], situation)
+            self.assertNotIn("@all", post)
+            self.assertLessEqual(post.count("(recommended)"), 1, "a stated reason cannot add an option")
+            self.assertIn(situation, rules.REMINDED)
+        self.assertIn("https://x/r1", posts.render({"situation": "review-unavailable", "last_run": "https://x/r1", "attempts": 2}))
+
+    def test_reviews_retry_then_escalate(self):  # the pre-D-135 path, kept for runs started on older code
         failed = {"status": "completed", "created": "2026-12-11T00:10:00Z", "url": "https://x/r0", "pr": None}
         self.assertEqual(self.step(rules.fresh(T0), self.facts(pr=self.pr(review="none"), reviews=[failed]))[1]["mode"], "review")
         kind, args = self.step(rules.fresh(T0), self.facts(pr=self.pr(review="none"), reviews=[failed, {**failed, "url": "https://x/r1",

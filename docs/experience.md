@@ -134,7 +134,7 @@ Start: #decisions ("Stuck: X, two fix rounds failed").
 
 1. The post offers two or three options with a recommendation, each with the one GitHub step that enacts it (for example "close the PR and re-approve", "edit the criteria", "take it over yourself").
 
-Support: the delivery workflow attaches a fixed set of 2 or 3 options to each stuck situation (stuck per reason, failed, review-failed, needs-owner, stalled), each worded with its one GitHub step in `crew/process/posts.py` (D-120, D-124). "Retry" means removing and re-adding `agent:ready`: attempts count only from the owner's latest approval. Live test pending.
+Support: the delivery workflow attaches a fixed set of 2 or 3 options to each stuck situation (stuck per reason, failed, the review outcomes `review-insufficient`, `review-unavailable` and `review-no-spec` (D-135; `review-failed` for runs started before it), needs-owner, stalled), each worded with its one GitHub step in `crew/process/posts.py` (D-120, D-124). "Retry" means removing and re-adding `agent:ready`: attempts count only from the owner's latest approval. Live test pending.
 
 A persona card that crashed or timed out (for example during a model outage, when Hermes gives up after two failures) is re-queued by the supervisor workflow after 5, 15 and 45 minutes and 2 hours, within the persona's spend cap; only if it still fails does the owner get one post with options. Cards blocked on purpose (waiting for a pull request or for the owner) are never re-queued (D-129). Offline-tested; live test pending.
 
