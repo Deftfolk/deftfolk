@@ -4,6 +4,7 @@ output, pod `deftfolk` never touched, volumes always kept, and the default Deftf
 The static checks need PyYAML; the syntax checks and the end-to-end converge need ansible-playbook (the pinned one in CI,
 .github/ci-requirements.txt). Locally they skip with a reason when either is missing; with DEFTFOLK_REQUIRE_TEMPORAL=1
 (CI) a missing tool fails. The converge runs against stub podman and launchctl in a scratch HOME: nothing live."""
+from __future__ import annotations  # Python 3.9 (macOS's own python3) runs `deftfolk upgrade`'s tests
 import json
 import os
 import re

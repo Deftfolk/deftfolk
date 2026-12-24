@@ -286,7 +286,7 @@ Models are set per install in your local configuration, never in the repository.
 - a GitHub organization you own, where you will create one GitHub App per agent persona;
 - an OpenAI-compatible model endpoint with an API key and at least two model families, so the reviewer is independent.
 
-**Install.** Follow [the install guide](docs/install.md). It stops at every step that needs you: creating the persona GitHub Apps, credentials, the backup bucket, and connecting a repository. Experts can instead hand the [bring-up guide](.claude/skills/deftfolk-bringup/SKILL.md) to a coding agent and ask it to *install Deftfolk*. It stops at the same owner checkpoints.
+**Install.** Follow [the install guide](docs/install.md). It stops at every step that needs you: creating the persona GitHub Apps, credentials, the backup bucket, and connecting a repository. `deploy/bin/deftfolk doctor` checks your progress at any point: it changes nothing, prints the exact fix for each missing piece and names the next command. Experts can instead hand the [bring-up guide](.claude/skills/deftfolk-bringup/SKILL.md) to a coding agent and ask it to *install Deftfolk*. It stops at the same owner checkpoints.
 
 **First successful workflow.** Connect a public repository that has an `AGENTS.md` and a passing CI job named `test`:
 
@@ -296,11 +296,12 @@ deploy/bin/deftfolk connect OWNER/REPO   # apply
 deploy/bin/deftfolk check OWNER/REPO     # must exit 0
 ```
 
-Then ask `@chief-of-staff` in Mattermost for a small change. Approve the spec issue with `agent:ready`, wait for "ready to merge" in `#decisions`, read the review and merge.
+Then ask `@chief-of-staff` in Mattermost for a small change. Approve the spec issue with `agent:ready`, wait for "ready to merge" in `#decisions`, read the review and merge. Step 10 of [the install guide](docs/install.md) walks through this in a practice repository, with what you should see at each step and a troubleshooting table.
 
 ## Day-to-day commands
 
 ```sh
+deploy/bin/deftfolk doctor               # preflight: tools, config, credentials, and the next step
 deploy/bin/deftfolk status               # crew release, containers, board
 deploy/bin/deftfolk stop | resume        # the stop switch
 deploy/bin/deftfolk upgrade --latest     # test, then switch to the latest reviewed release

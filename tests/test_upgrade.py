@@ -45,6 +45,7 @@ class Upgrade(unittest.TestCase):
             d.mkdir(parents=True)
         (self.home / "config.env").write_text("HERMES_IMAGE=localhost/hermes:test\n")
         (self.home / "secrets/mattermost.env").write_text("MM_DB_PASSWORD=x\n")
+        (self.home / "secrets/hermes-apps/chief-of-staff.pem").write_text("key\n")  # the pod mounts it as a file
         for name, body in FAKES.items():
             (fakes / name).write_text("#!/usr/bin/env bash\n" + body + "\n")
             (fakes / name).chmod(0o755)

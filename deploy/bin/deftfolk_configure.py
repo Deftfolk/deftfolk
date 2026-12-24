@@ -89,9 +89,15 @@ def check_low_trust(pack):
 def configure_hermes():
     pack = json.loads((CREW / "hermes/profiles.json").read_text())
     check_low_trust(pack)  # before anything is applied
+    if not (DIR / "config/models.json").is_file():
+        sys.exit(f"deftfolk: missing {DIR}/config/models.json (copy crew/models.example.json, step 3 of docs/install.md); "
+                 "'deftfolk doctor' lists everything still missing")
     models = json.loads((DIR / "config/models.json").read_text())
-    spend_config(models)
     endpoint = env_file(SECRETS / "endpoint.env")
+    if not endpoint.get("DEFTFOLK_MODEL_API_KEY"):
+        sys.exit(f"deftfolk: {SECRETS}/endpoint.env lacks DEFTFOLK_MODEL_API_KEY (step 4 of docs/install.md); "
+                 "'deftfolk doctor' lists everything still missing")
+    spend_config(models)
     mm = env_file(SECRETS / "mattermost.env")
     readonly = (SECRETS / "gh-readonly.token").read_text().strip() if (SECRETS / "gh-readonly.token").exists() else ""
     existing = hermes("profile", "list")
