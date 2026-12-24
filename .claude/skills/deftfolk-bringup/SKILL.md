@@ -51,6 +51,14 @@ Follow these steps in order. **Stop at every "Owner:" step** and wait for the ow
 - **Owner:** install `deploy/launchd/dev.deftfolk.refresh.plist` (weekly refresh, D-99), with `REPO`, `HOME` and `DEFTFOLK_DIR` edited.
 - **Owner:** set a price for every model in `config/models.json` (`prices_usd_per_mtok`, see `crew/models.example.json`) and check the caps in `config/spend.json` (configure writes the crew pack's defaults once). A missing price holds that persona: with no entry for its model and no `*` entry, its scheduled jobs skip and nothing is dispatched to it until you add one (D-128). Then run `deploy/bin/deftfolk spend report` and install `deploy/launchd/dev.deftfolk.spend.plist` (every 15 minutes), with `REPO`, `HOME` and `DEFTFOLK_DIR` edited: without it the gh-aw usage ledger goes stale and the brief shows the workers' spend as unavailable.
 
+## 7b. Contribute upstream (optional, D-132)
+For a public project the owner does not control (its profile merged in `hq/upstreams/`, its section in `hq/upstreams.md`):
+- **Owner:** fork the project into the Deftfolk organisation (GitHub: Fork, owner `Deftfolk`, copy only the default branch), enable Issues in the fork's settings, and enable Actions on the fork's Actions tab (GitHub disables workflows in new forks).
+- **Owner:** make sure the persona Apps reach the fork: with "All repositories" nothing is needed (connect prints a warning, D-132); with selected repositories, add the fork to the Engineer, Reviewer, Chief of staff and PM Apps. The PM App needs `pull_requests: write` to post explainers; accept the permission update if GitHub asks.
+- `deploy/bin/deftfolk plan Deftfolk/<repo> --upstream <owner>/<repo>`; show the owner the changes (a `deftfolk/base` branch made the default, `main` left as the upstream mirror). **Owner:** confirm, then `deploy/bin/deftfolk connect Deftfolk/<repo> --upstream <owner>/<repo>` and `deploy/bin/deftfolk check Deftfolk/<repo>`.
+- Optional: edit `$DEFTFOLK_DIR/config/upstreams.json` for the project's acceptance label (`accepted_label`) and the paths it does not take from outsiders (`forbidden_paths`).
+- The owner proposes work with `deploy/bin/deftfolk contribute publish|push|reply` using their own `gh` login, and sees progress with `deploy/bin/deftfolk contribute status`.
+
 ## 8. Verify
 - Ask `@chief-of-staff` and `@pm` in `#decisions` who they are; both answer as themselves.
 - `deploy/bin/deftfolk stop` then `deploy/bin/deftfolk resume`.

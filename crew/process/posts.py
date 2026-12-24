@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/chief-of-staff"))
 import activity_feed  # noqa: E402
+from rules import COMMAND  # noqa: E402
 
 # J7, D-120: what the owner can do about stuck work, recommended first, each with its one GitHub step.
 OPTIONS = {
@@ -54,6 +55,12 @@ WHY = {
     "draft-pr": ("a draft is waiting for your review.", "pr_url", "Nothing is published until you merge it."),
     "card-stuck": ("the {persona} card {card} failed {attempts} more times after being re-queued.", None,
                    "It stays blocked until you choose."),
+    "ready-to-propose": ("passed review, and Product explained it on the pull request: read that first. Then propose it "
+                         "upstream from your Mac, as you:", "pr_url", "Nothing reaches the upstream project until you run it."),
+    "upstream-feedback": ("maintainers left feedback on your upstream pull request. Product is turning it into a fix spec "
+                          "for you to approve and draft replies for you to post.", "pr_url",
+                          "The maintainers wait on you; nothing is posted upstream unless you run the commands."),
+    "contribution-closed": ("your upstream pull request was {outcome}.", "pr_url", "The crew's part is finished."),
     "draft-rejected": ("this card's draft was not proposed: {reason}.", None,
                        "No draft pull request is opened; ask the persona to redo the card."),
 }
@@ -71,6 +78,9 @@ def render(m):
     fields = {k: activity_feed.shown(str(v), 40)[1:-1] for k, v in m.items() if isinstance(v, (str, int))}
     url = m.get(link) if link else None
     url = ", ".join(url) if isinstance(url, list) else url
+    command = m.get("command") or ""
+    if command and COMMAND.match(command):  # D-132: built from config and validated refs only, so shown as code
+        url = f"{url} `{command}`" if url else f"`{command}`"
     reminder = f"{m['reminder']}, waiting {m['waited']}: " if m.get("reminder") else ""  # V2; same post, no new options
     lines = [reminder + " ".join(x for x in (f"{what}:", why.format_map(Default(fields)), url, then) if x)]
     for i, option in enumerate(OPTIONS.get(m["situation"], ()), 1):

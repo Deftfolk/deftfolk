@@ -17,7 +17,7 @@ from temporalio.exceptions import ActivityError, WorkflowAlreadyStartedError
 
 with workflow.unsafe.imports_passed_through():
     from draft_path import Rejected, route
-    from rules import BACKOFF, POLL, REMIND_AFTER, REMINDED, decide, delivery_id, fresh, iso, waited
+    from rules import BACKOFF, POLL, REMIND_AFTER, REMINDED, contribution_id, decide, delivery_id, fresh, iso, round_card, waited
 
 TASK_QUEUE = "deftfolk"
 # Version safety (D-129): an upgrade restarts the worker while workflows are mid-flight, so every change that adds,
@@ -25,6 +25,7 @@ TASK_QUEUE = "deftfolk"
 # started on older code keep their old path until they continue as new, about once a day. The replay test in
 # tests/test_process.py replays histories recorded from the previous release (tests/histories/) against this code.
 D129 = "d129-reminders-supervisor-daily-runs"
+D132 = "d132-upstream-contributions"  # explainer cards in forks, the office's contributions section
 DAY = 288  # polls of 5 minutes: each long-lived run continues as new about once a day
 
 READ = dict(start_to_close_timeout=timedelta(minutes=3), schedule_to_close_timeout=timedelta(minutes=30),
@@ -139,6 +140,11 @@ class DeliveryWorkflow:
                         await self.attempt("remove_label", repo, issue, args["label"], state["approved_at"])
                     elif kind == "dispatch":
                         await self.dispatch(state, facts, args)
+                    elif kind == "card" and workflow.patched(D132):  # D-132: Product explains a reviewed fork change
+                        self.status = "waiting for Product's explainer"
+                        if await self.attempt("open_card", args) == "over-budget":
+                            await self.tell(state, repo, issue, {"situation": "budget", "persona": "pm",
+                                                                 "key": f"budget pm {iso(workflow.now())[:10]}"}, facts)
                 if self.reminder and self.reminder["key"] not in self.asked:
                     await self.unremind()  # the owner acted: the decision is no longer asked
             try:  # the next poll, or sooner when poked
@@ -325,6 +331,96 @@ class SupervisorWorkflow:
 
 
 @workflow.defn
+class ContributionWorkflow:
+    """D-132: watches one upstream pull request the owner opened with `deftfolk contribute publish`, read-only, until it
+    is merged or closed. New maintainer feedback (reviews, review comments, conversation comments, failed checks) opens
+    one `Review round:` card for Product, which writes a fix spec in the fork and drafted replies for the owner; the
+    owner approves the spec with `agent:ready` and later runs `deftfolk contribute push` and `reply` themselves. The
+    owner is reminded after 1 and 3 days while the maintainers wait (ReminderWorkflow), settled when the owner pushes.
+    It holds no authority and writes nothing upstream: its only writes are a board card and posts, both refused while
+    the office is stopped, and no card is opened over Product's spend cap (D-128)."""
+
+    def __init__(self):
+        self.status = "starting"
+        self.poked = False
+
+    @workflow.signal
+    def poke(self):
+        self.poked = True
+
+    @workflow.query
+    def situation(self) -> str:
+        return self.status
+
+    @workflow.run
+    async def run(self, record: dict, owner: str, state: dict | None = None) -> str:
+        state = state or {"seen": [], "rounds": 0, "told": [], "reminder": None}
+        url = f"https://github.com/{record['upstream']}/pull/{record['number']}"
+        for _ in range(DAY):  # then continue as new with the same state: bounded history
+            try:
+                facts = await workflow.execute_activity("upstream_pr", args=[record["upstream"], record["number"]], **READ)
+            except ActivityError:
+                facts, self.status = None, "upstream unreadable, retrying"
+            if facts and facts["state"] in ("merged", "closed"):
+                if await self.say("tell_crew", [f"Contribution {facts['state']}", f"{record['upstream']}#{record['number']}"]):
+                    await self.unremind(state)
+                    await self.say("tell_owner", [{"situation": "contribution-closed", "outcome": facts["state"],
+                                                   "title": facts["title"], "pr_url": url, "key": f"closed {url}"}])
+                    self.status = facts["state"]
+                    return facts["state"]
+            elif facts:
+                if state["reminder"] and facts["head"] != state["reminder"]["head"]:
+                    await self.unremind(state)  # the owner pushed a new round: the maintainers are answered
+                new = [i for i in facts["feedback"] if i["id"] not in state["seen"]]
+                self.status = "watching" if not new else "new feedback"
+                if new:
+                    await self.round(record, state, facts, new, url)
+            try:
+                await workflow.wait_condition(lambda: self.poked, timeout=POLL)
+            except asyncio.TimeoutError:
+                pass
+            self.poked = False
+        workflow.continue_as_new(args=[record, owner, state])
+
+    async def round(self, record, state, facts, new, url):
+        card = round_card(record, new)
+        try:
+            opened = await workflow.execute_activity("open_card", card, **ACT)
+        except ActivityError as e:  # stopped, or the board is down: nothing is marked seen, tried next poll
+            self.status = f"review round not opened yet: {getattr(e.cause, 'message', e)}"
+            return
+        if opened == "over-budget":
+            key = f"budget pm {iso(workflow.now())[:10]}"
+            if key not in state["told"] and await self.say("tell_owner", [{"situation": "budget", "persona": "pm", "key": key,
+                                                                           "url": url}]):
+                state["told"] = state["told"][-20:] + [key]
+            self.status = "review round waits for Product's budget"
+            return
+        state["seen"] = (state["seen"] + [i["id"] for i in new])[-500:]
+        state["rounds"] += 1
+        self.status = f"review round {state['rounds']} opened"
+        await self.say("tell_crew", [f"Review round {state['rounds']} opened", f"{record['upstream']}#{record['number']}"])
+        message = {"situation": "upstream-feedback", "title": facts["title"], "pr_url": url, "key": card["key"]}
+        if await self.say("tell_owner", [message]):
+            await self.unremind(state)
+            state["reminder"] = {"id": reminder_id("contrib", record["upstream"], record["number"], state["rounds"]),
+                                 "head": facts["head"]}
+            await remind(state["reminder"]["id"], message, iso(workflow.now()))
+
+    async def say(self, name, args):
+        try:
+            await workflow.execute_activity(name, args=args, **NUDGE)
+            return True
+        except ActivityError:
+            return False  # stopped or chat down: said later, or not at all for a crew line
+
+    async def unremind(self, state):
+        if state.get("reminder"):
+            await settle(state["reminder"]["id"])
+            state["reminder"] = None
+
+
+@workflow.defn
 class OfficeWorkflow:
     """The starter: every poll, start a delivery for each newly labelled issue, announce new specs once (V2), and
     turn newly completed draft cards into draft workflows. Its memory is carried across continue-as-new."""
@@ -336,6 +432,8 @@ class OfficeWorkflow:
             sections = [self.deliveries, self.specs, self.requests, self.drafts]
             if workflow.patched(D129):
                 sections += [self.draft_prs, self.cards]
+            if workflow.patched(D132):
+                sections += [self.contributions]
             for section in sections:
                 try:  # sections are independent: an outage in one never holds back the others
                     await section(repos, owner, memory)
@@ -403,6 +501,23 @@ class OfficeWorkflow:
                 seen.append(c["id"])
         memory["supervised"] = [i for i in seen if i in {c["id"] for c in stuck}]
 
+    async def contributions(self, repos, owner, memory):
+        """D-132: one ContributionWorkflow per upstream pull request the owner opened with `deftfolk contribute`."""
+        records = await workflow.execute_activity("open_contributions", **OFFICE_READ)
+        seen = memory.setdefault("contributions", [])
+        for record in records:
+            wid = contribution_id(record["upstream"], record["number"])
+            if wid not in seen:
+                try:
+                    await workflow.start_child_workflow(
+                        ContributionWorkflow.run, args=[record, owner], id=wid,
+                        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE_FAILED_ONLY,
+                        parent_close_policy=workflow.ParentClosePolicy.ABANDON)
+                except WorkflowAlreadyStartedError:
+                    pass
+                seen.append(wid)
+        memory["contributions"] = [w for w in seen if w in {contribution_id(r["upstream"], r["number"]) for r in records}]
+
     async def requests(self, repos, owner, memory):
         requests = await workflow.execute_activity("open_requests", **OFFICE_READ)
         for card in requests:
@@ -442,4 +557,5 @@ class OfficeWorkflow:
         memory["primed"] = True
 
 
-WORKFLOWS = [DeliveryWorkflow, DraftWorkflow, RequestWorkflow, OfficeWorkflow, ReminderWorkflow, SupervisorWorkflow]
+WORKFLOWS = [DeliveryWorkflow, DraftWorkflow, RequestWorkflow, OfficeWorkflow, ReminderWorkflow, SupervisorWorkflow,
+             ContributionWorkflow]

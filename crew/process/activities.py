@@ -64,11 +64,38 @@ def refuse(message):
     return ApplicationError(message, type="NotApproved", non_retryable=True)
 
 
+def config_dir():
+    """The owner's local config, mounted read-only (D-128): the crew can read it and never change it."""
+    return Path(os.environ.get("DEFTFOLK_CONFIG_DIR") or "/run/deftfolk-config")
+
+
+def read_json(path, default):
+    """A missing file is the default; an unreadable or malformed one raises, so it is never read as "none" (D-122)."""
+    if not path.exists():
+        return default
+    data = json.loads(path.read_text())
+    if not isinstance(data, type(default)):
+        raise ValueError(f"{path.name}: unexpected content")
+    return data
+
+
+def epoch_iso(value):
+    """Board timestamps as ISO 8601 UTC, whether the CLI gives epoch seconds or a string."""
+    if isinstance(value, (int, float)):
+        return time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(value))
+    return str(value or "")
+
+
 class Activities:
-    def __init__(self, github, board, chat, switch, owner, repos=list):
+    def __init__(self, github, board, chat, switch, owner, repos=list, config=None):
         self.github, self.board, self.chat, self.switch, self.owner = github, board, chat, switch, owner
         self.repos = repos  # read at each call, so a newly connected repository needs no restart
+        self.config = Path(config) if config else config_dir()
         self.recent = []
+
+    def upstreams(self):
+        """D-132: contribution forks and their upstream (config/upstreams.json, written by `deftfolk connect --upstream`)."""
+        return read_json(self.config / "upstreams.json", {})
 
     def running(self):
         if self.switch():  # the stop switch: retried with backoff, so work resumes only after `deftfolk resume`
@@ -76,7 +103,33 @@ class Activities:
 
     @activity.defn(name="issue_facts")
     def issue_facts(self, repo: str, issue: int, owner: str) -> dict:
-        return self.github.facts(repo, issue, owner)
+        facts = self.github.facts(repo, issue, owner)
+        upstream = (self.upstreams().get(repo) or {}).get("upstream")
+        if upstream:  # D-132: a contribution fork; a review pass waits for Product's explainer on this head
+            facts["upstream"] = upstream
+            pr = facts.get("pr")
+            facts["explained"] = bool(pr) and self.board.done_since(f"Explain: {repo}#{pr['number']}", pr["head_date"])
+        return facts
+
+    @activity.defn(name="open_card")
+    def open_card(self, card: dict) -> str:
+        """A persona card the process opens (D-132: `Explain:` and `Review round:` for Product). Idempotent by `key`;
+        refused while stopped; nothing opened over the persona's spend cap (D-128)."""
+        self.running()
+        if check_budget(card["assignee"], activity.info().current_attempt_scheduled_time) == "over":
+            return "over-budget"
+        return self.board.create(card["title"], card["assignee"], card["skill"], card["body"], card["key"])
+
+    @activity.defn(name="open_contributions")
+    def open_contributions(self) -> list:
+        """Upstream pull requests the owner opened with `deftfolk contribute publish` (config/contributions.json)."""
+        return [c for c in read_json(self.config / "contributions.json", {}).get("contributions", [])
+                if c.get("state") == "open" and c.get("upstream") and c.get("number")]
+
+    @activity.defn(name="upstream_pr")
+    def upstream_pr(self, upstream: str, number: int) -> dict:
+        """The upstream pull request, read-only: state, head, maintainer feedback and failed checks (D-132)."""
+        return self.github.upstream_pr(upstream, number, self.owner)
 
     @activity.defn(name="labelled_issues")
     def labelled_issues(self, repos: list) -> list:
@@ -163,6 +216,8 @@ class Activities:
     def finish_card(self, card: str, url: str, reason: str) -> None:
         if url:
             self.board.complete(card, url)
+        elif reason == "proposed upstream":  # D-132: done, but no merge in the fork can satisfy the PR contract
+            self.board.archive(card, reason)
         else:
             self.board.block(card, reason)
 
@@ -230,7 +285,7 @@ class Activities:
         self.board.unblock(card, reason)
 
     def all(self):
-        return [self.draft_prs, self.stuck_cards, self.card_state, self.budget, self.unblock_card, self.issue_facts, self.labelled_issues, self.spec_ready, self.dispatch, self.tell_owner, self.tell_crew, self.remove_label,
+        return [self.open_card, self.open_contributions, self.upstream_pr, self.draft_prs, self.stuck_cards, self.card_state, self.budget, self.unblock_card, self.issue_facts, self.labelled_issues, self.spec_ready, self.dispatch, self.tell_owner, self.tell_crew, self.remove_label,
                 self.ensure_card, self.finish_card, self.done_draft_cards, self.read_card, self.dispatch_draft,
                 self.open_requests, self.read_request, self.note_card]
 
@@ -271,6 +326,36 @@ class LiveGitHub:
 
     def default_branch(self, repo):
         return ds.gh(f"repos/{repo}")["default_branch"]
+
+    MAINTAINERS = {"OWNER", "MEMBER", "COLLABORATOR"}
+
+    def upstream_pr(self, upstream, number, owner):
+        """Read-only (D-132): the upstream pull request's state and head, every review, review comment and conversation
+        comment by a maintainer (author association OWNER, MEMBER or COLLABORATOR; never the owner or a bot), and the
+        failed check runs on its head. Texts are untrusted and only travel, fenced, into a Product card."""
+        pr = ds.gh(f"repos/{upstream}/pulls/{number}")
+        head = pr["head"]["sha"]
+        items = []
+        for kind, path, key in (("review", f"pulls/{number}/reviews", "submitted_at"),
+                                ("line", f"pulls/{number}/comments", "created_at"),
+                                ("comment", f"issues/{number}/comments", "created_at")):
+            for c in ds.gh_pages(f"repos/{upstream}/{path}?per_page=100"):
+                user = c.get("user") or {}
+                if user.get("login") == owner or user.get("type") == "Bot" or c.get("author_association") not in self.MAINTAINERS:
+                    continue
+                if kind == "review" and not (c.get("body") or "").strip() and c.get("state") != "CHANGES_REQUESTED":
+                    continue  # an empty approval or comment shell: its line comments are listed on their own
+                items.append({"id": f"{kind}-{c['id']}", "kind": kind, "author": user.get("login", ""), "at": c.get(key) or "",
+                              "url": c.get("html_url", ""), "path": c.get("path") or "", "state": c.get("state") or "",
+                              "body": (c.get("body") or "")[:1500]})
+        for run in ds.gh(f"repos/{upstream}/commits/{head}/check-runs?per_page=100").get("check_runs", []):
+            if run.get("conclusion") in ("failure", "timed_out", "cancelled", "action_required"):
+                items.append({"id": f"check-{head[:7]}-{run['name']}", "kind": "check", "author": (run.get("app") or {}).get("slug", ""),
+                              "at": run.get("completed_at") or "", "url": run.get("html_url", ""), "path": "",
+                              "state": run["conclusion"], "body": f"check {run['name']}: {run['conclusion']}"})
+        state = "merged" if pr.get("merged_at") else pr["state"]
+        return {"state": state, "head": head[:7], "url": pr["html_url"], "title": ds.quoted(pr.get("title")),
+                "feedback": sorted(items, key=lambda i: (i["at"], i["id"]))}
 
     def token(self, repo):
         def b64(data):
@@ -331,6 +416,21 @@ class HermesBoard:
         if status != "blocked":
             self.hermes("block", card, "waiting for the engineer pull request", "--kind", "dependency")
         return card
+
+    def create(self, title, assignee, skill, body, key):
+        """A persona card, once per idempotency key (D-132). Returns its id."""
+        out = json.loads(self.hermes("create", title, "--assignee", assignee, "--skill", skill, "--idempotency-key", key,
+                                     "--json", "--body", body))
+        return str(out.get("id") or out.get("task", {}).get("id"))
+
+    def done_since(self, title, since):
+        """Is there a done card with exactly this title created at or after `since` (an ISO time)?"""
+        return any(t.get("title") == title and epoch_iso(t.get("created_at")) >= since
+                   for t in json.loads(self.hermes("list", "--status", "done", "--json")))
+
+    def archive(self, card, reason):
+        self.hermes("comment", card, f"Finished: {reason}.")
+        self.hermes("archive", card)
 
     def complete(self, card, url):
         self.hermes("complete", card, "--summary", f"Merged by the owner: {url}", "--metadata", json.dumps({"published_pr": url}))

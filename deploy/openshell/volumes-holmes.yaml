@@ -1,0 +1,58 @@
+# Rendered by `deftfolk openshell up` into k3s's auto-deploy directory. HolmesGPT's volumes. Volumes a sandbox may attach (the
+# openshell.ai/sandbox-attachable label admits them). Agent state never lives in a sandbox's own workspace,
+# which is deleted with the sandbox, so a changed spec can recreate a sandbox safely. Nothing here is ever
+# deleted by Deftfolk.
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: holmes-config}
+spec:
+  capacity: {storage: 16Mi}
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  hostPath: {path: /var/lib/deftfolk/holmes-config, type: Directory}
+  claimRef: {namespace: openshell, name: holmes-config}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata: {name: holmes-skills}
+spec:
+  capacity: {storage: 16Mi}
+  accessModes: [ReadOnlyMany]
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  hostPath: {path: /var/lib/deftfolk/holmes-skills, type: Directory}
+  claimRef: {namespace: openshell, name: holmes-skills}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: holmes-config
+  namespace: openshell
+  labels:
+    openshell.ai/sandbox-attachable: "true"
+    openshell.ai/sandbox-attachable-workspace: default
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: holmes-config
+  resources: {requests: {storage: 16Mi}}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: holmes-skills
+  namespace: openshell
+  labels:
+    openshell.ai/sandbox-attachable: "true"
+    openshell.ai/sandbox-attachable-workspace: default
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes: [ReadOnlyMany]
+  storageClassName: ""
+  volumeName: holmes-skills
+  resources: {requests: {storage: 16Mi}}
