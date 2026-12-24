@@ -1,13 +1,14 @@
 """Facts for the Chief of staff's daily needs-you brief (S4, F6, D-104).
 
-Prints the delivery state (same facts and actions as the delivery job), then what awaits the owner's decision, then
-the HQ issue to comment on. Read-only, like delivery_state.py, which it reuses.
+Prints every delivery in progress with its situation, read from the Temporal delivery workflows (D-124), then what
+awaits the owner's decision on GitHub, then the HQ issue to comment on. Read-only.
 """
 import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import delivery_state as ds  # noqa: E402
+import process_status  # noqa: E402
 
 HQ_TITLE = "Deftfolk HQ"
 
@@ -34,7 +35,12 @@ def hq_issue(repo):
 
 def main():
     ds.TOKEN = ds.profile_token()
-    ds.main()
+    print("DELIVERY")
+    try:
+        lines = [f"  {issue}: {situation}" for issue, situation in process_status.deliveries()]
+        print("\n".join(lines) if lines else "  none in progress")
+    except RuntimeError as e:
+        print(f"  {e}\ntell-owner state-unavailable")
     repos = os.environ.get("DEFTFOLK_REPOS", "").split()
     if not repos:
         return
@@ -45,6 +51,7 @@ def main():
         print(f"HQ {hq_issue(repos[0])}")
     except ds.READ_ERRORS as e:
         print(f"  cannot read: {e if isinstance(e, RuntimeError) else 'unexpected response (' + type(e).__name__ + ')'}")
+        print("tell-owner state-unavailable")
 
 
 if __name__ == "__main__":

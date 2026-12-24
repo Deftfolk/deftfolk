@@ -147,6 +147,7 @@ def configure_hermes():
         if spec.get("jobs"):
             lines["DEFTFOLK_REPOS"] = os.environ.get("CONNECTED_REPOS", "").strip('"')
             lines["DEFTFOLK_OWNER"] = owner_login()
+            lines["DEFTFOLK_CREW_CHANNEL"] = mm.get("MM_CHANNEL_CREW", "")  # the Temporal worker's #crew lines (D-124)
         env = {f"L_{i}": f"{k}={v}" for i, (k, v) in enumerate(lines.items())}
         keys = " ".join(lines)
         script = (f"f=/opt/data/profiles/{name}/.env; touch $f; for k in {keys}; do sed -i \"/^$k=/d\" $f; done; "

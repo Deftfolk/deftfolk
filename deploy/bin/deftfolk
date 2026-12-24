@@ -10,7 +10,10 @@ POD=deftfolk
 AGENT_WORKFLOWS="engineer.lock.yml reviewer.lock.yml release-growth.lock.yml"
 RESTIC_IMAGE=docker.io/restic/restic:0.18.1@sha256:39d9072fb5651c80d75c7a811612eb60b4c06b32ffe87c2e9f3c7222e1797e76  # audit B11: by digest
 ALPINE_IMAGE=docker.io/library/alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
-stopped() { [ -f "$DEFTFOLK_DIR/stopped" ]; }
+STOP_DIR="$DEFTFOLK_DIR/switch"  # mounted read-only into the Temporal worker: its activities refuse while stopped (D-124)
+STOP_FILE="$STOP_DIR/stopped"
+VOLUMES="deftfolk-mm-db deftfolk-mm-data deftfolk-hermes-data deftfolk-temporal-data"
+stopped() { [ -f "$STOP_FILE" ]; }
 wait_state() {  # repo workflow wanted: GitHub applies enable/disable with a short delay, so read back a few times
   local s i; for i in 1 2 3 4 5 6; do s="$(gh api "repos/$1/actions/workflows/$2" --jq .state 2>/dev/null || echo unknown)"
     [ "$s" = "$3" ] && { echo "$s"; return; }; sleep 2; done; echo "$s"; }  # audit B2: the stop switch survives up, configure and restore
@@ -21,7 +24,10 @@ load() {
   [ -f "$SECRETS/searxng.env" ] || { (umask 077; printf 'SEARXNG_SECRET=%s\n' "$(openssl rand -hex 32)" > "$SECRETS/searxng.env"); }
   set -a; . "$CONFIG"; [ -f "$SECRETS/mattermost.env" ] && . "$SECRETS/mattermost.env"; . "$SECRETS/searxng.env"; set +a
   : "${MM_HOST_PORT:=8065}" "${MM_SITE_URL:=http://127.0.0.1:$MM_HOST_PORT}" "${HERMES_IMAGE:?set HERMES_IMAGE in config.env}"
-  APP_KEYS_DIR="$SECRETS/hermes-apps"; CREW_DIR="$(crew_dir)"; export MM_HOST_PORT MM_SITE_URL HERMES_IMAGE APP_KEYS_DIR CREW_DIR
+  : "${TEMPORAL_UI_PORT:=8233}"
+  if [ -f "$DEFTFOLK_DIR/stopped" ]; then mkdir -p "$STOP_DIR"; mv "$DEFTFOLK_DIR/stopped" "$STOP_FILE"; fi  # the old marker
+  APP_KEYS_DIR="$SECRETS/hermes-apps"; APP_IDS_DIR="$SECRETS/apps"; CREW_DIR="$(crew_dir)"
+  export MM_HOST_PORT MM_SITE_URL HERMES_IMAGE APP_KEYS_DIR APP_IDS_DIR CREW_DIR TEMPORAL_UI_PORT STOP_DIR
 }
 # D-119: the crew runs from a pinned release checkout, never from the tree it edits. $PIN links to releases/<ref>@<sha>.
 PIN="$DEFTFOLK_DIR/crew-current"
@@ -65,16 +71,18 @@ cmd_up() {
   cmd_build
   podman image exists docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956 \
     || podman pull --arch amd64 docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956
-  for v in deftfolk-mm-db deftfolk-mm-data deftfolk-hermes-data; do podman volume exists "$v" || podman volume create "$v" >/dev/null; done
+  mkdir -p "$STOP_DIR" "$APP_IDS_DIR"
+  for v in $VOLUMES; do podman volume exists "$v" || podman volume create "$v" >/dev/null; done
   # Relabel the volumes to the pod's fixed SELinux level (D-96); idempotent.
   podman pod exists "$POD" && podman pod stop "$POD" >/dev/null 2>&1 || true
-  for v in deftfolk-mm-db deftfolk-mm-data deftfolk-hermes-data; do
+  for v in $VOLUMES; do
     podman run --rm --security-opt label=level:s0:c117,c441 -v "$v:/data:Z" "$ALPINE_IMAGE" true
   done
+  podman run --rm --security-opt label=level:s0:c117,c441 -v deftfolk-temporal-data:/data:Z "$ALPINE_IMAGE" chown 1000:1000 /data
   export MM_DB_PASSWORD
   render | podman kube play --replace -
-  if stopped; then podman stop "$POD-hermes" >/dev/null; echo "deftfolk: stop switch is on; Hermes kept stopped (run 'deftfolk resume')"; fi
-  echo "deftfolk: up. Mattermost on 127.0.0.1:$MM_HOST_PORT"
+  if stopped; then podman stop "$POD-hermes" "$POD-worker" >/dev/null; echo "deftfolk: stop switch is on; Hermes and the worker kept stopped (run 'deftfolk resume')"; fi
+  echo "deftfolk: up. Mattermost on 127.0.0.1:$MM_HOST_PORT, office view (Temporal UI) on 127.0.0.1:$TEMPORAL_UI_PORT"
 }
 
 cmd_down() { podman pod stop "$POD" >/dev/null && echo "deftfolk: stopped (volumes kept)"; }
@@ -152,10 +160,13 @@ cmd_upgrade() {  # D-119: fetch a release, run the trusted conformance tests on 
 
 cmd_stop() {  # stop switch (F7, AT-15): no new agent runs, bots silent; Mattermost stays up so the owner can see
   load; umask 077
-  date -u +%FT%TZ > "$DEFTFOLK_DIR/stopped"  # first, so nothing restarts Hermes while workflows are being disabled
-  local failed=0 r w state id
-  podman stop "$POD-hermes" >/dev/null 2>&1 || true
-  [ "$(podman inspect -f '{{.State.Running}}' "$POD-hermes" 2>/dev/null || echo false)" = false ] || { echo "deftfolk: FAILED to stop Hermes" >&2; failed=1; }
+  mkdir -p "$STOP_DIR"
+  date -u +%FT%TZ > "$STOP_FILE"  # first: the worker's activities refuse every dispatch and post from now on (D-124)
+  local failed=0 r w state id c
+  for c in worker hermes; do
+    podman stop "$POD-$c" >/dev/null 2>&1 || true
+    [ "$(podman inspect -f '{{.State.Running}}' "$POD-$c" 2>/dev/null || echo false)" = false ] || { echo "deftfolk: FAILED to stop $c" >&2; failed=1; }
+  done
   for r in ${CONNECTED_REPOS:-}; do
     for w in $AGENT_WORKFLOWS; do
       gh workflow disable "$w" --repo "$r" >/dev/null 2>&1 || true  # already disabled is fine; the read-back decides
@@ -168,7 +179,7 @@ cmd_stop() {  # stop switch (F7, AT-15): no new agent runs, bots silent; Matterm
     done
   done
   [ "$failed" = 0 ] || die "STOP INCOMPLETE: fix the failures above and run 'deftfolk stop' again"
-  echo "deftfolk: stopped. Hermes is down, agent workflows are disabled and queued runs cancelled; running runs end within their timeout."
+  echo "deftfolk: stopped. Hermes and the Temporal worker are down, agent workflows are disabled and queued runs cancelled; running runs end within their timeout."
 }
 
 cmd_resume() {
@@ -182,8 +193,8 @@ cmd_resume() {
     done
   done
   [ "$failed" = 0 ] || die "RESUME INCOMPLETE: the stop switch stays on; fix the failures above and run 'deftfolk resume' again"
-  rm -f "$DEFTFOLK_DIR/stopped"
-  podman start "$POD-hermes" >/dev/null && echo "deftfolk: resumed. Agent workflows enabled and Hermes started."
+  rm -f "$STOP_FILE"
+  podman start "$POD-hermes" "$POD-worker" >/dev/null && echo "deftfolk: resumed. Agent workflows enabled, Hermes and the Temporal worker started."
 }
 
 cmd_backup() {  # F16: Hermes full backup + Mattermost database, encrypted with restic (D-47, D-68)
@@ -199,6 +210,10 @@ cmd_backup() {  # F16: Hermes full backup + Mattermost database, encrypted with 
   podman cp "$POD-hermes":/opt/data/backups/latest.zip "$stage/hermes.zip"
   podman exec -u 0 "$POD-hermes" rm -f /opt/data/backups/latest.zip
   podman exec "$POD-postgres" pg_dump -U mmuser -d mattermost --clean > "$stage/mattermost.sql"
+  # The Temporal database (D-124): paused for a consistent copy of the SQLite file and its journal.
+  podman pause "$POD-temporal" >/dev/null && trap 'podman unpause "$POD-temporal" >/dev/null 2>&1; rm -rf "$stage" "$DEFTFOLK_DIR/.backup-stage"' EXIT
+  podman cp "$POD-temporal":/data "$stage/temporal"; podman unpause "$POD-temporal" >/dev/null
+  [ -s "$stage/temporal/temporal.db" ] || die "the Temporal database copy is empty"
   local stage_home="$DEFTFOLK_DIR/.backup-stage"; rm -rf "$stage_home"; mv "$stage" "$stage_home"; stage="$stage_home"
   local repo_mount=() repo="$RESTIC_REPOSITORY"
   if [[ "$repo" == /* ]]; then mkdir -p "$repo"; repo_mount=(-v "$repo:/repo"); repo=/repo; fi
@@ -238,8 +253,12 @@ cmd_restore() {  # AT-16: restore the latest snapshot; Hermes restarts with mess
   podman exec -u 0 "$POD-hermes" rm -f /tmp/restore.zip
   podman exec -i "$POD-postgres" psql -q -v ON_ERROR_STOP=1 --single-transaction -U mmuser -d mattermost \
     < "$stage/stage/mattermost.sql" >/dev/null || die "Mattermost database restore failed; nothing was committed"
-  podman restart "$POD-hermes" "$POD-mattermost" >/dev/null
-  if stopped; then podman stop "$POD-hermes" >/dev/null; echo "deftfolk: stop switch is on; Hermes kept stopped"; fi
+  if [ -s "$stage/stage/temporal/temporal.db" ]; then  # D-124; older snapshots have none, and the workflows rebuild from GitHub
+    podman stop "$POD-worker" "$POD-temporal" >/dev/null
+    podman cp "$stage/stage/temporal/." "$POD-temporal":/data/ && podman start "$POD-temporal" >/dev/null || die "Temporal database restore failed"
+  fi
+  podman restart "$POD-hermes" "$POD-mattermost" "$POD-worker" >/dev/null
+  if stopped; then podman stop "$POD-hermes" "$POD-worker" >/dev/null; echo "deftfolk: stop switch is on; Hermes and the worker kept stopped"; fi
   echo "deftfolk: restored. Messaging and routines are paused; run 'deftfolk configure' to reconnect the bots."
 }
 
@@ -255,14 +274,14 @@ cmd_heartbeat() {  # off-machine health check: ping only when the stack is healt
   load
   local ok=1
   [ -f "$CREW_DIR/hermes/profiles.json" ] || { echo "deftfolk: $NO_PIN" >&2; ok=0; }  # M3: nothing pinned is not healthy
-  local want="postgres mattermost hermes" pod_ok="Running"
-  if stopped; then want="postgres mattermost"; pod_ok="Degraded"; fi  # stopped on purpose (Hermes down) is not a failure
+  local want="postgres mattermost temporal hermes worker" pod_ok="Running"
+  if stopped; then want="postgres mattermost temporal"; pod_ok="Degraded"; fi  # stopped on purpose (Hermes down) is not a failure
   [ "$(podman pod ps --filter "name=^$POD\$" --format '{{.Status}}')" = "$pod_ok" ] || ok=0
   for c in $want; do podman ps --filter "name=^$POD-$c\$" --format '{{.Names}}' | grep -q . || ok=0; done
   curl -sf -o /dev/null "http://127.0.0.1:$MM_HOST_PORT/api/v4/system/ping" || ok=0
   if [ "$ok" = 1 ]; then
     [ -n "${HEARTBEAT_URL:-}" ] && curl -fsS -m 10 -o /dev/null "$HEARTBEAT_URL"
-    if stopped; then echo "deftfolk: healthy (stop switch on since $(cat "$DEFTFOLK_DIR/stopped"))"; else echo "deftfolk: healthy"; fi
+    if stopped; then echo "deftfolk: healthy (stop switch on since $(cat "$STOP_FILE"))"; else echo "deftfolk: healthy"; fi
   else
     [ -n "${HEARTBEAT_URL:-}" ] && curl -fsS -m 10 -o /dev/null "${HEARTBEAT_URL%/}/fail" || true
     die "unhealthy"
@@ -281,8 +300,8 @@ usage: deftfolk <command>
                      refresh run; rolls back on failure
   configure          apply crew/hermes/profiles.json to Hermes
   mattermost-setup   create owner, team, channels and one bot per profile
-  stop | resume      stop switch: disable agent workflows and Hermes, or bring them back
-  backup             encrypted backup of Hermes and Mattermost (restic)
+  stop | resume      stop switch: disable agent workflows, Hermes and the Temporal worker, or bring them back
+  backup             encrypted backup of Hermes, Mattermost and the Temporal database (restic)
   restore            restore the latest backup (messaging and routines paused)
   expose             private HTTPS for Mattermost via tailscale serve (never funnel)
   heartbeat          health check; pings HEARTBEAT_URL when healthy

@@ -40,12 +40,34 @@ Open-ended work stays agentic: for a launch or a research question an agent writ
 - **Paperclip is a capability, not a layer.** Where its features help (budgets, cost tracking, goal hierarchies), agents or workflows call its API. GitHub stays the record, and Paperclip never holds authority.
 - **Every layer can be swapped.** OpenClaw can replace Hermes and the OpenHands SDK can replace gh-aw, without the product changing.
 
+### The process layer as built (D-124)
+
+Open-source Temporal runs in the pod. `temporal server start-dev` from the official CLI image uses SQLite on the `deftfolk-temporal-data` volume, listens on loopback only, and serves the Web UI as the first office view on `127.0.0.1:8233`. A `worker` container runs `crew/process/` from the pinned release:
+
+| Workflow | Started by | Does |
+|---|---|---|
+| `OfficeWorkflow` (`office`) | the worker, once | Every 5 minutes: starts a delivery per newly labelled issue, announces new specs once, starts request and draft workflows |
+| `DeliveryWorkflow` (`delivery-<owner>.<repo>-<issue>`) | the office | Reads GitHub facts, applies the pure `rules.decide` (caps, stall, pause, blockers), dispatches the Engineer or Reviewer, tells the owner with options, parks and completes the card |
+| `DraftWorkflow` (`draft-<card>`) | the office | The D-123 outbox: one `propose-draft` dispatch per finished outbox card, or one report |
+| `RequestWorkflow` (`request-<card>`) | the office | The progress ledger of a `Request:` card: a `ledger` query, and a note on the card for the Chief of staff |
+
+Activities do all I/O: the facts reads from `delivery_state.py`, GitHub writes with a short-lived token of the Chief of staff's App minted in the worker, the board through the Hermes CLI, and posts to #decisions and #crew. Every dispatch re-reads the owner's approval and checks the stop flag first, so a workflow holds no authority. `process_status.py` gives the brief and operators a read-only view over the HTTP API. The brief, weekly review, feedback and activity feed stay Hermes cron jobs, and backup and refresh stay under launchd (D-124 says why).
+
 ### Moving from v1 to the target
 
-1. Trial Temporal on the delivery flow, judged by the delivery acceptance tests (AT-05 to AT-09) and the code it removes.
-2. Move the scheduled jobs (brief, weekly, feedback, backup, refresh) to Temporal Schedules.
+1. Trial Temporal on the delivery flow, judged by the delivery acceptance tests (AT-05 to AT-09) and the code it removes. **Built offline (D-124); the live trial is next, see below.**
+2. Move a scheduled job to Temporal Schedules only where it removes code (D-124 found none yet).
 3. Add the research workflow with the Researcher, then the launch workflow (release, Marketing, Sales).
-4. Retire `delivery_state.py`, the launchd jobs and the unused `office/` compiler.
+4. Retire the launchd jobs and the unused `office/` compiler.
+
+### Still needed for the live trial
+
+1. Set `HERMES_IMAGE` to the new tag (`…-temporalio1.38.0`) in `config.env` and `deftfolk build`. Then check that the base image lets `python3 -m venv` run during the build, and the worker container's `hermes kanban` and `gh` against the shared volume.
+2. Run `deftfolk upgrade <ref>` (which recreates the pod with the `temporal` and `worker` containers and runs `configure`), and confirm that `configure` removed the old `delivery` cron job.
+3. Check the board CLI flags the worker uses against Hermes v1.0.8: `create --idempotency-key --completion-contract --json`, `block --kind`, `complete --summary --metadata`, `list --json` with `parents`, `show --json` with `result` and `assignee`, and `comment`.
+4. Run AT-05 to AT-09 on the sandbox repository and check the run's `triggering_actor` (the Chief of staff's App), the card's `pr_acceptance`, and the posts in #decisions and #crew.
+5. Run AT-15 (stop mid-task, resume), kill the worker mid-workflow, and restart the pod to confirm that the SQLite state survives. Then run `deftfolk backup` and a restore drill that includes the Temporal database.
+6. Exercise one outbox card per persona and one `Request:` card with two children.
 
 Unresolved for any design: running engineering agents on GitHub-hosted runners against a private model endpoint exposes the endpoint in public repositories (D-109). It needs private repositories on GitHub Team, a public model provider, an owner-controlled proxy, or a hardened local worker.
 
@@ -54,7 +76,7 @@ Unresolved for any design: running engineering agents on GitHub-hosted runners a
 ### Principles
 
 1. **GitHub is the record and the only place authority is exercised** (D-30). The owner approves, merges, publishes and approves deployments there.
-2. **Hermes Kanban runs the work** (D-17). Every unit of work is a card linked to a GitHub issue or pull request.
+2. **Hermes Kanban holds the cards** (D-17). Every unit of work is a card linked to a GitHub issue or pull request; since D-124 the Temporal workflows, not a Chief of staff job, move the delivery cards.
 3. **Harnesses never call each other** (D-25). They meet only in GitHub and Kanban.
 4. **Enforcement lives outside the model** (D-13): configuration, safe outputs, rulesets and toolsets. Prompts and skills are guidance only.
 5. **Assume any agent can be manipulated.** No agent holds credentials that could cause irreversible harm.

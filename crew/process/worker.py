@@ -1,0 +1,51 @@
+"""The Deftfolk Temporal worker (D-124): runs the delivery, office and draft workflows against the local dev server.
+
+Runs in the pod's `worker` container from the pinned crew release (D-119). It reads the Chief of staff profile's .env
+(read-only GitHub token, Mattermost bot token, connected repositories, owner) and the Chief of staff App's key and ids.
+While the stop marker exists, every dispatch, label change and post is refused and retried later (D-108 item 10).
+"""
+import asyncio
+import concurrent.futures
+import json
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/common"))
+from temporalio.client import Client  # noqa: E402
+from temporalio.common import WorkflowIDReusePolicy  # noqa: E402
+from temporalio.exceptions import WorkflowAlreadyStartedError  # noqa: E402
+from temporalio.worker import Worker  # noqa: E402
+
+import activities as acts  # noqa: E402
+from delivery import TASK_QUEUE, WORKFLOWS, OfficeWorkflow  # noqa: E402
+
+HOME = os.environ.get("HERMES_HOME", "/opt/data") + "/profiles/chief-of-staff"
+
+
+async def main():
+    env = acts.profile_env(HOME)
+    os.environ["HERMES_HOME"] = HOME  # delivery_state reads the read-only token from here (D-87)
+    repos, owner = env.get("DEFTFOLK_REPOS", "").split(), env.get("DEFTFOLK_OWNER", "")
+    app = json.loads(Path(os.environ.get("DEFTFOLK_APP_IDS", "/run/deftfolk-apps"), "chief-of-staff.json").read_text())
+    github = acts.LiveGitHub(app["client_id"], app["installation_id"], "/run/deftfolk/chief-of-staff.pem", repos)
+    chat = acts.Mattermost("http://127.0.0.1:8065", env.get("MATTERMOST_TOKEN", ""),
+                           {"decisions": env.get("MATTERMOST_HOME_CHANNEL", ""), "crew": env.get("DEFTFOLK_CREW_CHANNEL", "")})
+    activities = acts.Activities(github, acts.HermesBoard(), chat,
+                                 acts.stop_file(os.environ.get("DEFTFOLK_STOP_FILE", "/run/deftfolk-switch/stopped")), owner,
+                                 lambda: acts.profile_env(HOME).get("DEFTFOLK_REPOS", "").split())
+    client = await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "127.0.0.1:7233"))
+    if repos and owner:
+        try:  # the one starter; it outlives worker restarts, so starting it again is a no-op
+            await client.start_workflow(OfficeWorkflow.run, args=[[], owner], id="office", task_queue=TASK_QUEUE,
+                                        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE)
+        except WorkflowAlreadyStartedError:
+            pass
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        await Worker(client, task_queue=TASK_QUEUE, workflows=WORKFLOWS, activities=activities.all(),
+                     activity_executor=pool).run()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

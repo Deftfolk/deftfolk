@@ -1,0 +1,111 @@
+"""The delivery rules (D-124): a pure function of the workflow state, the GitHub facts and the time. No I/O, no
+Temporal import, so `make check` tests every rule even where the Temporal SDK is not installed."""
+from datetime import datetime, timedelta, timezone
+
+MAX_IMPLEMENT = 2  # Engineer runs without a pull request before the owner is asked
+MAX_FIX = 3  # fix or supersede runs per pull request (D-91, AT-07: at most two review rounds)
+MAX_REVIEW = 2  # finished review runs per head commit without a verdict
+STALL = timedelta(hours=2)  # a dispatch that starts no run, or a head with no review, for this long is stuck
+POLL = timedelta(minutes=5)
+ACTIVE = {"queued", "in_progress", "waiting", "pending", "requested"}
+FAILED = ("failure", "timed_out", "cancelled")
+
+def iso(t: datetime) -> str:
+    return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def delivery_id(repo: str, issue: int) -> str:
+    """`delivery-<owner>.<repo>-<issue>`: owner names never contain a dot, and a slash breaks the HTTP API's paths."""
+    return f"delivery-{repo.replace('/', '.')}-{issue}"
+
+
+def fresh(approved_at: str = "") -> dict:
+    """Workflow state for one approval. Re-approval by the owner starts a fresh one (D-120)."""
+    return {"approved_at": approved_at, "implement": 0, "fix": {}, "fixed_head": {}, "pending": None, "told": []}
+
+
+def newest(runs):
+    return max(runs, key=lambda r: r["created"]) if runs else None
+
+
+def decide(state: dict, f: dict, now: str) -> list:
+    """The next steps for one issue, as (kind, args) pairs. Mutates `state` only to reset on re-approval."""
+    if f["merged"]:
+        return [("complete", {"url": f["merged"]})]
+    if not f["open"]:
+        return [("close", {"reason": "issue closed without a merged pull request"})]
+    if "agent:ready" not in f["labels"] or not f["approver"]:
+        return [("wait", {"why": "paused: agent:ready removed"})]  # audit S3: paused, never blocked
+    if f["approver"] != f["owner"]:
+        return [("tell", {"situation": "unapproved", "key": f"unapproved {f['approved_at']}", "labelled_by": f["approver"]})]
+    if f["changed_by"]:
+        return [("tell", {"situation": "edited-after-approval", "key": f"edited {f['approved_at']}",
+                          "edited_by": f["changed_by"]})]
+    if state["approved_at"] != f["approved_at"]:
+        state.clear()
+        state.update(fresh(f["approved_at"]))
+    steps = []
+    if "needs:owner" in f["labels"]:
+        if f["needs_owner_at"] and f["needs_owner_at"] < f["approved_at"]:  # audit M1: re-approval answers it
+            steps.append(("unlabel", {"label": "needs:owner"}))
+        else:
+            return [("tell", {"situation": "needs-owner", "key": f"needs-owner {f['needs_owner_at']}"})]
+    if f.get("blockers"):  # dependency blockers: wait while a linked issue is open; independent work runs on
+        return steps + [("wait", {"why": "waiting for " + ", ".join(f"#{b}" for b in f["blockers"])})]
+    runs = [r for r in f["runs"] if r["created"] >= f["approved_at"]]
+    pending = state["pending"]
+    if pending:  # a dispatch is outstanding: wait for its run, and say so once if none starts (stalled)
+        mine = [r for r in (f["reviews"] if pending["mode"] == "review" else runs)
+                if r.get("mode", "review") == pending["mode"] and r["pr"] in (pending["pr"], None) and r["created"] >= pending["at"]]
+        if not mine:
+            if now < iso(datetime.fromisoformat(pending["at"].replace("Z", "+00:00")) + STALL):
+                return steps + [("wait", {"why": f"waiting for the {pending['mode']} run to start"})]
+            n = str(pending["pr"])
+            if (pending["mode"] == "implement" and state["implement"] < MAX_IMPLEMENT) or \
+                    (pending["mode"] in ("fix", "supersede") and state["fix"].get(n, 0) < MAX_FIX):
+                state["pending"] = None  # no run started: count it as a failed attempt and retry within the cap
+            else:
+                return steps + [("tell", {"situation": "stalled", "key": f"stalled {pending['at']}", "pending": pending["mode"]})]
+        else:
+            if pending.get("head"):  # the fix really ran against this head; no new commit after it means stuck
+                state["fixed_head"][str(pending["pr"])] = pending["head"]
+            state["pending"] = None
+    if any(r["status"] in ACTIVE for r in runs):
+        return steps + [("wait", {"why": "an Engineer run is in progress"})]
+    pr = f["pr"]
+    if f["extra_open"]:  # a superseded pull request the Engineer could not close (D-103)
+        steps.append(("tell", {"situation": "close-superseded", "key": "superseded " + ",".join(f["extra_open"]),
+                               "prs": f["extra_open"]}))
+    if not pr:
+        impl = [r for r in runs if r["mode"] == "implement"]
+        if state["implement"] >= MAX_IMPLEMENT:
+            return steps + [("tell", {"situation": "failed", "key": f"failed {f['approved_at']}", "runs": len(impl),
+                                      "last_run": (newest(impl) or {}).get("url", f["url"])})]
+        return steps + [("dispatch", {"mode": "implement", "pr": None})]
+    n = str(pr["number"])
+    reason = "conflict" if pr["conflict"] else "test-failed" if pr["test"] in FAILED else \
+        "changes-requested" if pr["review"] == "changes-requested" else None
+    if reason:
+        fixes = [r for r in runs if r["mode"] in ("fix", "supersede") and r["pr"] == pr["number"]]
+        if state["fix"].get(n, 0) >= MAX_FIX or state["fixed_head"].get(n) == pr["head"]:
+            return steps + [("tell", {"situation": "stuck " + reason, "key": f"stuck {n} {pr['head']} {reason}",
+                                      "pr_url": pr["url"], "fix_runs": state["fix"].get(n, 0),
+                                      "last_run": (newest(fixes) or {}).get("url", pr["url"])})]
+        return steps + [("dispatch", {"mode": "supersede" if reason == "conflict" else "fix", "pr": pr["number"],
+                                      "reason": reason})]
+    if pr["test"] == "success" and pr["review"] == "passed":
+        return steps + [("tell", {"situation": "ready-to-merge", "key": f"ready {n} {pr['head']}", "pr_url": pr["url"]})]
+    if pr["test"] == "success":  # the review for this head is missing: wait for one, retry a failed one, then ask
+        reviews = [r for r in f["reviews"] if r["created"] >= f["approved_at"]]
+        finished = [r for r in reviews if r["status"] not in ACTIVE]
+        if pr["review"] == "unverified" and not reviews:
+            finished = [{"url": pr["url"], "created": pr["review_date"]}]  # an unverified review counts as one attempt
+        if any(r["status"] in ACTIVE for r in reviews):
+            return steps + [("wait", {"why": "reviewer running"})]
+        if len(finished) >= MAX_REVIEW:
+            return steps + [("tell", {"situation": "review-failed", "key": f"review-failed {n} {pr['head']}",
+                                      "pr_url": pr["url"], "attempts": len(finished),
+                                      "last_run": newest(finished)["url"]})]
+        if finished or now >= iso(datetime.fromisoformat(pr["head_date"].replace("Z", "+00:00")) + STALL):
+            return steps + [("dispatch", {"mode": "review", "pr": pr["number"]})]
+    return steps + [("wait", {"why": "waiting for tests or the review"})]

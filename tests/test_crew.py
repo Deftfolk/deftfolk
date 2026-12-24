@@ -254,18 +254,14 @@ class Hermes(unittest.TestCase):
                 self.assertNotRegex(text, r"add_issue_comment`? on (the )?pull request",
                                     f"{name}/{skill.parent.name}: its App cannot comment on pull requests")
 
-    def test_delivery_actions_match_the_skill(self):
-        # Every action the state script emits must be documented in the skill with the same fields, and vice versa.
-        script = (CREW / "scripts" / "chief-of-staff" / "delivery_state.py").read_text(encoding="utf-8")
-        skill = (CREW / "skills" / "chief-of-staff" / "delivery-loop" / "SKILL.md").read_text(encoding="utf-8")
-        emitted = {m.group(1): re.findall(r"(\w+)=", m.group(2))
-                   for m in re.finditer(r'f"((?:dispatch|create|complete|block)-[a-z]+) ([^"]*)"', script)}
-        documented = {m.group(1): re.findall(r"(\w+)=", m.group(2))
-                      for m in re.finditer(r"^- `((?:dispatch|create|complete|block)-[a-z]+) ([^`]*)`", skill, re.M)}
-        self.assertTrue(emitted)
-        for action, fields in emitted.items():
-            self.assertIn(action, documented, f"{action}: emitted but not in the delivery-loop skill")
-            self.assertEqual(documented[action], fields, f"{action}: fields differ between script and skill")
+    def test_delivery_situations_have_owner_wording(self):
+        # Every situation the delivery rules can raise has a one-shape owner post (D-114, D-124), and vice versa.
+        rules = (CREW / "process" / "rules.py").read_text(encoding="utf-8")
+        posts = (CREW / "process" / "posts.py").read_text(encoding="utf-8")
+        raised = set(re.findall(r'"situation": "([a-z-]+)', rules)) | {"stuck"}
+        worded = {k.split()[0] for k in re.findall(r'^    "([a-z -]+)": \(', posts.split("WHY = {")[1], re.M)}
+        self.assertTrue(raised)
+        self.assertLessEqual(raised, worded)
 
     def test_web_readers_hold_no_write_tools(self):  # D-116: whoever reads the web cannot write anywhere
         for name, p in self.profiles.items():

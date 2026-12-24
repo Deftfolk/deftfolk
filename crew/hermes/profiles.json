@@ -69,17 +69,6 @@
       "mattermost_home_channel": "decisions",
       "jobs": [
         {
-          "name": "delivery",
-          "schedule": "every 5m",
-          "skills": [
-            "delivery-loop"
-          ],
-          "monitor_script": "delivery_state.py",
-          "deliver": "mattermost",
-          "catch_up": "off",
-          "prompt": "Run the delivery loop with the delivery-loop skill. The delivery state and its ACTIONS follow."
-        },
-        {
           "name": "brief",
           "schedule": "0 8 * * *",
           "skills": [

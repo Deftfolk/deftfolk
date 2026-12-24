@@ -1,46 +1,27 @@
-"""Delivery state for the Chief of staff's scheduled run (S3, D-100).
+"""GitHub facts for the delivery workflow (D-100, D-124).
 
-Hermes runs this as the delivery job's monitor script on every tick. It reads GitHub with the profile's read-only
-token and the board with the hermes CLI, and prints the facts plus the actions they call for. Output is stable
-(no timestamps) so Hermes wakes the Chief of staff only when something changed. It never changes anything itself.
+Read-only. The Temporal delivery workflow (`crew/process`) calls `issue_facts` and `approval` from its activities, and
+the brief and the activity feed reuse the reads. Every read fails loudly: an outage raises RuntimeError and is never
+reported as "no items" or "approved" (D-122). Untrusted titles leave this module only JSON-quoted.
 
-Environment: DEFTFOLK_REPOS (space-separated owner/repo), DEFTFOLK_OWNER (the owner's GitHub login), GH_TOKEN.
+Environment: GH_TOKEN, or the read-only token in the profile's .env under HERMES_HOME (D-87).
 """
 import json
 import os
 import re
 import subprocess
-import sys
 import time
 
 ENGINEER = "deftfolk-engineer[bot]"
 REVIEWER = "deftfolk-reviewer[bot]"
 WORKFLOW = "engineer.lock.yml"
 REVIEW_WORKFLOW = "reviewer.lock.yml"
-MAX_REVIEW = 2  # review attempts per head commit before the owner is asked
-MAX_IMPLEMENT = 2  # attempts before the owner is asked
-MAX_RETRY_WINDOWS = 4  # 2 hours of the same pending dispatches without a run before the owner is told
-RUN_WINDOW_DAYS = 60  # attempt counts look back this far; older runs no longer count
-MAX_FIX = 3  # fix runs per pull request before the owner is asked (D-91, AT-07: at most two review rounds)
+RUN_WINDOW_DAYS = 60  # runs older than this are not read
 ACTIVE = {"queued", "in_progress", "waiting", "pending", "requested"}
 RUN_NAME = re.compile(r"^Engineer #(\d+) (implement|fix|supersede) ?(\d*)$")
 PASS_LINE = "Verdict: all criteria met"  # the reviewer's explicit pass; a COMMENT without it is not a pass
 CLOSES = re.compile(r"(?i)\b(?:closes|fixes|resolves) #(\d+)\b")
-# J7, D-120: what the owner can do about stuck work, recommended first. The delivery-loop skill words each option
-# and its one GitHub step. "retry" works because attempts count only from the owner's latest agent:ready.
-OPTIONS = {
-    "stuck conflict": ("retry", "take-over", "close"),
-    "stuck test-failed": ("retry", "take-over", "split"),
-    "stuck changes-requested": ("edit-spec", "take-over", "retry"),
-    "failed": ("split", "retry", "close"),
-    "review-failed": ("review-yourself", "retry", "close"),
-    "needs-owner": ("edit-spec", "split", "close"),
-    "stalled": ("check-actions", "check-app", "pause"),
-}
-
-
-def options(situation):
-    return "options=" + ",".join(OPTIONS[situation])
+BLOCKED_BY = re.compile(r"(?im)^\W*(?:depends on|blocked by):? #(\d+)\b")  # a dependency can only make work wait
 
 
 def quoted(text, n=70):
@@ -117,13 +98,6 @@ def since(days):
     return time.strftime("%Y-%m-%d", time.gmtime(time.time() - days * 86400))
 
 
-def cards():
-    board = read(["hermes", "kanban", "list", "--json"], "board read failed", token=False)  # the board needs no GitHub token
-    if not isinstance(board, list):
-        raise RuntimeError("board read failed: expected a list")
-    return {c["title"]: c for c in board if c.get("title", "").startswith("Deliver ")}
-
-
 def runs_by_issue(repo):
     out = {}
     for run in gh_pages(f"repos/{repo}/actions/workflows/{WORKFLOW}/runs?per_page=100&created=>={since(RUN_WINDOW_DAYS)}",
@@ -148,10 +122,15 @@ def review_runs(repo):
     return out
 
 
+# Comment authors and times only, never comment text (D-122).
 APPROVAL_QUERY = """query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){issue(number:$n){
- timelineItems(last:100,itemTypes:[LABELED_EVENT,RENAMED_TITLE_EVENT]){nodes{__typename
-  ... on LabeledEvent{createdAt actor{login} label{name}} ... on RenamedTitleEvent{createdAt actor{login}}}}
+ timelineItems(last:100,itemTypes:[LABELED_EVENT,RENAMED_TITLE_EVENT,ISSUE_COMMENT]){nodes{__typename
+  ... on LabeledEvent{createdAt actor{login} label{name}} ... on RenamedTitleEvent{createdAt actor{login}}
+  ... on IssueComment{createdAt author{login}}}}
  userContentEdits(last:50){nodes{editedAt editor{login}}}}}}"""
+# Who may comment on an approved issue without voiding the approval (audit 2): the owner and the two Apps whose
+# comments are part of the work. Anyone else's text, the PM's included, could steer the Engineer.
+COMMENTERS = {"deftfolk-engineer", "deftfolk-reviewer"}
 
 
 def gh_graphql(query, **fields):
@@ -164,26 +143,39 @@ def gh_graphql(query, **fields):
     return body["data"]
 
 
-def approval(repo, number, owner):
-    """Who approved, and whether anyone else changed the issue since (S8 audit A1, A3).
-
-    Reads the newest timeline events, so long issues cannot hide a later label. The approval covers the text the
-    owner saw: a title or body edit by anyone but the owner after the label voids it until the owner labels again.
-    Returns (approver_login, edited_by_or_None, approved_at). Attempts count only from approved_at, so the owner
-    retries stuck work by removing and re-adding agent:ready (J7, D-120)."""
+def timeline(repo, number):
     o, r = repo.split("/", 1)
     issue = (gh_graphql(APPROVAL_QUERY, o=o, r=r, n=int(number)).get("repository") or {}).get("issue")
     if not issue:  # an unreadable issue is an outage, never "no approval needed"
         raise RuntimeError(f"GitHub GraphQL read failed: issue {repo}#{number} not returned")
+    return issue
+
+
+def labelled_at(events, name):
+    """When the newest `name` label was added, and by whom: ("", None) if never."""
+    labels = sorted((e for e in events if e["__typename"] == "LabeledEvent" and (e.get("label") or {}).get("name") == name),
+                    key=lambda e: e["createdAt"])
+    return (labels[-1]["createdAt"], (labels[-1].get("actor") or {}).get("login")) if labels else ("", None)
+
+
+def approval(repo, number, owner, issue=None):
+    """Who approved, and whether anyone else changed the issue since (S8 audit A1, A3).
+
+    Reads the newest timeline events, so long issues cannot hide a later label. The approval covers the text the
+    owner saw: a title or body edit by anyone but the owner at or after the label (the same second counts, audit 1),
+    or a comment by anyone but the owner, the Engineer or the Reviewer (audit 2), voids it until the owner labels
+    again. Returns (approver_login, changed_by_or_None, approved_at). Attempts count only from approved_at, so the
+    owner retries stuck work by removing and re-adding agent:ready (J7, D-120)."""
+    issue = issue or timeline(repo, number)
     events = issue["timelineItems"]["nodes"]
-    labels = [e for e in events if e["__typename"] == "LabeledEvent" and (e.get("label") or {}).get("name") == "agent:ready"]
-    if not labels:
+    since, who = labelled_at(events, "agent:ready")
+    if not since:
         return None, None, ""
-    last = sorted(labels, key=lambda e: e["createdAt"])[-1]  # the newest label decides, whatever the order
-    since, who = last["createdAt"], (last.get("actor") or {}).get("login")
     changes = [(e["createdAt"], (e.get("actor") or {}).get("login")) for e in events if e["__typename"] == "RenamedTitleEvent"]
     changes += [(e["editedAt"], (e.get("editor") or {}).get("login")) for e in issue["userContentEdits"]["nodes"]]
-    later = sorted(login or "unknown" for at, login in changes if at > since and login != owner)
+    changes += [(e["createdAt"], (e.get("author") or {}).get("login")) for e in events if e["__typename"] == "IssueComment"
+                and ((e.get("author") or {}).get("login") or "").removesuffix("[bot]") not in COMMENTERS]
+    later = sorted(login or "unknown" for at, login in changes if at >= since and login != owner)
     return who, (later[-1] if later else None), since
 
 
@@ -217,189 +209,42 @@ def pr_facts(repo, pr):
             "state": full["state"]}
 
 
-def repo_state(repo, owner, board, actions, lines):
-    default = gh(f"repos/{repo}")["default_branch"]
-    runs = runs_by_issue(repo)
-    busy = any(r["status"] in ACTIVE for rs in runs.values() for r in rs)
-    reviews_ran = review_runs(repo)
-    # Every open PR (a PR waiting for the owner must never look missing), plus the newest closed ones for merges.
-    pulls = [p for p in gh_pages(f"repos/{repo}/pulls?state=open&per_page=100")
-             + gh_list(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100")
-             if p["user"]["login"] == ENGINEER and p["title"].startswith("[agent] ")]
-    pr_for = {}
-    for p in pulls:
-        m = CLOSES.search(p.get("body") or "")
-        if m:
-            pr_for.setdefault(int(m[1]), []).append(p)
-    issues = {i["number"]: i for i in gh_pages(f"repos/{repo}/issues?labels=agent:ready&state=open&per_page=100")
-              if "pull_request" not in i}
-    # Board titles are not trusted (D-64): only an exact "Deliver owner/repo#N" title tracks an issue.
-    tracked = {int(m[1]) for t in board for m in [re.fullmatch(rf"Deliver {re.escape(repo)}#(\d+)", t)] if m}
-    lines.append(f"repo {repo} (default branch {default}); engineer {'busy' if busy else 'idle'}")
-    # V2: a finished spec reaches the owner as a decision right away, not only in the next brief.
-    for spec in gh_pages(f"repos/{repo}/issues?labels=triage:done&state=open&per_page=100"):
-        names = {l["name"] for l in spec.get("labels", [])}
-        if "pull_request" in spec or names & {"agent:ready", "needs:owner"}:
-            continue
-        lines.append(f"  issue #{spec['number']} {quoted(spec['title'])}: specified, waiting for the owner's approval")
-        actions.append(f"tell-owner spec-ready repo={repo} issue={spec['number']} url={spec['html_url']}")
-    dispatch = []  # at most one engineer dispatch per repository per tick; fixes first
-
-    for number in sorted(set(issues) | tracked | {n for n in pr_for if n in tracked}):
-        card = board.get(f"Deliver {repo}#{number}")
-        issue = issues.get(number)
-        labels = {l["name"] for l in (issue or {}).get("labels", [])}
-        title = quoted((issue or {}).get("title", ""))
-        approved_at = ""
-        if issue:
-            who, edited_by, approved_at = approval(repo, number, owner)
-            if who != owner:
-                lines.append(f"  issue #{number} {title}: agent:ready added by {who}, not the owner; not approved")
-                actions.append(f"tell-owner unapproved repo={repo} issue={number} labelled_by={who}")
-                continue
-            if edited_by:
-                lines.append(f"  issue #{number} {title}: edited by {edited_by} after the owner approved; not approved")
-                actions.append(f"tell-owner edited-after-approval repo={repo} issue={number} edited_by={edited_by}")
-                continue
-        issue_runs = [r for r in runs.get(number, []) if r["created"] > approved_at]
-        prs = pr_for.get(number, [])
-        open_prs = [p for p in prs if p["state"] == "open"]
-        merged = [p for p in prs if p.get("merged_at")]
-        card_txt = f"card {card['id']} {card['status']}" if card else "no card"
-        if merged and not open_prs:
-            url = merged[0]["html_url"]
-            lines.append(f"  issue #{number}: merged in {url}; {card_txt}")
-            if card and card["status"] not in ("done", "archived"):
-                actions.append(f"complete-card card={card['id']} published_pr={url}")
-            continue
-        if not issue:
-            if card and card["status"] not in ("done", "archived"):
-                lines.append(f"  issue #{number}: no longer approved or closed without a merged PR; {card_txt}")
-                actions.append(f"block-card card={card['id']} reason=\"issue closed or approval removed without a merged PR\"")
-            continue
-        if not card:
-            actions.append(f"create-card repo={repo} issue={number}")
-        if "needs:owner" in labels:
-            lines.append(f"  issue #{number} {title}: waiting for the owner (needs:owner); {card_txt}")
-            actions.append(f"tell-owner needs-owner repo={repo} issue={number} url={issue['html_url']} {options('needs-owner')}")
-            continue
-        if len(open_prs) > 1:  # a superseded PR the Engineer could not close (D-103)
-            actions.append(f"tell-owner close-superseded repo={repo} issue={number} "
-                           f"prs={','.join(p['html_url'] for p in open_prs[1:])} keep={open_prs[0]['html_url']}")
-        if open_prs:
-            f = pr_facts(repo, open_prs[0])
-            fix_runs = [r for r in issue_runs if r["mode"] in ("fix", "supersede") and r["pr"] == f["number"]]
-            running = [r for r in issue_runs if r["status"] in ACTIVE]
-            lines.append(f"  issue #{number} {title}: PR #{f['number']} head {f['head']} test={f['test']} "
-                         f"review={f['review']} conflict={'yes' if f['conflict'] else 'no'} fix-runs={len(fix_runs)}; {card_txt}")
-            if running:
-                continue
-            reason = "conflict" if f["conflict"] else "test-failed" if f["test"] in ("failure", "timed_out", "cancelled") \
-                else "changes-requested" if f["review"] == "changes-requested" else None
-            if reason:
-                since = max(f["head_date"], f["review_date"])
-                tried = [r for r in fix_runs if r["created"] > since]
-                if tried or len(fix_runs) >= MAX_FIX:
-                    actions.append(f"tell-owner stuck repo={repo} issue={number} pr={f['url']} reason={reason} "
-                                   f"fix-runs={len(fix_runs)} last-run={(tried or fix_runs)[-1]['url']} "
-                                   f"{options('stuck ' + reason)}")
-                elif reason == "conflict":  # merging main would drag its .github changes into the PR (D-103)
-                    dispatch.append(f"dispatch-supersede repo={repo} issue={number} pr={f['number']} ref={default}")
-                else:
-                    dispatch.append(f"dispatch-fix repo={repo} issue={number} pr={f['number']} reason={reason} ref={default}")
-            elif f["test"] == "success" and f["review"] == "passed":
-                actions.append(f"tell-owner ready-to-merge repo={repo} issue={number} pr={f['url']}")
-            elif f["test"] == "success" and (f["review"] in ("none", "unverified") or f["review"].endswith("(older commit)")):
-                # The review for this head is missing: wait for a running review, else retry a failed one.
-                seen = [r for r in reviews_ran if (r["pr"] == f["number"] and r["created"] > f["head_date"])
-                        or (r["event"] == "pull_request" and r["sha"].startswith(f["head"]))]
-                if f["review"] == "unverified" and not seen:  # an unverified review counts as one attempt
-                    seen = [{"status": "completed", "url": f["url"], "created": f["review_date"]}]
-                attempts = [r for r in seen if r["created"] > approved_at]  # the owner's re-approval restarts the count
-                if any(r["status"] in ACTIVE for r in seen):
-                    lines.append(f"  PR #{f['number']}: reviewer running")
-                elif not seen:
-                    lines.append(f"  PR #{f['number']}: waiting for the reviewer to start")
-                elif not attempts:  # the owner re-approved after failed reviews: start one again
-                    actions.append(f"dispatch-review repo={repo} issue={number} pr={f['number']} ref={default}")
-                elif len(attempts) >= MAX_REVIEW:
-                    actions.append(f"tell-owner review-failed repo={repo} issue={number} pr={f['url']} "
-                                   f"attempts={len(attempts)} last-run={attempts[0]['url']} {options('review-failed')}")
-                else:
-                    actions.append(f"dispatch-review repo={repo} issue={number} pr={f['number']} ref={default}")
-            continue
-        impl = [r for r in issue_runs if r["mode"] == "implement"]
-        if any(r["status"] in ACTIVE for r in impl):
-            lines.append(f"  issue #{number} {title}: engineer implementing ({impl[0]['url']}); {card_txt}")
-        elif len(impl) >= MAX_IMPLEMENT:
-            lines.append(f"  issue #{number} {title}: {len(impl)} engineer runs without a pull request; {card_txt}")
-            actions.append(f"tell-owner failed repo={repo} issue={number} runs={len(impl)} last-run={impl[0]['url']} "
-                           f"{options('failed')}")
-        else:
-            lines.append(f"  issue #{number} {title}: approved, {len(impl)} engineer runs so far; {card_txt}")
-            dispatch.append(f"dispatch-implement repo={repo} issue={number} ref={default}")
-    if dispatch and not busy:
-        dispatch.sort(key=lambda a: (a.startswith("dispatch-implement"), a))
-        actions.append(dispatch[0])
-        if len(dispatch) > 1:
-            lines.append(f"  queued after this: {', '.join(a.split()[2] for a in dispatch[1:])}")
-    elif dispatch:
-        lines.append(f"  waiting for the engineer: {', '.join(a.split()[2] for a in dispatch)}")
-
-
 TOKEN = ""
 
 
-def main():
-    global TOKEN
-    TOKEN = profile_token()
-    repos = os.environ.get("DEFTFOLK_REPOS", "").split()
-    owner = os.environ.get("DEFTFOLK_OWNER", "")
-    if not repos or not owner:
-        print("delivery: DEFTFOLK_REPOS or DEFTFOLK_OWNER is not set; nothing to coordinate")
-        return
-    lines, actions = [], []
-    try:
-        board = cards()
-        for repo in repos:
-            repo_state(repo, owner, board, actions, lines)
-    except READ_ERRORS as e:  # stable text, so a lasting outage wakes the agent once, not every tick
-        print(f"delivery: cannot read state: {e if isinstance(e, RuntimeError) else 'unexpected response (' + type(e).__name__ + ')'}")
-        print("ACTIONS\ntell-owner state-unavailable")
-        return
-    window = int(time.time()) // 1800
-    stalled = pending_windows(actions, window) >= MAX_RETRY_WINDOWS
-    if stalled:  # audit B4: the same dispatches keep failing to start runs; stop re-waking and tell the owner once
-        actions = [a for a in actions if a.startswith("tell-owner")] + \
-                  [f"tell-owner stalled pending={','.join(sorted(a.split()[0] for a in actions if not a.startswith('tell-owner')))} "
-                   f"{options('stalled')}"]
-    print("\n".join(lines))
-    print("ACTIONS")
-    print("\n".join(actions) if actions else "none")
-    if any(not a.startswith("tell-owner") for a in actions):
-        # Pending work re-wakes the agent every 30 minutes in case a previous run did not act.
-        print(f"retry-window {window}")
+def agent_prs(repo, number):
+    """The Engineer's `[agent]` pull requests whose body closes this issue (audit 3): every open one, plus the newest
+    closed ones for merges. A pull request that does not say `Closes #N` is never a fix or supersede target."""
+    pulls = gh_pages(f"repos/{repo}/pulls?state=open&per_page=100") + \
+        gh_list(f"repos/{repo}/pulls?state=closed&sort=updated&direction=desc&per_page=100")
+    return [p for p in pulls if p["user"]["login"] == ENGINEER and p["title"].startswith("[agent] ")
+            and any(int(m) == int(number) for m in CLOSES.findall(p.get("body") or ""))]
 
 
-def pending_windows(actions, window):
-    """How many 30-minute windows the same pending dispatches have waited. Kept in the profile's own home."""
-    pending = sorted(a for a in actions if not a.startswith("tell-owner"))
-    path = os.path.join(os.environ.get("HERMES_HOME") or "/tmp", "delivery_pending.json")
-    try:
-        state = json.load(open(path, encoding="utf-8"))
-    except (OSError, ValueError):
-        state = {}
-    if not pending:
-        state = {}
-    elif state.get("pending") != pending:
-        state = {"pending": pending, "since": window}
-    try:
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(state, f)
-    except OSError:
-        pass
-    return window - state["since"] if pending else 0
+def issue_facts(repo, number, owner):
+    """Everything the delivery workflow decides from, for one issue, read fresh. No decisions here."""
+    issue = gh(f"repos/{repo}/issues/{number}")
+    events = timeline(repo, number)
+    who, changed_by, approved_at = approval(repo, number, owner, events)
+    needs_owner_at, _ = labelled_at(events["timelineItems"]["nodes"], "needs:owner")
+    prs = agent_prs(repo, number)
+    open_prs = [p for p in prs if p["state"] == "open"]
+    pr = pr_facts(repo, open_prs[0]) if open_prs else None
+    reviews = []
+    if pr:  # reviewer runs for this pull request's head: dispatched ones by name, PR-event ones by commit
+        reviews = [r for r in review_runs(repo) if (r["pr"] == pr["number"] and r["created"] >= pr["head_date"])
+                   or (r["event"] == "pull_request" and r["sha"].startswith(pr["head"]))]
+    return {"repo": repo, "issue": int(number), "title": quoted(issue.get("title")), "url": issue["html_url"],
+            "open": issue["state"] == "open", "labels": sorted(l["name"] for l in issue.get("labels", [])),
+            "approver": who, "changed_by": changed_by, "approved_at": approved_at, "needs_owner_at": needs_owner_at,
+            "default_branch": gh(f"repos/{repo}")["default_branch"],
+            "merged": next((p["html_url"] for p in prs if p.get("merged_at")), None),
+            "pr": pr, "extra_open": [p["html_url"] for p in open_prs[1:]],
+            "runs": runs_by_issue(repo).get(int(number), []), "reviews": reviews,
+            "blockers": [int(b) for b in sorted(set(BLOCKED_BY.findall(issue.get("body") or "")), key=int)[:5]
+                         if int(b) != int(number) and gh(f"repos/{repo}/issues/{b}")["state"] == "open"]}
 
 
-if __name__ == "__main__":
-    sys.exit(main())
+def labelled(repo, label):
+    """Open issues (not pull requests) carrying `label`, every page."""
+    return [i for i in gh_pages(f"repos/{repo}/issues?labels={label}&state=open&per_page=100") if "pull_request" not in i]

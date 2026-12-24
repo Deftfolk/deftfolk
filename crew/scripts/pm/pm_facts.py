@@ -94,6 +94,7 @@ def merged_file(repo, path):
     r = read(["gh", "api", f"repos/{repo}/contents/{path}"], f"GitHub read failed for {path}", raw=True)
     if r.returncode != 0:
         if "HTTP 404" in r.stderr:
+            gh(f"repos/{repo}")  # audit S4: a 404 means "no file" only if the repository itself is readable
             return None
         raise RuntimeError(f"GitHub read failed for {path}: {(r.stderr.replace(TOKEN, '***') if TOKEN else r.stderr).strip()[:200]}")
     try:

@@ -1,0 +1,75 @@
+"""Owner posts (D-114, D-120): one shape, fixed options. Pure; the activities send what `render` returns."""
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts/chief-of-staff"))
+import activity_feed  # noqa: E402
+
+# J7, D-120: what the owner can do about stuck work, recommended first, each with its one GitHub step.
+OPTIONS = {
+    "stuck conflict": ("retry", "take-over", "close"),
+    "stuck test-failed": ("retry", "take-over", "split"),
+    "stuck changes-requested": ("edit-spec", "take-over", "retry"),
+    "failed": ("split", "retry", "close"),
+    "review-failed": ("review-yourself", "retry", "close"),
+    "needs-owner": ("edit-spec", "split", "close"),
+    "stalled": ("check-actions", "check-app", "pause"),
+}
+SAY = {
+    "retry": "Try again with fresh attempts: remove `agent:ready` from the issue and add it again.",
+    "edit-spec": "Make the criteria clearer or smaller: edit the acceptance criteria in the issue, then remove and add `agent:ready` again.",
+    "split": "Build it in smaller parts: close the issue and ask me to spec it as two or three smaller issues.",
+    "take-over": "Finish it yourself: push a fix to the pull request branch; I pick up the new commit.",
+    "review-yourself": "Check it yourself: read the pull request against the criteria and merge it if they are met.",
+    "close": "Drop it: close the issue (and the pull request, if there is one).",
+    "check-actions": "Open the repository's Actions tab and check that the Engineer and Reviewer workflows are enabled and runs start.",
+    "check-app": "Check that the crew's GitHub Apps are still installed on the repository with their permissions.",
+    "pause": "Pause delivery: remove `agent:ready` from the waiting issues until this is fixed.",
+}
+WAITS = "Nothing retries until you choose."
+# One shape (D-114): why it needs the owner, which link, what happens if they do nothing.
+WHY = {
+    "ready-to-merge": ("ready to merge: the tests and the review passed.", "pr_url", "It waits for your merge."),
+    "spec-ready": ("spec ready for your approval. Add `agent:ready` to build.", "url", "Nothing starts until you do."),
+    "unapproved": ("`agent:ready` was added by {labelled_by}, not you, so nothing was started.", "url",
+                   "Nothing starts until you add the label yourself."),
+    "edited-after-approval": ("{edited_by} changed the issue after you approved it. Check it and add `agent:ready` again.",
+                              "url", "Nothing starts until you do."),
+    "needs-owner": ("the Engineer marked the criteria unclear.", "url", WAITS),
+    "stuck conflict": ("the pull request still conflicts after {fix_runs} fix rounds.", "pr_url", WAITS),
+    "stuck test-failed": ("{fix_runs} fix rounds did not make the tests pass.", "pr_url", WAITS),
+    "stuck changes-requested": ("{fix_runs} fix rounds did not satisfy the Reviewer.", "pr_url", WAITS),
+    "failed": ("the Engineer ran {runs} times without opening a pull request.", "last_run", WAITS),
+    "review-failed": ("the review run failed {attempts} times.", "last_run", WAITS),
+    "stalled": ("a {pending} dispatch started no run for 2 hours.", "url", WAITS),
+    "close-superseded": ("an old pull request could not be closed after it was replaced. Close it.", "prs", "Both stay open."),
+    "state-unavailable": ("GitHub cannot be read right now, so delivery is paused.", None, "It resumes on its own when GitHub answers."),
+    "budget": ("the {persona} spend cap is reached, so nothing was dispatched.", "url",
+               "It waits until the budget allows it; raise the cap to continue sooner."),
+    "draft-rejected": ("this card's draft was not proposed: {reason}.", None,
+                       "No draft pull request is opened; ask the persona to redo the card."),
+}
+
+
+def render(m):
+    """One owner post. Titles are untrusted: quoted, Markdown escaped, mentions broken (D-122)."""
+    why, link, then = WHY[m["situation"]]
+    title = m.get("title") or ""
+    try:
+        title = json.loads(title) if title.startswith('"') else title
+    except ValueError:
+        pass
+    what = activity_feed.shown(title) if title else f"{m.get('repo', 'delivery')}#{m.get('issue', '')}".rstrip("#")
+    fields = {k: activity_feed.shown(str(v), 40)[1:-1] for k, v in m.items() if isinstance(v, (str, int))}
+    url = m.get(link) if link else None
+    url = ", ".join(url) if isinstance(url, list) else url
+    lines = [" ".join(x for x in (f"{what}:", why.format_map(Default(fields)), url, then) if x)]
+    for i, option in enumerate(OPTIONS.get(m["situation"], ()), 1):
+        lines.append(f"{i}. {'(recommended) ' if i == 1 else ''}{SAY[option]}")
+    return "\n".join(lines)
+
+
+class Default(dict):
+    def __missing__(self, key):
+        return "?"
