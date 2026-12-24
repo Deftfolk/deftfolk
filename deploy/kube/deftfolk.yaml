@@ -102,6 +102,8 @@ spec:
         - {name: soul-chief-of-staff, mountPath: /opt/data/profiles/chief-of-staff/SOUL.md, readOnly: true}
         - {name: skills-chief-of-staff, mountPath: /opt/data/profiles/chief-of-staff/skills, readOnly: true}
         - {name: scripts-chief-of-staff, mountPath: /opt/data/profiles/chief-of-staff/scripts, readOnly: true}
+        # D-142: the brief tells the crew's own pull requests from anyone else's by the App names in crew/apps.json.
+        - {name: crew-apps-chief-of-staff, mountPath: /opt/data/profiles/chief-of-staff/apps.json, readOnly: true}
         - {name: soul-pm, mountPath: /opt/data/profiles/pm/SOUL.md, readOnly: true}
         - {name: skills-pm, mountPath: /opt/data/profiles/pm/skills, readOnly: true}
         - {name: scripts-pm, mountPath: /opt/data/profiles/pm/scripts, readOnly: true}
@@ -203,6 +205,8 @@ spec:
       hostPath: {path: ${CREW_DIR}/skills/chief-of-staff, type: Directory}
     - name: scripts-chief-of-staff
       hostPath: {path: ${CREW_DIR}/scripts/chief-of-staff, type: Directory}
+    - name: crew-apps-chief-of-staff
+      hostPath: {path: ${CREW_DIR}/apps.json, type: File}
     - name: soul-pm
       hostPath: {path: ${CREW_DIR}/personas/pm/SOUL.md, type: File}
     - name: skills-pm

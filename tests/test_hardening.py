@@ -189,7 +189,7 @@ class Injection(unittest.TestCase):
         self.same_shape(lambda w: "\n".join(sum(delivery(w), [])) + "\n", ds.quoted)
 
     def test_brief(self):
-        self.same_shape(lambda w: capture(brief_state.main, w), ds.quoted)
+        self.same_shape(lambda w: capture(brief_state.main, w, now=NOW.timestamp()), ds.quoted)
 
     def test_pm_facts(self):
         self.same_shape(lambda w: capture(feedback_state.main, w, now=NOW), lambda t: pf.title({"title": t}))
@@ -236,6 +236,149 @@ class Injection(unittest.TestCase):
         w.feedback["title"] = pf.HQ_TITLE
         self.assertIn("issue=6 author=alice", capture(feedback_state.main, w, now=NOW))
         self.assertIn("/issues/6", capture(weekly_state.main, w, now=NOW))
+
+
+RELEASE_BOT = "deftfolk-release-growth[bot]"  # a crew App in crew/apps.json
+QUIET_SPEND = ["SPEND usd today-since=2026-12-23 month-since=2026-12-01 tz=UTC",
+               "  spend persona=chief-of-staff today=0.10/10.00 month=1.00/100.00 state=ok"]
+
+
+def inbox_world(title="T", quiet=False):
+    """World plus the D-142 reads: what closed in the last day and the crew's open non-Engineer pull requests."""
+    w = World(title=title, body=title)
+    if quiet:  # nothing awaits the owner
+        w.routes[f"repos/{REPO}/issues?state=open"] = w.ready
+    day = "2026-12-22T12:00:00Z"
+    def item(n, kind, who, closed=day, merged=day, reason="completed"):
+        x = {"number": n, "title": title, "user": {"login": who}, "state": "closed", "closed_at": closed,
+             "state_reason": None if kind == "pull" else reason, "html_url": f"https://github.com/{REPO}/{kind}/{n}"}
+        return {**x, "pull_request": {"merged_at": merged}} if kind == "pull" else x
+    w.routes[f"repos/{REPO}/issues?state=closed"] = [
+        item(20, "pull", ds.ENGINEER), item(21, "pull", RELEASE_BOT),
+        item(22, "pull", "mallory"),  # an outsider's merge is not the crew's work
+        item(23, "pull", ds.ENGINEER, merged=None),  # closed unmerged
+        item(24, "issues", OWNER), item(25, "issues", OWNER, reason="not_planned"),
+        item(26, "issues", OWNER, closed="2026-12-21T00:00:00Z")]  # updated today, closed before the window
+    pulls = w.routes[f"repos/{REPO}/pulls?state=open"]
+    def pr(n, who, ref):
+        return {"number": n, "title": "[draft] " + title, "user": {"login": who}, "head": {"ref": ref}, "state": "open",
+                "created_at": "2026-12-22T09:00:00Z", "html_url": f"https://github.com/{REPO}/pull/{n}"}
+    w.routes[f"repos/{REPO}/pulls?state=open"] = pulls + [pr(32, "mallory", "draft/pm/1")] + \
+        ([] if quiet else [pr(30, RELEASE_BOT, "draft/researcher/123"), pr(31, RELEASE_BOT, "release/v1")])
+    return w
+
+
+def inbox(world, deliveries=(), contributions=(), spend_lines=None):
+    with mock.patch.object(process_status, "deliveries", lambda: list(deliveries)), \
+            mock.patch.object(process_status, "contributions", lambda: list(contributions)), \
+            mock.patch.object(brief_state, "spend_lines", spend_lines or (lambda now=None: QUIET_SPEND)):
+        return capture(brief_state.main, world, now=NOW.timestamp())
+
+
+class BriefInbox(unittest.TestCase):
+    """D-142: the brief as the owner's one decisions inbox: done since yesterday, drafts waiting, upstream replies."""
+
+    def test_sections(self):
+        contribs = [("up/proj#5", "https://github.com/up/proj/pull/5", "watching", 2),
+                    ("up/proj#6", "https://github.com/up/proj/pull/6", "watching", 0)]
+        out = inbox(inbox_world(), contributions=contribs)
+        self.assertTrue(out.startswith(
+            f"DONE SINCE 2026-12-22T00:00:00Z merged=2 closed=1 repos=1\n"
+            f"  {REPO} merged=2 closed=1 https://github.com/{REPO}/pull/20 https://github.com/{REPO}/pull/21 "
+            f"https://github.com/{REPO}/issues/24\nDELIVERY\n  none in progress\n"), out)
+        self.assertIn("UPSTREAM\n  waits-on-owner round=2 up/proj#5 https://github.com/up/proj/pull/5 situation=\"watching\"\n"
+                      "  with-maintainers up/proj#6 https://github.com/up/proj/pull/6 situation=\"watching\"\n", out)
+        self.assertIn(f"DRAFTS WAITING\n  review https://github.com/{REPO}/pull/30 \"[draft] T\" "
+                      f"(by {RELEASE_BOT} persona=researcher, opened 2026-12-22)\n"
+                      f"  review https://github.com/{REPO}/pull/31 \"[draft] T\" (by {RELEASE_BOT}, opened 2026-12-22)\n", out)
+        self.assertNotIn("/pull/11 ", out.split("DRAFTS WAITING")[1], "Engineer pull requests are DELIVERY's")
+        self.assertNotIn("/pull/32", out, "only the crew's Apps")
+        self.assertNotIn("/pull/22", out)
+        self.assertEqual(out.splitlines()[-len(QUIET_SPEND):], QUIET_SPEND, "the spend section stays last")
+
+    def test_bots_come_from_apps_json(self):
+        apps = json.loads((CREW / "apps.json").read_text())
+        self.assertEqual(brief_state.crew_bots(), {f"deftfolk-{k}[bot]" for k in apps if not k.startswith("_")})
+        self.assertIn(ds.ENGINEER, brief_state.crew_bots())
+        self.assertNotIn("deftfolk-", Path(brief_state.__file__).read_text().split("def crew_bots")[0].split("HQ_TITLE")[1]
+                         .replace('f"deftfolk-{name}[bot]"', ""), "no App name is hard-coded in the brief")
+
+    def test_hostile_titles_stay_quoted(self):
+        contribs = lambda t: [("up/proj#5", "https://github.com/up/proj/pull/5", t, 1)]
+        benign = inbox(inbox_world(), contributions=contribs("T"))
+        for payload in PAYLOADS:
+            with self.subTest(payload=payload[:30]):
+                hostile = inbox(inbox_world(payload), contributions=contribs(payload))
+                self.assertIn(ds.quoted("[draft] " + payload), hostile)
+                self.assertEqual(hostile.replace(ds.quoted("[draft] " + payload), ds.quoted("[draft] T"))
+                                 .replace(ds.quoted(payload, 120), ds.quoted("T", 120)).replace(ds.quoted(payload), ds.quoted("T")),
+                                 benign)
+
+    def test_every_page_is_read(self):
+        w = inbox_world()
+        closed, pulls = w.routes[f"repos/{REPO}/issues?state=closed"], w.routes[f"repos/{REPO}/pulls?state=open"]
+        w.routes[f"repos/{REPO}/issues?state=closed"] = lambda a: done(a, json.dumps([closed[:1], closed[1:]]))
+        w.routes[f"repos/{REPO}/pulls?state=open"] = lambda a: done(a, json.dumps([pulls[:-1], pulls[-1:]]))
+        out = inbox(w)
+        self.assertIn("merged=2 closed=1 repos=1", out)
+        self.assertIn(f"https://github.com/{REPO}/pull/31", out)
+
+    def test_read_failures_are_state_unavailable(self):
+        fail = lambda a: done(a, rc=1, err=f"gh: Server Error (HTTP 502) token {FAKE_TOKEN}")
+        for name, broken in (("done", f"repos/{REPO}/issues?state=closed"), ("drafts", f"repos/{REPO}/pulls?state=open")):
+            for bad in (fail, lambda a: done(a, json.dumps([{"message": "API rate limit exceeded"}])), lambda a: done(a, "")):
+                with self.subTest(name=name):
+                    w = inbox_world()
+                    w.routes[broken] = bad
+                    out = inbox(w)
+                    section = out.split("DONE SINCE" if name == "done" else "DRAFTS WAITING")[1].split("\n")
+                    self.assertTrue(section[1].startswith("  cannot read:"), out)
+                    self.assertEqual(section[2], "tell-owner state-unavailable")
+                    self.assertNotIn(FAKE_TOKEN, out)
+                    self.assertNotIn("merged=0", out)
+        with mock.patch.object(brief_state, "apps_file", mock.Mock(side_effect=RuntimeError("crew/apps.json is not mounted"))):
+            out = inbox(inbox_world())
+        self.assertIn("DONE SINCE unavailable\n  cannot read: crew/apps.json is not mounted\ntell-owner state-unavailable", out)
+        self.assertIn("DRAFTS WAITING\n  cannot read:", out)
+        with mock.patch.object(process_status, "API", "http://127.0.0.1:9"):  # Temporal down: never "no contributions"
+            out = capture(brief_state.main, inbox_world(), now=NOW.timestamp())
+        self.assertIn("UPSTREAM\n  cannot read: process layer unavailable", out)
+        self.assertNotIn("no contributions open", out)
+
+    def test_all_quiet_day(self):
+        out = inbox(inbox_world(quiet=True))
+        self.assertIn("DONE SINCE 2026-12-22T00:00:00Z merged=2 closed=1 repos=1", out)
+        for line in ("DELIVERY\n  none in progress", "UPSTREAM\n  no contributions open", "AWAITING OWNER\n  none",
+                     "DRAFTS WAITING\n  none"):
+            self.assertIn(line, out)
+        self.assertNotIn("tell-owner", out)
+        skill = (CREW / "skills/chief-of-staff/needs-you-brief/SKILL.md").read_text()
+        quiet = next(line for line in skill.splitlines() if "Brief: nothing needs you today." in line)
+        self.assertIn("summary line", quiet, "a quiet day still opens with what was done")
+        for word in ("DONE SINCE", "DRAFTS WAITING", "UPSTREAM", "waits-on-owner", "with-maintainers", "Decide, don't report",
+                     "Do not repeat the same item"):
+            self.assertIn(word, skill)
+
+    def test_contributions_from_the_office(self):
+        ids = {"ContributionWorkflow": ["contribution-up.proj-5", "contribution-up.proj-6"],
+               "ReminderWorkflow": ["remind-contrib-up.proj-5-1", "remind-contrib-up.proj-5-2", "remind-contrib-up.proj-55-1",
+                                    "remind-spec-x"]}
+        with mock.patch.object(process_status, "running", lambda t: ids[t]), \
+                mock.patch.object(process_status, "query", lambda wid, name: "watching\nx"):
+            self.assertEqual(process_status.contributions(),
+                             [("up/proj#5", "https://github.com/up/proj/pull/5", "watching x", 2),
+                              ("up/proj#6", "https://github.com/up/proj/pull/6", "watching x", 0)])
+
+    def test_running_reads_every_page(self):
+        pages = iter([{"executions": [{"execution": {"workflowId": "b"}}], "nextPageToken": "dG9r+/="},
+                      {"executions": [{"execution": {"workflowId": "a"}}], "nextPageToken": ""}])
+        seen = []
+        with mock.patch.object(process_status, "http", lambda path, query=None: seen.append(path) or next(pages)):
+            self.assertEqual(process_status.running("ReminderWorkflow"), ["a", "b"])
+        self.assertTrue(seen[1].endswith("&nextPageToken=dG9r%2B%2F%3D"))
+        with mock.patch.object(process_status, "http", lambda path, query=None: {"executions": None, "nextPageToken": "t"}), \
+                self.assertRaises(RuntimeError):
+            process_status.running("ReminderWorkflow")
 
 
 class Feed(unittest.TestCase):  # the activity feed posts to #crew with no model in between
