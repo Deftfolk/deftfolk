@@ -4,7 +4,8 @@
 
 Runs one office scenario on the time-skipping server with that release's `crew/process` (a delivery waiting for the
 owner's merge, a spec announced, a request ledger and a proposed draft) and saves each workflow's history, mid-flight.
-Run it with the previous release before changing workflow code; `make check` then replays every history under
+From D-147 on it also records `ordering-delivery.json`: a spec with `## Touches` beside another issue's open pull request
+on the same file. Run it with the previous release before changing workflow code; `make check` then replays every history under
 tests/histories/ against the new code (the D-129 set at the top, later releases in their own folders, e.g. d132/).
 """
 import re
@@ -40,5 +41,23 @@ class Record(tp.Process):
             (OUT / f"{wid}.json").write_text(re.sub(r'"identity": "[^"]*"', '"identity": "recorder"', history.to_json()))
 
 
+    async def test_record_ordering(self):
+        """D-147: a delivery whose spec declares `## Touches` while another issue's open pull request changes the
+        same file. Code from before D-147 dispatches it; the replay test checks the new code replays that history."""
+        self.world.issue["body"] = "## Problem\nx\n\n## Touches\n- `src/greet.py`\n"
+        with self.world.lock:
+            self.world.prs.append({"number": 12, "title": "[agent] Add greet", "body": "Closes #28", "state": "open",
+                                   "merged_at": None, "user": {"login": tp.ds.ENGINEER}, "files": ["src/greet.py"],
+                                   "html_url": f"https://github.com/{tp.REPO}/pull/12", "head": tp.HEAD,
+                                   "head_date": "2026-12-11T00:00:00Z", "conflict": False, "test": "success"})
+            self.world.others[28] = "open"
+        await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        await self.polls(2)
+        OUT.mkdir(parents=True, exist_ok=True)
+        history = await self.env.client.get_workflow_handle(delivery.delivery_id(tp.REPO, tp.N)).fetch_history()
+        (OUT / "ordering-delivery.json").write_text(re.sub(r'"identity": "[^"]*"', '"identity": "recorder"', history.to_json()))
+
+
 if __name__ == "__main__":
-    unittest.main(argv=[sys.argv[0], "Record.test_record"])
+    unittest.main(argv=[sys.argv[0], "Record.test_record", "Record.test_record_ordering"])
