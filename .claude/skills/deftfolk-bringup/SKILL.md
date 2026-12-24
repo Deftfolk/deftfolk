@@ -31,6 +31,7 @@ Follow these steps in order. **Stop at every "Owner:" step** and wait for the ow
 - First install only: `deploy/bin/deftfolk mattermost-setup`, then `deploy/bin/deftfolk configure`.
 - Check: `deploy/bin/deftfolk heartbeat` prints `healthy` (it reports unhealthy while nothing is pinned).
 - **Owner:** install `deploy/launchd/dev.deftfolk.up.plist` (starts the Podman machine and the stack at login): replace `REPO` and `HOME`, and edit `DEFTFOLK_DIR` if the instance is not `$HOME/.deftfolk`.
+- **Owner:** install the other scheduled jobs the same way: `dev.deftfolk.heartbeat.plist` (health every 5 minutes; set `HEARTBEAT_URL` in config.env for an off-machine monitor, otherwise it alerts on this Mac), `dev.deftfolk.backup.plist` (nightly encrypted backup at 03:00), `dev.deftfolk.refresh.plist` (weekly workflow refresh) and `dev.deftfolk.spend.plist`.
 
 ## 5. Owner: access from phone and laptop
 - **Owner:** Tailscale on the free Personal plan with a personal identity (D-97). Mac mini: `brew install tailscale && sudo brew services start tailscale && sudo tailscale up`.

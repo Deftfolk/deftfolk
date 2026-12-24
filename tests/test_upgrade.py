@@ -286,6 +286,15 @@ class LaunchAgents(unittest.TestCase):  # M3, M5
         for needle in ("upgrade --latest", "dev.deftfolk.up.plist", "DEFTFOLK_DIR"):
             self.assertIn(needle, skill)
 
+    def test_nightly_backup_and_a_local_unhealthy_alert(self):  # D-136: the assessment found no backup schedule
+        backup = (ROOT / "deploy/launchd/dev.deftfolk.backup.plist").read_text()
+        self.assertIn("<string>backup</string>", backup)
+        self.assertIn("<key>StartCalendarInterval</key>", backup)
+        self.assertNotIn("RunAtLoad", backup, "a backup must not run on every login")
+        cli = (ROOT / "deploy/bin/deftfolk").read_text()
+        self.assertIn("display notification", cli.split("cmd_heartbeat()")[1].split("\n}")[0])
+        self.assertIn("dev.deftfolk.backup.plist", (ROOT / ".claude/skills/deftfolk-bringup/SKILL.md").read_text())
+
 
 if __name__ == "__main__":
     unittest.main()
