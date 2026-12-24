@@ -46,12 +46,18 @@ Open-source Temporal runs in the pod. `temporal server start-dev` from the offic
 
 | Workflow | Started by | Does |
 |---|---|---|
-| `OfficeWorkflow` (`office`) | the worker, once | Every 5 minutes: starts a delivery per newly labelled issue, announces new specs once, starts request and draft workflows |
+| `OfficeWorkflow` (`office`) | the worker, once | Every 5 minutes: starts a delivery per newly labelled issue, announces new specs once, starts request, draft, reminder and supervisor workflows |
 | `DeliveryWorkflow` (`delivery-<owner>.<repo>-<issue>`) | the office | Reads GitHub facts, applies the pure `rules.decide` (caps, stall, pause, blockers), dispatches the Engineer or Reviewer, tells the owner with options, parks and completes the card |
 | `DraftWorkflow` (`draft-<card>`) | the office | The D-123 outbox: one `propose-draft` dispatch per finished outbox card, or one report |
 | `RequestWorkflow` (`request-<card>`) | the office | The progress ledger of a `Request:` card: a `ledger` query, and a note on the card for the Chief of staff |
+| `ReminderWorkflow` (`remind-…`) | a delivery, the office | V2: re-posts a decision still waiting on the owner after 24 and 72 hours, then ends; settled as soon as the owner acts (D-129) |
+| `SupervisorWorkflow` (`supervise-<card>`) | the office | Re-queues a persona card Hermes gave up on for a transient reason, with backoff and within budget, then tells the owner once (D-129) |
 
 Activities do all I/O: the facts reads from `delivery_state.py`, GitHub writes with a short-lived token of the Chief of staff's App minted in the worker, the board through the Hermes CLI, and posts to #decisions and #crew. Every dispatch re-reads the owner's approval and checks the stop flag first, so a workflow holds no authority. `process_status.py` gives the brief and operators a read-only view over the HTTP API. The brief, weekly review, feedback and activity feed stay Hermes cron jobs, and backup and refresh stay under launchd (D-124 says why).
+
+Temporal guarantees that things happen; it is not the record. GitHub and the board are the audit trail, and Temporal's history is kept 30 days for debugging (the worker sets the retention at start). Workflows are plain code, so coordination spends no model tokens; a model wakes only when a persona has work (D-129).
+
+**Upgrades and workflow versions.** `deftfolk upgrade` restarts the worker with new code while workflows are mid-flight, and Temporal replays each one's history through the new code. A change that adds, removes or reorders a command (an activity, timer, child workflow or signal) must be gated with `workflow.patched(<id>)`, so runs that started on older code keep their path, or must start only in new runs. The office, delivery and request loops continue as new about once a day, so history stays bounded and every run picks up current code at a safe point; a patch can be deprecated once no run older than it remains. `tests/record_histories.py` records histories from the previous release into `tests/histories/`, and `make check` replays them against the current code with Temporal's `Replayer`; a nondeterministic change fails it before release (D-129).
 
 ### Moving from v1 to the target
 

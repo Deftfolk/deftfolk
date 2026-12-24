@@ -33,6 +33,8 @@ Few places, each with one meaning.
 
 Every #decisions post follows one shape: **what** (one line), **why it needs you**, **one link**, and **what happens if you do nothing**. A post that does not need the owner goes to #crew.
 
+Nothing to chase (V2): a decision still waiting after a day comes back once as "Reminder, waiting 1 day: …", and after three days once more as "Escalation, waiting 3 days: …", the same post with the same options. Then it stays quiet. Acting (adding the label, merging, closing) stops it, and nothing is posted while the office is stopped. Outbox `[draft]` pull requests waiting for a merge are reminded the same way (D-129).
+
 ## The personas
 
 Two sides, joined by the spec and the release (see [product.md](product.md)). The owner talks to the Chief of staff, which routes each request as one card to the persona that owns it (D-123); each persona gathers its own inputs and checks its own work, its drafts arrive as pull requests through the draft outbox, and the engineering workers are seen only through their results in GitHub.
@@ -133,6 +135,8 @@ Start: #decisions ("Stuck: X, two fix rounds failed").
 1. The post offers two or three options with a recommendation, each with the one GitHub step that enacts it (for example "close the PR and re-approve", "edit the criteria", "take it over yourself").
 
 Support: the delivery workflow attaches a fixed set of 2 or 3 options to each stuck situation (stuck per reason, failed, review-failed, needs-owner, stalled), each worded with its one GitHub step in `crew/process/posts.py` (D-120, D-124). "Retry" means removing and re-adding `agent:ready`: attempts count only from the owner's latest approval. Live test pending.
+
+A persona card that crashed or timed out (for example during a model outage, when Hermes gives up after two failures) is re-queued by the supervisor workflow after 5, 15 and 45 minutes and 2 hours, within the persona's spend cap; only if it still fails does the owner get one post with options. Cards blocked on purpose (waiting for a pull request or for the owner) are never re-queued (D-129). Offline-tested; live test pending.
 
 ### J8 Stop everything
 

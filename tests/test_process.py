@@ -60,6 +60,7 @@ class World:
         self.edits, self.comments, self.specs = [], [], []
         self.prs, self.runs, self.reviews, self.review_runs, self.draft_runs = [], [], [], [], []
         self.dispatches, self.removed, self.outage, self.silent = [], [], False, False
+        self.drafts = []  # outbox `[draft]` pull requests
 
     def label(self, at, who=OWNER, name="agent:ready"):
         with self.lock:
@@ -100,7 +101,7 @@ class World:
             (f"repos/{REPO}/issues?labels=agent:ready",
              lambda: [issue] if "agent:ready" in self.issue["labels"] and self.issue["state"] == "open" else []),
             (f"repos/{REPO}/issues?labels=triage:done", lambda: self.specs),
-            (f"repos/{REPO}/pulls?state=open", lambda: [p for p in self.prs if p["state"] == "open"]),
+            (f"repos/{REPO}/pulls?state=open", lambda: [p for p in self.prs + self.drafts if p["state"] == "open"]),
             (f"repos/{REPO}/pulls?state=closed", lambda: [p for p in self.prs if p["state"] != "open"]),
             (f"repos/{REPO}/pulls/{pr['number'] if pr else 0}/reviews", lambda: self.reviews),
             (f"repos/{REPO}/pulls/", lambda: {**pr, "head": {"sha": pr["head"]},
@@ -167,6 +168,20 @@ class FakeBoard:
     def __init__(self):
         self.cards, self.completed, self.blocked, self.done_cards, self.notes = {}, [], [], {}, []
         self.tasks = {}  # id: {title, assignee, status, result, parents}
+        self.parked, self.unblocked = {}, []  # blocked persona cards: id: {title, assignee, status, events}
+
+    def stuck(self):
+        return [{"id": c, "title": t["title"], "assignee": t["assignee"]} for c, t in self.parked.items()
+                if t["status"] == "blocked" and rules.transient_block(t["title"], t["events"])]
+
+    def state(self, card):
+        t = self.parked[card]
+        return {"status": t["status"], "transient": rules.transient_block(t["title"], t["events"])}
+
+    def unblock(self, card, reason):
+        self.unblocked.append((card, reason))
+        self.parked[card]["status"] = "ready"
+        self.parked[card]["events"].append({"kind": "unblocked", "payload": {"reason": reason}})
 
     def ensure(self, repo, issue):
         return self.cards.setdefault(f"Deliver {repo}#{issue}", f"t{len(self.cards) + 1}")
@@ -586,6 +601,198 @@ class Process(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.world.draft_runs), 1, "proposed once after the outage, never twice")
         self.assertEqual(sum("unavailable" in c for c in self.chat.crew), 1, "the outage is reported once")
 
+    # --- V2 reminders and the persona card supervisor ---
+
+    async def test_reminder_after_a_day_escalation_after_three_then_silence(self):
+        await self.start_worker()
+        message = {"situation": "ready-to-merge", "title": '"Add x"', "pr_url": f"https://github.com/{REPO}/pull/11",
+                   "key": "ready 11 h"}
+        now = rules.iso(await self.env.get_current_time())
+        handle = await self.env.client.start_workflow(delivery.ReminderWorkflow.run, args=[message, now], id="remind-t",
+                                                      task_queue=self.queue)
+        await self.polls(23, step=600)
+        self.assertEqual(self.chat.posts, [], "nothing before a day")
+        await self.polls(until=lambda: self.chat.posts, step=600)
+        first = posts.render(message).splitlines()
+        self.assertTrue(self.chat.posts[0].startswith("Reminder, waiting 1 day: "), self.chat.posts[0])
+        self.assertEqual(self.chat.posts[0].splitlines()[1:], first[1:], "the same options, never new ones")
+        await self.polls(until=lambda: len(self.chat.posts) == 2, step=3600)
+        self.assertTrue(self.chat.posts[1].startswith("Escalation, waiting 3 days: "))
+        self.assertEqual(await asyncio.wait_for(handle.result(), 30), "reminded")
+        await self.polls(20, step=3600)
+        self.assertEqual(len(self.chat.posts), 2, "never more often")
+
+    async def test_reminder_stops_when_the_owner_acts_and_is_silent_while_stopped(self):
+        await self.start_worker()
+        now = rules.iso(await self.env.get_current_time())
+        message = {"situation": "spec-ready", "title": '"t"', "url": "u", "key": "k"}
+        handle = await self.env.client.start_workflow(delivery.ReminderWorkflow.run, args=[message, now], id="remind-s",
+                                                      task_queue=self.queue)
+        self.stopped = True
+        await self.polls(5, step=3600)  # 30 hours
+        self.assertEqual(self.chat.posts, [], "silent while the office is stopped")
+        self.stopped = False
+        await handle.signal(delivery.ReminderWorkflow.settle)  # the owner added agent:ready
+        self.assertEqual(await asyncio.wait_for(handle.result(), 30), "settled")
+        await self.polls(10, step=3600)
+        self.assertEqual(self.chat.posts, [])
+
+    async def test_delivery_reminds_then_settles_on_merge(self):
+        self.world.open_pr()
+        handle = await self.deliver()
+        await self.polls(until=lambda: self.chat.posts)
+        await self.polls(1)
+        rid = delivery.reminder_id(delivery.delivery_id(REPO, N), f"ready 11 {HEAD[:7]}")
+        reminder = self.env.client.get_workflow_handle(rid)
+        self.assertEqual((await reminder.describe()).status.name, "RUNNING")
+        with self.world.lock:
+            self.world.prs[0].update(state="closed", merged_at="2026-12-12T00:00:00Z")
+        await self.polls(until=lambda: self.board.completed)
+        await asyncio.wait_for(handle.result(), 30)
+        self.assertEqual(await asyncio.wait_for(reminder.result(), 30), "settled", "a merge cancels the reminders")
+        self.assertEqual(len(self.chat.posts), 1)
+
+    async def test_waiting_draft_pull_request_is_reminded_until_merged(self):
+        self.world.issue["labels"] = []
+        self.world.drafts = [{"number": 20, "title": "[draft] Research: pricing", "state": "open", "user": {"login": acts.RELEASE},
+                              "html_url": f"https://github.com/{REPO}/pull/20", "created_at": "2026-12-01T00:00:00Z", "body": ""},
+                             {"number": 21, "title": "[draft] forged", "state": "open", "user": {"login": "mallory"},
+                              "html_url": f"https://github.com/{REPO}/pull/21", "created_at": "2026-12-01T00:00:00Z", "body": ""}]
+        await self.office()
+        await self.polls(until=lambda: self.chat.posts)
+        await self.polls(3)
+        self.assertEqual(len(self.chat.posts), 1, "long overdue: one escalation, not both stages")
+        self.assertRegex(self.chat.posts[0], r"^Escalation, waiting \d+ days: .*a draft is waiting for your review. "
+                                             rf"https://github.com/{REPO}/pull/20 ")
+        self.assertNotIn("pull/21", self.chat.posts[0])
+        self.world.drafts[0]["state"] = "closed"  # merged
+        self.world.drafts.append({**self.world.drafts[0], "number": 22, "state": "open", "html_url": f"https://github.com/{REPO}/pull/22",
+                                  "created_at": rules.iso(await self.env.get_current_time())})
+        await self.polls(2)
+        reminder = self.env.client.get_workflow_handle(delivery.reminder_id("draft", f"{REPO}/pull/22"))
+        self.assertEqual((await reminder.describe()).status.name, "RUNNING")
+        self.world.drafts[2]["state"] = "closed"  # merged before a day passed
+        await self.polls(2)
+        self.assertEqual(await asyncio.wait_for(reminder.result(), 30), "settled")
+        self.assertEqual(len(self.chat.posts), 1)
+
+    def gave_up(self):
+        return {"kind": "gave_up", "payload": {"failures": 2, "effective_limit": 2, "trigger_outcome": "crashed",
+                                                "error": "Kanban owner refused: request_failed"}}
+
+    def park(self, card, title, assignee, *events):
+        self.board.parked[card] = {"title": title, "assignee": assignee, "status": "blocked", "events": list(events)}
+
+    async def supervise(self, card="t9", persona="researcher", title="Research: who pays"):
+        await self.start_worker()
+        return await self.env.client.start_workflow(delivery.SupervisorWorkflow.run, args=[card, persona, title],
+                                                    id=f"supervise-{card}", task_queue=self.queue)
+
+    async def test_office_supervises_only_transient_blocks(self):
+        self.world.issue["labels"] = []
+        self.park("t9", "Research: who pays", "researcher", self.gave_up())
+        self.park("t1", "Deliver Org/app#7", "chief-of-staff", {"kind": "crashed", "payload": {}},
+                  {"kind": "blocked", "payload": {"reason": "waiting for the engineer pull request"}})
+        self.park("t2", "Draft: pricing", "pm", {"kind": "blocked", "payload": {"reason": "needs the owner to pick a market"}})
+        await self.office()
+        await self.polls(until=lambda: self.board.unblocked, step=60)
+        await self.polls(1)
+        self.assertEqual([c for c, _ in self.board.unblocked], ["t9"], "deliberate blocks are never re-queued")
+        self.assertIn("re-queued by the supervisor after a transient failure (1 of 4)", self.board.unblocked[0][1])
+
+    async def test_supervisor_backs_off_then_tells_the_owner_once(self):
+        self.park("t9", "Research: who pays", "researcher", self.gave_up())
+        handle = await self.supervise()
+        start = await self.env.get_current_time()
+        for i in range(len(rules.BACKOFF)):
+            await self.polls(until=lambda: len(self.board.unblocked) == i + 1, step=300)
+            self.assertGreaterEqual(await self.env.get_current_time() - start, rules.BACKOFF[i], f"backoff before re-queue {i + 1}")
+            self.assertIn(f"({i + 1} of {len(rules.BACKOFF)})", self.board.unblocked[-1][1])
+            await self.polls(1, step=60)
+            self.board.parked["t9"]["status"] = "blocked"  # the model is still down: Hermes gives up again
+            self.board.parked["t9"]["events"].append(self.gave_up())
+            start = await self.env.get_current_time()
+        await self.polls(until=lambda: self.chat.posts, step=300)
+        self.assertEqual(await asyncio.wait_for(handle.result(), 30), "told the owner")
+        self.assertEqual((len(self.chat.posts), len(self.board.unblocked)), (1, len(rules.BACKOFF)))
+        self.assertIn('"Research: who pays"', self.chat.posts[0])
+        self.assertIn("1. (recommended) Try again: unblock the card", self.chat.posts[0])
+        self.assertNotIn("request_failed", self.chat.posts[0], "the failure text is never quoted")
+
+    async def test_supervisor_ends_when_the_card_recovers_or_is_blocked_deliberately(self):
+        self.park("t9", "Research: who pays", "researcher", self.gave_up())
+        handle = await self.supervise()
+        await self.polls(until=lambda: self.board.unblocked, step=300)
+        self.board.parked["t9"].update(status="blocked")
+        self.board.parked["t9"]["events"].append({"kind": "blocked", "payload": {"reason": "waiting for the owner's answer"}})
+        self.assertEqual(await asyncio.wait_for(handle.result(), 30), "settled")
+        self.assertEqual(len(self.board.unblocked), 1)
+
+    async def test_supervisor_respects_the_budget_and_the_stop_switch(self):
+        self.park("t9", "Marketing: launch", "marketing", self.gave_up())
+        with mock.patch.object(acts, "check_budget", lambda persona, now: "over"):
+            await self.supervise("t9", "marketing", "Marketing: launch")
+            await self.polls(until=lambda: self.chat.posts, step=300)
+            await self.polls(2, step=600)
+        self.assertEqual(self.board.unblocked, [])
+        self.assertEqual(len(self.chat.posts), 1, "the budget hold is said once")
+        self.assertIn("the marketing spend cap is reached", self.chat.posts[0])
+        self.stopped = True  # within budget again, but the office is stopped
+        await self.polls(3, step=600)
+        self.assertEqual(self.board.unblocked, [])
+        self.stopped = False
+        await self.polls(until=lambda: self.board.unblocked, step=600)
+
+
+@unittest.skipIf(SKIP, SKIP or "")
+class Board(unittest.TestCase):
+    """`HermesBoard` against a fake `hermes kanban` CLI with the field names of the real one (v1.0.7, read-only check)."""
+
+    def setUp(self):
+        self.tasks, self.calls = [], []
+
+    def run_cli(self, args, **kw):
+        self.calls.append(args[2:])
+        cmd = args[2]
+        if cmd == "list":
+            status = args[args.index("--status") + 1] if "--status" in args else None
+            return done(args, json.dumps([t for t in self.tasks if status in (None, t["status"])]))
+        if cmd == "show":
+            task = next(t for t in self.tasks if t["id"] == args[3])
+            return done(args, json.dumps({"task": task, "events": task["events"], "comments": [], "runs": []}))
+        if cmd == "create":
+            return done(args, json.dumps({"id": "t_new"}))
+        return done(args, "")
+
+    def board(self):
+        return acts.HermesBoard()
+
+    def test_existing_deliver_cards_are_adopted_and_extras_completed(self):  # live: #63 had two cards
+        title = f"Deliver {REPO}#{N}"
+        self.tasks = [{"id": "t_b", "title": title, "status": "blocked", "created_at": 20, "events": []},
+                      {"id": "t_a", "title": title, "status": "blocked", "created_at": 10, "events": []},
+                      {"id": "t_c", "title": title, "status": "done", "created_at": 5, "events": []},
+                      {"id": "t_d", "title": title + "0", "status": "blocked", "created_at": 1, "events": []}]
+        with mock.patch.object(subprocess, "run", self.run_cli):
+            self.assertEqual(self.board().ensure(REPO, N), "t_a")
+        self.assertEqual([c[:2] for c in self.calls if c[0] != "list"], [["complete", "t_b"]], "no create, no second block")
+        self.calls, self.tasks = [], []
+        with mock.patch.object(subprocess, "run", self.run_cli):
+            self.assertEqual(self.board().ensure(REPO, N), "t_new")
+        self.assertEqual([c[0] for c in self.calls], ["list", "create", "block"])
+
+    def test_stuck_reads_events_from_show(self):
+        live_gave_up = {"kind": "gave_up", "payload": {"failures": 2, "effective_limit": 2, "limit_source": "dispatcher",
+                                                        "error": "pid 589 not alive", "trigger_outcome": "crashed"},
+                        "created_at": 1798076875, "run_id": None}
+        self.tasks = [{"id": "t_r", "title": "Research: who pays", "assignee": "researcher", "status": "blocked",
+                       "events": [{"kind": "crashed", "payload": {}}, live_gave_up]},
+                      {"id": "t_d", "title": "Deliver Org/app#1", "assignee": "chief-of-staff", "status": "blocked",
+                       "events": [live_gave_up]}]
+        with mock.patch.object(subprocess, "run", self.run_cli):
+            self.assertEqual(self.board().stuck(), [{"id": "t_r", "title": "Research: who pays", "assignee": "researcher"}])
+            self.assertEqual(self.board().state("t_r"), {"status": "blocked", "transient": True})
+
 
 @unittest.skipIf(SKIP, SKIP or "")
 class StatusOverHTTP(unittest.IsolatedAsyncioTestCase):
@@ -629,6 +836,54 @@ class StatusOverHTTP(unittest.IsolatedAsyncioTestCase):
         with mock.patch.object(process_status, "API", f"http://127.0.0.1:{port}"):
             with self.assertRaises(RuntimeError):  # a stopped server is an outage, never "nothing in progress"
                 process_status.deliveries()
+
+
+@unittest.skipIf(SKIP, SKIP or "")
+class Replay(unittest.IsolatedAsyncioTestCase):
+    """D-129: workflows mid-flight survive an upgrade. Histories recorded from the previous release
+    (`tests/record_histories.py`, in tests/histories/) must replay against this code without nondeterminism."""
+
+    async def replay(self):
+        from temporalio.client import WorkflowHistory
+        from temporalio.worker import Replayer
+        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts"))
+        replayer = Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner)
+        files = sorted((ROOT / "tests/histories").glob("*.json"))
+        self.assertEqual(len(files), 4, "office, delivery, request and draft histories")
+        for f in files:
+            await replayer.replay_workflow(WorkflowHistory.from_json(f.stem, f.read_text()))
+
+    async def test_previous_release_histories_replay(self):
+        await self.replay()
+
+    async def test_an_ungated_change_is_caught(self):  # the test can fail: without the patch gate, replay breaks
+        from temporalio import workflow
+        with mock.patch.object(workflow, "patched", lambda patch_id: True):
+            with self.assertRaises(workflow.NondeterminismError):
+                await self.replay()
+
+
+@unittest.skipIf(SKIP, SKIP or "")
+class Retention(unittest.IsolatedAsyncioTestCase):
+    """D-129: the worker sets the default namespace's retention to 30 days once, on a real local dev server (24h)."""
+
+    async def test_worker_sets_thirty_days_idempotently(self):
+        import worker
+        from temporalio.api.workflowservice.v1 import DescribeNamespaceRequest
+        try:
+            env = await WorkflowEnvironment.start_local(dev_server_extra_args=["--headless"])
+        except Exception as e:
+            self.skipTest(f"Temporal dev server unavailable (offline?): {e}")
+        try:
+            async def retention():
+                described = await env.client.workflow_service.describe_namespace(DescribeNamespaceRequest(namespace="default"))
+                return described.config.workflow_execution_retention_ttl.ToTimedelta()
+            self.assertNotEqual(await retention(), timedelta(days=30))
+            self.assertTrue(await worker.ensure_retention(env.client))
+            self.assertEqual(await retention(), timedelta(days=30))
+            self.assertFalse(await worker.ensure_retention(env.client), "a second start changes nothing")
+        finally:
+            await env.shutdown()
 
 
 class Rules(unittest.TestCase):
@@ -723,6 +978,41 @@ class Rules(unittest.TestCase):
         self.assertEqual(len(post.splitlines()), 1)
         self.assertNotIn("@all", post)
         self.assertNotIn("[x](", post)
+
+    def test_transient_versus_deliberate_blocks(self):  # the supervisor's rule, explicit
+        gave_up = {"kind": "gave_up", "payload": {"trigger_outcome": "crashed"}}
+
+        def blocked(reason, kind="needs_input"):
+            return {"kind": "blocked", "payload": {"reason": reason, "kind": kind}}
+        transient = [
+            ("Research: x", [{"kind": "crashed"}, {"kind": "crashed"}, gave_up]),  # Hermes's failure_limit, no block event
+            ("Draft: x", [blocked("waiting for the engineer pull request"), {"kind": "unblocked"}, {"kind": "timed_out"}]),
+            ("Spec: x", [{"kind": "spawn_failed"}]),
+            ("Spec: x", [blocked("Kanban owner refused: request_failed")]),  # live: the PM worker during a model outage
+            ("Marketing: x", [blocked("model request timed out after 600s")]),
+        ]
+        deliberate = [
+            ("Deliver Org/app#63", [gave_up]),  # parked by the delivery workflow, whatever happened on it
+            ("Deliver Org/app#63", [blocked("waiting for the engineer pull request", "dependency")]),
+            ("Draft: x", [gave_up, blocked("needs the owner to choose a market")]),  # a deliberate block after a crash
+            ("Research: x", [blocked("no sources reachable; waiting for the owner")]),
+            ("Research: x", [blocked("depends on the pricing card")]),
+            ("Research: x", [blocked("Blocked: the brief is out of scope")]),
+            ("Research: x", []),
+        ]
+        for title, events in transient:
+            self.assertTrue(rules.transient_block(title, events), (title, events))
+        for title, events in deliberate:
+            self.assertFalse(rules.transient_block(title, events), (title, events))
+        self.assertEqual([b.total_seconds() / 60 for b in rules.BACKOFF], [5, 15, 45, 120])
+
+    def test_reminders_are_the_same_post_marked(self):  # V2: no new options, no authority
+        for situation in sorted(rules.REMINDED):
+            m = {"situation": situation, "title": '"t"', "url": "u", "pr_url": "p", "persona": "pm"}
+            plain, again = posts.render(m), posts.render({**m, "reminder": "Reminder", "waited": "1 day"})
+            self.assertEqual(again, "Reminder, waiting 1 day: " + plain, situation)
+        self.assertEqual(rules.waited("2026-12-01T00:00:00Z", "2026-12-04T01:00:00Z"), "3 days")
+        self.assertEqual([(a.total_seconds() / 3600, label) for a, label in rules.REMIND_AFTER], [(24, "Reminder"), (72, "Escalation")])
 
     def test_options_are_fixed_text(self):  # D-122: a title cannot add or reorder options
         benign = posts.render({"situation": "stuck conflict", "title": '"t"', "pr_url": "u", "fix_runs": 3})

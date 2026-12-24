@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from temporalio import workflow
 from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
@@ -17,9 +17,15 @@ from temporalio.exceptions import ActivityError, WorkflowAlreadyStartedError
 
 with workflow.unsafe.imports_passed_through():
     from draft_path import Rejected, route
-    from rules import POLL, decide, delivery_id, fresh, iso
+    from rules import BACKOFF, POLL, REMIND_AFTER, REMINDED, decide, delivery_id, fresh, iso, waited
 
 TASK_QUEUE = "deftfolk"
+# Version safety (D-129): an upgrade restarts the worker while workflows are mid-flight, so every change that adds,
+# removes or reorders a command (activity, timer, child, signal) is gated with `workflow.patched(<id>)`; runs that
+# started on older code keep their old path until they continue as new, about once a day. The replay test in
+# tests/test_process.py replays histories recorded from the previous release (tests/histories/) against this code.
+D129 = "d129-reminders-supervisor-daily-runs"
+DAY = 288  # polls of 5 minutes: each long-lived run continues as new about once a day
 
 READ = dict(start_to_close_timeout=timedelta(minutes=3), schedule_to_close_timeout=timedelta(minutes=30),
             retry_policy=RetryPolicy(initial_interval=timedelta(seconds=10), maximum_interval=timedelta(minutes=5)))
@@ -27,6 +33,62 @@ OFFICE_READ = dict(READ, schedule_to_close_timeout=timedelta(minutes=5))  # one 
 ACT = dict(start_to_close_timeout=timedelta(minutes=3), schedule_to_close_timeout=timedelta(hours=1),
            retry_policy=RetryPolicy(initial_interval=timedelta(seconds=10), maximum_interval=timedelta(minutes=5),
                                     non_retryable_error_types=["NotApproved"]))
+NUDGE = dict(ACT, schedule_to_close_timeout=timedelta(minutes=10))  # a reminder held by the stop switch is dropped
+
+
+def reminder_id(*parts) -> str:
+    return "remind-" + "-".join(str(p).replace("/", ".").replace("#", "-").replace(" ", "_") for p in parts)
+
+
+async def remind(wid: str, message: dict, since: str):
+    """Start the owner's reminder timers for one decision (V2). Abandoned on close, so it outlives continue-as-new."""
+    try:
+        await workflow.start_child_workflow(ReminderWorkflow.run, args=[message, since], id=wid,
+                                            id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE,
+                                            parent_close_policy=workflow.ParentClosePolicy.ABANDON)
+    except WorkflowAlreadyStartedError:
+        pass
+
+
+async def settle(wid: str):
+    """The owner acted: cancel the reminder's remaining timers. A reminder that already ended is fine."""
+    try:
+        await workflow.get_external_workflow_handle(wid).signal(ReminderWorkflow.settle)
+    except Exception:  # noqa: BLE001  the reminder has finished; nothing is left to stop
+        pass
+
+
+@workflow.defn
+class ReminderWorkflow:
+    """V2 "nothing to chase": a decision that still waits on the owner is posted again once after 24 hours and once
+    after 72 hours, the same one-shape post marked as a reminder with how long it has waited. Two durable timers, no
+    polling. The workflow that raised the decision signals `settle` as soon as the owner acts (label, merge, close).
+    It holds no authority: it can only re-post through `tell_owner`, which is silent while the office is stopped."""
+
+    def __init__(self):
+        self.settled = False
+
+    @workflow.signal
+    def settle(self):
+        self.settled = True
+
+    @workflow.run
+    async def run(self, message: dict, since: str) -> str:
+        start = datetime.fromisoformat(since.replace("Z", "+00:00"))
+        for i, (after, label) in enumerate(REMIND_AFTER):
+            if i + 1 < len(REMIND_AFTER) and start + REMIND_AFTER[i + 1][0] <= workflow.now():
+                continue  # long overdue (an old draft pull request): only the latest stage is posted
+            try:
+                await workflow.wait_condition(lambda: self.settled, timeout=max(start + after - workflow.now(), timedelta(0)))
+                return "settled"
+            except asyncio.TimeoutError:
+                pass
+            try:
+                await workflow.execute_activity("tell_owner", {**message, "reminder": label,
+                                                               "waited": waited(since, iso(workflow.now()))}, **NUDGE)
+            except ActivityError:
+                pass  # stopped or chat down: skipped, never repeated more often
+        return "reminded"
 
 
 @workflow.defn
@@ -36,6 +98,8 @@ class DeliveryWorkflow:
     def __init__(self):
         self.poked = False
         self.status = "starting"
+        self.reminder = None  # {"key", "id"}: the reminder timers of the decision the owner was last asked
+        self.asked = set()
 
     @workflow.signal
     def poke(self):
@@ -48,8 +112,9 @@ class DeliveryWorkflow:
     @workflow.run
     async def run(self, repo: str, issue: int, owner: str, state: dict | None = None) -> str:
         state = state or fresh()
+        self.reminder = state.pop("reminder", None)  # kept apart, so a re-approval's fresh state does not orphan it
         card = None
-        for _ in range(500):  # then continue as new, so the history stays small over weeks of waiting
+        for _ in range(DAY if workflow.patched(D129) else 500):  # then continue as new: bounded history, current code
             try:
                 facts = await workflow.execute_activity("issue_facts", args=[repo, issue, owner], **READ)
                 state["told"] = [k for k in state["told"] if k != "unavailable"]
@@ -59,10 +124,12 @@ class DeliveryWorkflow:
             card = card or await self.attempt("ensure_card", repo, issue)  # the parked tracking card (D-100)
             if facts and card:
                 facts["owner"] = owner
+                self.asked = set()
                 for kind, args in decide(state, facts, iso(workflow.now())):
                     if kind in ("complete", "close"):
                         if await self.attempt("finish_card", card, args.get("url", ""), args.get("reason", "")) is not None:
                             self.status = f"merged {args['url']}" if kind == "complete" else "closed"
+                            await self.unremind()
                             return self.status
                     elif kind == "wait":
                         self.status = args["why"]
@@ -72,12 +139,19 @@ class DeliveryWorkflow:
                         await self.attempt("remove_label", repo, issue, args["label"], state["approved_at"])
                     elif kind == "dispatch":
                         await self.dispatch(state, facts, args)
+                if self.reminder and self.reminder["key"] not in self.asked:
+                    await self.unremind()  # the owner acted: the decision is no longer asked
             try:  # the next poll, or sooner when poked
                 await workflow.wait_condition(lambda: self.poked, timeout=POLL)
             except asyncio.TimeoutError:
                 pass
             self.poked = False
-        workflow.continue_as_new(args=[repo, issue, owner, state])
+        workflow.continue_as_new(args=[repo, issue, owner, {**state, "reminder": self.reminder}])
+
+    async def unremind(self):
+        if self.reminder:
+            await settle(self.reminder["id"])
+            self.reminder = None
 
     async def attempt(self, name, *args):
         """An activity whose lasting failure (the stop switch, the board or GitHub down for an hour) is retried at the
@@ -90,6 +164,7 @@ class DeliveryWorkflow:
 
     async def tell(self, state, repo, issue, args, facts):
         self.status = f"needs the owner: {args['situation']}"
+        self.asked.add(args["key"])
         if args["key"] in state["told"]:
             return
         message = {**args, "repo": repo, "issue": issue}
@@ -97,6 +172,10 @@ class DeliveryWorkflow:
             message.update(title=facts["title"], url=facts["url"])
         if await self.attempt("tell_owner", message):  # said once; a failed post is tried again next poll
             state["told"] = state["told"][-50:] + [args["key"]]
+            if args["situation"] in REMINDED and workflow.patched(D129):
+                await self.unremind()
+                self.reminder = {"key": args["key"], "id": reminder_id(workflow.info().workflow_id, args["key"])}
+                await remind(self.reminder["id"], message, iso(workflow.now()))
 
     async def dispatch(self, state, facts, args):
         at = iso(workflow.now())
@@ -172,7 +251,7 @@ class RequestWorkflow:
     @workflow.run
     async def run(self, card_id: str) -> str:
         told = False
-        for _ in range(1000):
+        for _ in range(DAY if workflow.patched(D129) else 1000):
             try:
                 request = await workflow.execute_activity("read_request", card_id, **READ)
             except ActivityError:
@@ -193,6 +272,59 @@ class RequestWorkflow:
 
 
 @workflow.defn
+class SupervisorWorkflow:
+    """Supervises one Hermes persona card that Hermes blocked or gave up on for a transient reason (a crash, a failed
+    model request, a timeout; `rules.transient_block`). Hermes stops after its `failure_limit` (2); this re-queues the
+    card with `hermes kanban unblock` after 5, 15 and 45 minutes and 2 hours of backoff, each time only if the card's
+    persona is within its spend cap (D-128), then tells the owner once with options. Ends when the card is done,
+    archived or blocked deliberately. A re-queue is not an approval: the card's own persona does the same work again."""
+
+    @workflow.run
+    async def run(self, card: str, persona: str, title: str, attempts: int = 0) -> str:
+        due, self.told_budget = None, False
+        for _ in range(300):
+            try:
+                c = await workflow.execute_activity("card_state", card, **READ)
+            except ActivityError:
+                c = None
+            now = workflow.now()
+            if c:
+                if c["status"] in ("done", "archived") or (c["status"] == "blocked" and not c["transient"]):
+                    return "settled"
+                if c["status"] != "blocked":
+                    due = None  # re-queued and working: watch it
+                elif due is None:
+                    due = now + (BACKOFF[attempts] if attempts < len(BACKOFF) else timedelta(0))
+                elif now >= due:
+                    try:
+                        due = await self.act(card, persona, title, attempts)
+                    except ActivityError:  # the office is stopped, or the board or chat is down: not counted, tried later
+                        due = POLL
+                    if due is None:
+                        return "told the owner"
+                    attempts, due = (attempts + 1, None) if due == timedelta(0) else (attempts, now + due)
+            await workflow.sleep(max(due - now, timedelta(seconds=1)) if due else POLL)
+        workflow.continue_as_new(args=[card, persona, title, attempts])
+
+    async def act(self, card, persona, title, attempts):
+        """Re-queue the card (returns 0), wait for the budget (returns the wait), or, past the cap, tell the owner once
+        (returns None)."""
+        message = {"title": json.dumps(title), "persona": persona, "card": card}
+        if attempts >= len(BACKOFF):
+            await workflow.execute_activity("tell_owner", {**message, "situation": "card-stuck", "attempts": attempts,
+                                                           "key": f"card-stuck {card}"}, **ACT)
+            return None
+        if await workflow.execute_activity("budget", persona, **READ) != "ok":
+            if not self.told_budget:  # D-128: nothing re-queued over the cap; said once
+                await workflow.execute_activity("tell_owner", {**message, "situation": "budget", "key": card}, **ACT)
+                self.told_budget = True
+            return timedelta(hours=1)
+        await workflow.execute_activity("unblock_card", args=[
+            card, f"re-queued by the supervisor after a transient failure ({attempts + 1} of {len(BACKOFF)})"], **ACT)
+        return timedelta(0)
+
+
+@workflow.defn
 class OfficeWorkflow:
     """The starter: every poll, start a delivery for each newly labelled issue, announce new specs once (V2), and
     turn newly completed draft cards into draft workflows. Its memory is carried across continue-as-new."""
@@ -201,7 +333,10 @@ class OfficeWorkflow:
     async def run(self, repos: list, owner: str, memory: dict | None = None) -> None:
         memory = memory or {"started": [], "announced": [], "drafted": [], "trying": {}, "requests": [], "primed": False}
         for _ in range(200):
-            for section in (self.deliveries, self.specs, self.requests, self.drafts):
+            sections = [self.deliveries, self.specs, self.requests, self.drafts]
+            if workflow.patched(D129):
+                sections += [self.draft_prs, self.cards]
+            for section in sections:
                 try:  # sections are independent: an outage in one never holds back the others
                     await section(repos, owner, memory)
                 except ActivityError:
@@ -230,9 +365,43 @@ class OfficeWorkflow:
         keys = [f"{s['repo']}#{s['issue']}" for s in specs]
         for spec, key in zip(specs, keys):
             if key not in memory["announced"]:  # V2: a finished spec reaches the owner once, right away
-                await workflow.execute_activity("tell_owner", {"situation": "spec-ready", **spec, "key": key}, **ACT)
+                message = {"situation": "spec-ready", **spec, "key": key}
+                await workflow.execute_activity("tell_owner", message, **ACT)
                 memory["announced"].append(key)
+                if workflow.patched(D129):
+                    await remind(reminder_id("spec", key), message, iso(workflow.now()))
+        for key in [k for k in memory["announced"] if k not in keys]:  # approved, marked needs:owner or closed
+            if workflow.patched(D129):
+                await settle(reminder_id("spec", key))
         memory["announced"] = [k for k in memory["announced"] if k in keys]
+
+    async def draft_prs(self, repos, owner, memory):
+        """V2: an outbox `[draft]` pull request waiting for the owner's merge is reminded after 24 and 72 hours."""
+        prs = await workflow.execute_activity("draft_prs", repos, **OFFICE_READ)
+        waiting = memory.setdefault("waiting", [])
+        for pr in prs:
+            if pr["url"] not in waiting:
+                await remind(reminder_id("draft", pr["url"].split("github.com/")[-1]), {
+                    "situation": "draft-pr", "title": pr["title"], "pr_url": pr["url"], "key": pr["url"]}, pr["created"])
+                waiting.append(pr["url"])
+        for url in [u for u in waiting if u not in {p["url"] for p in prs}]:  # merged or closed
+            await settle(reminder_id("draft", url.split("github.com/")[-1]))
+        memory["waiting"] = [u for u in waiting if u in {p["url"] for p in prs}]
+
+    async def cards(self, repos, owner, memory):
+        """Persona cards Hermes gave up on for a transient reason get a supervisor (SupervisorWorkflow)."""
+        stuck = await workflow.execute_activity("stuck_cards", **OFFICE_READ)
+        seen = memory.setdefault("supervised", [])
+        for c in stuck:
+            if c["id"] not in seen:
+                try:
+                    await workflow.start_child_workflow(
+                        SupervisorWorkflow.run, args=[c["id"], c["assignee"] or "", c["title"]], id=f"supervise-{c['id']}",
+                        id_reuse_policy=WorkflowIDReusePolicy.ALLOW_DUPLICATE, parent_close_policy=workflow.ParentClosePolicy.ABANDON)
+                except WorkflowAlreadyStartedError:
+                    pass  # already watching it, between re-queues
+                seen.append(c["id"])
+        memory["supervised"] = [i for i in seen if i in {c["id"] for c in stuck}]
 
     async def requests(self, repos, owner, memory):
         requests = await workflow.execute_activity("open_requests", **OFFICE_READ)
@@ -273,4 +442,4 @@ class OfficeWorkflow:
         memory["primed"] = True
 
 
-WORKFLOWS = [DeliveryWorkflow, DraftWorkflow, RequestWorkflow, OfficeWorkflow]
+WORKFLOWS = [DeliveryWorkflow, DraftWorkflow, RequestWorkflow, OfficeWorkflow, ReminderWorkflow, SupervisorWorkflow]

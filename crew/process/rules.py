@@ -1,5 +1,6 @@
 """The delivery rules (D-124): a pure function of the workflow state, the GitHub facts and the time. No I/O, no
 Temporal import, so `make check` tests every rule even where the Temporal SDK is not installed."""
+import re
 from datetime import datetime, timedelta, timezone
 
 MAX_IMPLEMENT = 2  # Engineer runs without a pull request before the owner is asked
@@ -9,6 +10,15 @@ STALL = timedelta(hours=2)  # a dispatch that starts no run, or a head with no r
 POLL = timedelta(minutes=5)
 ACTIVE = {"queued", "in_progress", "waiting", "pending", "requested"}
 FAILED = ("failure", "timed_out", "cancelled")
+# V2 "nothing to chase": what waits on the owner gets one reminder after a day and one escalation after three, no more.
+REMIND_AFTER = ((timedelta(hours=24), "Reminder"), (timedelta(hours=72), "Escalation"))
+REMINDED = {"ready-to-merge", "spec-ready", "needs-owner", "budget", "failed", "review-failed", "stalled", "draft-pr",
+            "stuck conflict", "stuck test-failed", "stuck changes-requested"}
+# Persona card supervisor: re-queue a card Hermes gave up on after these waits, then tell the owner once.
+BACKOFF = (timedelta(minutes=5), timedelta(minutes=15), timedelta(minutes=45), timedelta(hours=2))
+FAILURE_EVENTS = {"gave_up", "crashed", "timed_out", "spawn_failed", "rate_limited"}  # Hermes kanban event kinds
+TRANSIENT = re.compile(r"(?i)request_failed|timed? ?out|rate.?limit|connection|temporar|unavailable|crash|\b50[234]\b")
+DELIBERATE = re.compile(r"(?i)the owner|needs:owner|waiting for|needs?[ _]input|depend|pull request")  # not "Kanban owner"
 
 def iso(t: datetime) -> str:
     return t.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -22,6 +32,27 @@ def delivery_id(repo: str, issue: int) -> str:
 def fresh(approved_at: str = "") -> dict:
     """Workflow state for one approval. Re-approval by the owner starts a fresh one (D-120)."""
     return {"approved_at": approved_at, "implement": 0, "fix": {}, "fixed_head": {}, "pending": None, "told": []}
+
+
+def transient_block(title: str, events: list) -> bool:
+    """Is a blocked board card blocked for a transient reason the supervisor may retry? Deliver cards are parked by the
+    delivery workflow on purpose. Otherwise the newest `blocked` or failure event decides: a crash, timeout or Hermes
+    giving up (`gave_up`, which leaves no `blocked` event) is transient; a `blocked` event is deliberate unless its
+    reason names a transient failure and nothing deliberate (the owner, a dependency, a pull request)."""
+    if title.startswith("Deliver "):
+        return False
+    last = next((e for e in reversed(events) if e.get("kind") in FAILURE_EVENTS | {"blocked"}), None)
+    if not last:
+        return False
+    if last["kind"] in FAILURE_EVENTS:
+        return True
+    reason = str((last.get("payload") or {}).get("reason") or "")
+    return bool(TRANSIENT.search(reason)) and not DELIBERATE.search(reason)
+
+
+def waited(since: str, now: str) -> str:
+    days = (datetime.fromisoformat(now.replace("Z", "+00:00")) - datetime.fromisoformat(since.replace("Z", "+00:00"))).days
+    return f"{days} day" + ("s" if days != 1 else "")
 
 
 def newest(runs):
