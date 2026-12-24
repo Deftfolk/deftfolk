@@ -25,7 +25,7 @@ Short version (for a social post, under 280 characters):
 <one line and the release link>
 ```
 
-Return only the Markdown draft as your result, nothing before or after it. The owner edits it, approves it by merging, and posts it themselves.
+The result is only the Markdown draft, nothing before or after it. Finish by calling `kanban_complete` with `result` set to the **entire Markdown draft**, exactly as it should land in the file, and a one-line `summary`. The draft outbox reads only `result`: a draft left in your reply or summarised in `summary` never reaches the owner. The owner edits it, approves it by merging, and posts it themselves.
 
 ## Check before you hand off
 

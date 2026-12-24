@@ -33,7 +33,7 @@ Who should not use it, so the message stays honest.
 - <each file you read and used>
 ```
 
-Return only the Markdown draft as your result, nothing before or after it. It is a draft: the owner edits it, approves it by merging, and publishes any copy from it themselves.
+The result is only the Markdown draft, nothing before or after it. Finish by calling `kanban_complete` with `result` set to the **entire Markdown draft**, exactly as it should land in the file, and a one-line `summary`. The draft outbox reads only `result`: a draft left in your reply or summarised in `summary` never reaches the owner. It is a draft: the owner edits it, approves it by merging, and publishes any copy from it themselves.
 
 ## Check before you hand off
 

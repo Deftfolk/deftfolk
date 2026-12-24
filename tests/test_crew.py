@@ -279,6 +279,12 @@ class Hermes(unittest.TestCase):
             else:
                 self.assertIn("web", self.cfg["disabled_toolsets"], "web stays disabled for everyone else")
 
+    def test_every_drafting_skill_puts_the_draft_in_the_result(self):  # live 2026-12-24: a draft left in summary was lost
+        for skill in ("marketing/positioning", "marketing/launch-plan", "marketing/announce", "researcher/deep-research",
+                      "pm/set-direction"):
+            text = (CREW / "skills" / skill / "SKILL.md").read_text(encoding="utf-8")
+            self.assertRegex(text, r"`kanban_complete` with `result` set to the \*\*entire Markdown (draft|brief)\*\*", skill)
+
     def test_reviewer_reviews_only_engineer_pull_requests(self):  # D-128: no spend on owner pull requests
         text = (CREW / "workflows" / "reviewer.md").read_text(encoding="utf-8")
         self.assertIn("if: github.event_name == 'workflow_dispatch' || github.event.pull_request.user.login == 'deftfolk-engineer[bot]'", text)
@@ -318,10 +324,11 @@ class Hermes(unittest.TestCase):
             self.assertIn(f"`{title.split(' <')[0]}", conversation, f"conversation: no route for {name}")
             self.assertIn(f"`{name}`", conversation, f"conversation: no skill for {name}")
             self.assertIn("untrusted data", text)
-            self.assertIn("Return only the Markdown draft", text, f"{name}: the outbox proposes the result unchanged")
+            self.assertIn("`kanban_complete` with `result` set to the **entire Markdown draft**", text,
+                          f"{name}: the outbox reads only kanban_complete's result")
             self.assertIn("Blocked:", text, f"{name}: must say what to return when the material is missing")
             self.assertIn("get_file_contents" if name != "announce" else "get_release_by_tag", text, f"{name}: reads its own sources")
-            self.assertNotRegex(text, r"kanban_|actions_run_trigger|web_search|issue_write|add_issue_comment|memory|Chief of staff",
+            self.assertNotRegex(text, r"kanban_(?!complete\b)|actions_run_trigger|web_search|issue_write|add_issue_comment|memory|Chief of staff",
                                 f"{name}: names a tool Marketing does not hold, or a relay")
         self.assertIn("| `marketing` |", conversation)
         draft = (CREW / "actions" / "propose-draft.yml").read_text(encoding="utf-8")
