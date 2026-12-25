@@ -1,0 +1,103 @@
+{
+  "version": 1,
+  "lead": "fde",
+  "trigger": "A user reports environment-specific behavior.",
+  "start": "intake",
+  "stages": {
+    "intake": {
+      "requires": [
+        "report",
+        "version"
+      ],
+      "on": {
+        "incident": "!route-incident",
+        "unclear": "reproduce",
+        "documented": "confirm"
+      },
+      "persona": "support",
+      "skill": "df-classify-case"
+    },
+    "reproduce": {
+      "requires": [
+        "consent",
+        "redacted-fixture"
+      ],
+      "on": {
+        "drift": "workaround",
+        "defect": "technical",
+        "incident": "!route-incident"
+      },
+      "persona": "fde",
+      "skill": "df-isolate-field-issue"
+    },
+    "technical": {
+      "requires": [
+        "reproduction",
+        "control-case"
+      ],
+      "on": {
+        "proposed": "scope"
+      },
+      "persona": "product-engineer",
+      "skill": "df-design-behavior"
+    },
+    "scope": {
+      "requires": [
+        "proposal",
+        "reproduction"
+      ],
+      "on": {
+        "scoped": "delivery"
+      },
+      "persona": "pm",
+      "skill": "df-scope-change"
+    },
+    "delivery": {
+      "requires": [
+        "spec-revision",
+        "deployment-proof"
+      ],
+      "on": {
+        "deployed": "confirm",
+        "merged-only": "!pending-deployment"
+      },
+      "gate": "delivery-evidence"
+    },
+    "workaround": {
+      "requires": [
+        "guidance",
+        "scope"
+      ],
+      "on": {
+        "applied": "confirm",
+        "declined": "!deferred"
+      },
+      "gate": "operator-change"
+    },
+    "confirm": {
+      "requires": [
+        "consent",
+        "environment-version",
+        "control-case"
+      ],
+      "on": {
+        "passed": "close",
+        "failed": "!reopen"
+      },
+      "persona": "fde",
+      "skill": "df-verify-field-rollout"
+    },
+    "close": {
+      "requires": [
+        "original-report",
+        "field-results"
+      ],
+      "on": {
+        "verified": "!verified",
+        "insufficient": "!pending-observation"
+      },
+      "persona": "pm",
+      "skill": "df-close-outcome"
+    }
+  }
+}

@@ -86,6 +86,12 @@ class Spec(unittest.TestCase):
                 self.assertEqual(f.read_bytes(), want, f"{key} differs from Deftfolk/skills at the pin")
         self.assertEqual(local - found, set(), "local_skills names a skill that no longer exists: remove it")
 
+    def test_journey_graphs_are_the_specifications_own(self):
+        """D-154: the graphs the worker pins (crew/spec/workflows) are the specification's files, byte for byte."""
+        for f in sorted((ROOT / "crew/spec/workflows").glob("*.json")):
+            with self.subTest(graph=f.name):
+                self.assertEqual(f.read_bytes(), spec_file(f"workflows/{f.name}"), f"{f.name} differs from Deftfolk/skills")
+
     def test_journeys_marked_implemented_have_acceptance_tests(self):
         for journey, test in PIN["journeys"].items():
             with self.subTest(journey=journey):
@@ -116,15 +122,15 @@ class SpecRules(unittest.TestCase):
         self.assertEqual(PIN["local_skills"], sorted(set(PIN["local_skills"])))
 
     def test_coverage_statuses_are_backed_by_the_runtime(self):
-        """built: a journey with its acceptance test. profile: a Hermes profile in crew/hermes/profiles.json. worker:
+        """built: a journey with its acceptance test; partial: some of its stages, with the test. profile: a Hermes profile in crew/hermes/profiles.json. worker:
         a gh-aw workflow under crew/workflows. double: a labelled test double, never a live identity."""
         cover = PIN["coverage"]
-        allowed = {"journeys": {"built", "not-built"}, "personas": {"profile", "worker", "double", "absent"},
+        allowed = {"journeys": {"built", "partial", "not-built"}, "personas": {"profile", "worker", "double", "absent"},
                    "integrations": {"built", "unverified", "not-built"}}
         for kind, values in cover.items():
             self.assertLessEqual(set(values.values()), allowed[kind], kind)
-        built = {j for j, s in cover["journeys"].items() if s == "built"}
-        self.assertEqual(built, set(PIN["journeys"]), "a built journey is listed with its acceptance test, and only then")
+        built = {j for j, s in cover["journeys"].items() if s in ("built", "partial")}
+        self.assertEqual(built, set(PIN["journeys"]), "a built or partial journey is listed with its acceptance test")
         profiles = set(json.loads((ROOT / "crew/hermes/profiles.json").read_text()).get("profiles", {}))
         workers = {"engineer": "engineer.md", "reviewer": "reviewer.md", "release": "release-growth.md"}
         for persona, status in cover["personas"].items():
