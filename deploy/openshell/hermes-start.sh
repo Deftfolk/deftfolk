@@ -1,4 +1,4 @@
-# Hermes sandbox start, EXPERIMENTAL (docs/SRE.md). HERMES_HOME is the deftfolk-hermes-data volume, shared with
+# Hermes sandbox start, EXPERIMENTAL (docs/OPENSHELL.md). HERMES_HOME is the deftfolk-hermes-data volume, shared with
 # the Temporal worker in pod deftfolk (the board). Personas, skills and scripts stay read-only: each profile's
 # SOUL.md, skills/ and scripts/ are symlinks into the crew pack mount (D-95), never copies. Each profile's .env
 # gets the model key placeholder and the sandbox's Mattermost address; `deftfolk openshell rollback hermes`

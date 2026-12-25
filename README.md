@@ -252,7 +252,7 @@ deploy/bin/deftfolk contribute status    # upstream contributions and what each 
 | Install and recover | [Install guide](docs/install.md) · [Bring-up guide](.claude/skills/deftfolk-bringup/SKILL.md) |
 | How it stays safe | [Threat model](docs/threat-model.md) · [Security policy](SECURITY.md) |
 | What "proven" means | [Acceptance tests](docs/acceptance.md) · [Validation kit](docs/validation.md) |
-| Optional operations agent | [SRE agent](docs/SRE.md) |
+| Optional operations agent | [SRE agent on sre-core](docs/SRE.md), [OpenShell for a sandboxed Hermes](docs/OPENSHELL.md) |
 | Every decision and why | [Decision record](docs/decisions.md) |
 | Prior art | [Landscape](docs/landscape.md) |
 

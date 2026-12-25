@@ -1,5 +1,5 @@
-"""The pinned Ansible that runs deploy/ansible (docs/SRE.md, D-138). Used by `deftfolk sre`, `deftfolk openshell` and the SRE
-actuator (deploy/sre/actuator, D-144: the actions/ playbooks and sre.yml, through run_capture, never installing) only.
+"""The pinned Ansible (D-138). Runs deploy/ansible for `deftfolk openshell` (docs/OPENSHELL.md); `deftfolk sre` runs sre-core's
+collection with the same binary (ensure(), D-164). Nothing else runs Ansible.
 
 ansible-core and its dependencies come from deploy/ansible/requirements.txt (versions and sha256 hashes), installed on
 first use into a private venv at $DEFTFOLK_DIR/tools/ansible with pip --require-hashes --only-binary=:all:. A changed
@@ -21,11 +21,8 @@ PLAYBOOKS = REPO / "deploy" / "ansible"
 REQUIREMENTS = PLAYBOOKS / "requirements.txt"
 DIR = Path(os.environ.get("DEFTFOLK_DIR", str(Path.home() / ".deftfolk")))
 VENV = DIR / "tools" / "ansible"
-ACTION_PLAYS = ("actions/restart_container.yml", "actions/restart_pod.yml", "actions/restart_observer.yml", "actions/configure.yml",
-                "actions/pause_cron.yml", "actions/resume_cron.yml", "actions/cancel_workflow.yml")   # the SRE actuator only
-PLAYS = ("sre.yml", "sre-down.yml", "sre-test.yml", "openshell.yml", "openshell-down.yml", *ACTION_PLAYS)
-EXTRA_VARS = {"deftfolk_python", "skip_eval", "sre_uninstall", "mark_agent", "rollback_agent",       # tests/test_ansible.py
-              "from_actuator", "action_target", "action_id", "cron_profile", "cron_job", "workflow_id"}
+PLAYS = ("openshell.yml", "openshell-down.yml", "openshell-probe.yml")
+EXTRA_VARS = {"deftfolk_python", "mark_agent", "rollback_agent"}       # tests/test_ansible.py
 
 
 def requirements_sha() -> str:
@@ -58,23 +55,6 @@ def argv(binary: Path, play: str, check: bool = False, extra: dict | None = None
     if unknown:
         raise ValueError(f"extra vars not allowed: {', '.join(sorted(unknown))}")
     return [str(binary), str(PLAYBOOKS / play), *(["--check", "--diff"] if check else []), "-e", json.dumps(extra, sort_keys=True)]
-
-
-def run_capture(play: str, check: bool = False, extra: dict | None = None, timeout: float = 1800,
-                env: dict | None = None) -> tuple[int, str]:
-    """For the SRE actuator: the pinned venv's ansible-playbook if it is installed (never installs from a launchd job),
-    output captured for the card's thread; `env` is config.env as `deftfolk` would export it. Returns (exit code, output)."""
-    bin_ = VENV / "bin" / "ansible-playbook"
-    stamp = VENV / ".requirements.sha256"
-    if not (bin_.exists() and stamp.exists() and stamp.read_text().strip() == requirements_sha()):
-        return 127, "the pinned Ansible is not installed for this release; run `deftfolk sre up` first"
-    env = {**os.environ, **(env or {}), "ANSIBLE_CONFIG": str(PLAYBOOKS / "ansible.cfg"), "DEFTFOLK_DIR": str(DIR),
-           "PYTHONWARNINGS": "ignore", "ANSIBLE_NOCOLOR": "1"}
-    try:
-        proc = subprocess.run(argv(bin_, play, check, extra), cwd=PLAYBOOKS, env=env, capture_output=True, text=True, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        return 124, f"{play} timed out after {int(timeout)} s"
-    return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
 
 
 def run(play: str, check: bool = False, extra: dict | None = None) -> int:

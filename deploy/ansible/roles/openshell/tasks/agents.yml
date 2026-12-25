@@ -21,12 +21,6 @@
   register: os_tls_files
   no_log: true
 
-- name: The gateway CA alone (public), for the SRE bridge
-  ansible.builtin.copy:
-    src: "{{ openshell_home }}/tls/ca.crt"
-    dest: "{{ openshell_home }}/ca/ca.crt"
-    mode: "0644"
-
 - name: Is the gateway registered with the CLI?
   ansible.builtin.stat:
     path: "{{ openshell_home }}/config/openshell/gateways/{{ openshell.gateway_name }}/metadata.json"
@@ -61,15 +55,10 @@
     content: "{{ lookup('ansible.builtin.file', openshell_src ~ '/profiles/' ~ item.src, rstrip=false) | deftfolk_fill(item.fill, item.id) }}"
     mode: "0600"
   loop:
-    - id: deftfolk-llm-holmes
-      src: deftfolk-llm.yaml
-      fill: {PROFILE_ID: deftfolk-llm-holmes, LLM_ENV: OPENAI_API_KEY, LLM_HOST: "{{ os_llm_host }}", LLM_PORT: "{{ os_llm_port }}",
-               LLM_PATH: "{{ os_llm_path }}", LLM_BINARIES: '["/usr/local/bin/python3*", "/venv/bin/python*"]'}
     - id: deftfolk-llm-hermes
       src: deftfolk-llm.yaml
       fill: {PROFILE_ID: deftfolk-llm-hermes, LLM_ENV: DEFTFOLK_MODEL_API_KEY, LLM_HOST: "{{ os_llm_host }}", LLM_PORT: "{{ os_llm_port }}",
                LLM_PATH: "{{ os_llm_path }}", LLM_BINARIES: '["/opt/hermes/tools/python-*/bin/python3*", "/opt/hermes/.venv/bin/python*"]'}
-    - {id: deftfolk-observer-holmes, src: deftfolk-observer-holmes.yaml, fill: "{{ sre_ports }}"}
   loop_control:
     label: "{{ item.id }}"
   register: os_profile_files
@@ -106,18 +95,7 @@
 # ── providers: created when missing, credentials updated when their (hashed) values change ──
 - name: Providers and sandbox specs
   vars:
-    sre_env: "{{ sre_secrets_on_disk }}"
     dash: "{{ lookup('ansible.builtin.file', secrets_dir ~ '/dashboard.env', errors='ignore') | env_parse }}"
-    holmes_mounts:
-      kubernetes:
-        volumes:
-          - {name: holmes-config, persistent_volume_claim: {claim_name: holmes-config, read_only: true}}
-          - {name: holmes-skills, persistent_volume_claim: {claim_name: holmes-skills, read_only: true}}
-        containers:
-          agent:
-            volume_mounts:
-              - {name: holmes-config, mount_path: /etc/sre-agent/holmes, read_only: true}
-              - {name: holmes-skills, mount_path: /etc/sre-agent/skills, read_only: true}
     hermes_mounts:
       kubernetes:
         volumes:
@@ -132,26 +110,11 @@
               - {name: hermes-app-keys, mount_path: /run/deftfolk, read_only: true}
   ansible.builtin.set_fact:
     os_providers:
-      - {name: deftfolk-llm-holmes, agent: holmes, creds: {OPENAI_API_KEY: "{{ endpoint.DEFTFOLK_MODEL_API_KEY }}"}}
-      - {name: deftfolk-observer-holmes, agent: holmes, creds: {OBSERVER_TOKEN: "{{ sre_env.SRE_OBSERVER_TOKEN | default('') }}"}}
       - {name: deftfolk-llm-hermes, agent: hermes, creds: {DEFTFOLK_MODEL_API_KEY: "{{ endpoint.DEFTFOLK_MODEL_API_KEY }}"}}
     os_sandboxes:
-      - name: holmes
-        image: "{{ openshell.agents.holmes.image }}"
-        policy: "{{ lookup('ansible.builtin.file', openshell_src ~ '/' ~ openshell.agents.holmes.policy, rstrip=false) | deftfolk_fill(sre_ports, 'holmes policy') }}"
-        start: "{{ lookup('ansible.builtin.file', openshell_src ~ '/' ~ openshell.agents.holmes.start, rstrip=false) }}"
-        cpu: "{{ openshell.agents.holmes.cpu }}"
-        memory: "{{ openshell.agents.holmes.memory }}"
-        providers: "{{ openshell.agents.holmes.providers }}"
-        services: "{{ openshell.agents.holmes.services }}"
-        mounts: "{{ holmes_mounts }}"
-        env: {HOME: /tmp, HOLMES_CONFIGPATH_DIR: /tmp/.holmes, HOLMES_TOOL_RESULT_STORAGE_PATH: /tmp/tool-results,
-              MODEL_LIST_FILE_LOCATION: /etc/sre-agent/holmes/model_list.yaml, ENABLED_BY_DEFAULT_TOOLSETS: "", ENABLE_TELEMETRY: "false",
-              ROBUSTA_AI: "false", LITELLM_LOCAL_MODEL_COST_MAP: "True", OPENAI_API_BASE: "{{ os_llm_base }}"}
-        secret_env: {HOLMES_API_KEY: "{{ sre_env.SRE_HOLMES_API_KEY | default('') }}"}
       - name: hermes
         image: "{{ lookup('ansible.builtin.env', 'HERMES_IMAGE') }}"
-        policy: "{{ lookup('ansible.builtin.file', openshell_src ~ '/' ~ openshell.agents.hermes.policy, rstrip=false) | deftfolk_fill(sre_ports, 'hermes policy') }}"
+        policy: "{{ lookup('ansible.builtin.file', openshell_src ~ '/' ~ openshell.agents.hermes.policy, rstrip=false) | deftfolk_fill(os_ports, 'hermes policy') }}"
         start: "{{ lookup('ansible.builtin.file', openshell_src ~ '/' ~ openshell.agents.hermes.start, rstrip=false) }}"
         cpu: "{{ openshell.agents.hermes.cpu }}"
         memory: "{{ openshell.agents.hermes.memory }}"
@@ -160,8 +123,8 @@
         mounts: "{{ hermes_mounts }}"
         env: {HERMES_HOME: /var/lib/hermes, HERMES_WRITE_SAFE_ROOT: /var/lib/hermes, HOME: /var/lib/hermes/home, XDG_RUNTIME_DIR: /tmp/hermes-runtime,
               HERMES_DASHBOARD: "1", HERMES_DASHBOARD_HOST: 0.0.0.0, HERMES_DASHBOARD_PORT: "9119",
-              MATTERMOST_URL: "http://host.openshell.internal:{{ sre_ports.MM_HOST_PORT }}"}
-        # Known limit (docs/SRE.md): the Mattermost bot tokens stay real values in each profile's .env on the volume.
+              MATTERMOST_URL: "http://host.openshell.internal:{{ os_ports.MM_HOST_PORT }}"}
+        # Known limit (docs/OPENSHELL.md): the Mattermost bot tokens stay real values in each profile's .env on the volume.
         secret_env: "{{ dash | dict2items | selectattr('key', 'match', '^HERMES_DASHBOARD_BASIC_AUTH_') | items2dict }}"
   no_log: true
 
@@ -172,7 +135,7 @@
 - name: Every credential a sandboxed agent needs is present (names only)
   ansible.builtin.assert:
     that: item.creds.values() | reject | list | length == 0
-    fail_msg: "provider {{ item.name }}: a credential is missing in {{ secrets_dir }} (endpoint.env or sre.env)"
+    fail_msg: "provider {{ item.name }}: a credential is missing in {{ secrets_dir }} (endpoint.env)"
     quiet: true
   loop: "{{ os_providers | selectattr('agent', 'in', os_sandboxed) | list }}"
   loop_control:
@@ -269,7 +232,7 @@
   changed_when: false
   loop: "{{ os_sandboxed }}"
 
-- name: Where each agent runs (read by `deftfolk`, the observer and the SRE role)
+- name: Where each agent runs (read by `deftfolk` and the SRE agent's observer)
   ansible.builtin.copy:
     dest: "{{ openshell_agents_file }}"
     content: "{{ os_where | to_nice_json(indent=1, sort_keys=true) }}\n"
@@ -282,5 +245,4 @@
   ansible.builtin.assert:
     that: openshell_probe_failed | length == 0
     fail_msg: "isolation probe failed for {{ openshell_probe_failed }}: the sandboxes stay up for inspection; roll back with `deftfolk openshell rollback AGENT`"
-    success_msg: >-
-      deftfolk openshell: up{{ '. Run `deftfolk sre up` so the bridge reaches HolmesGPT through the gateway' if 'holmes' in os_sandboxed else '' }}
+    success_msg: "deftfolk openshell: up"

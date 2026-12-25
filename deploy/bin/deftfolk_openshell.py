@@ -1,12 +1,12 @@
-"""Deftfolk agents in OpenShell sandboxes (docs/SRE.md). Called by `deftfolk openshell <command>` after `load`.
+"""Deftfolk agents in OpenShell sandboxes (docs/OPENSHELL.md). Called by `deftfolk openshell <command>` after `load`.
 
 Deployment state is Ansible's (deploy/ansible, D-138); these commands call it through deploy/bin/deftfolk_ansible.py:
   plan                         deploy/ansible/openshell.yml --check --diff: what `up` would change (changes nothing)
-  up [--agent holmes|hermes]   openshell.yml: Deftfolk's own k3s + OpenShell gateway, provider profiles, providers and
+  up [--agent hermes]          openshell.yml: Deftfolk's own k3s + OpenShell gateway, provider profiles, providers and
                                the sandbox of every agent marked `sandbox` (--agent marks one first), then the isolation
                                probes; a re-run with the same inputs changes nothing. `deftfolk upgrade` runs it too
                                while an agent is sandboxed
-  probe                        the isolation probes, inside deploy/ansible/sre-test.yml (`deftfolk sre test`)
+  probe                        openshell-probe.yml: the isolation probes from inside every sandboxed agent (read-only)
   rollback <agent>             openshell-down.yml -e rollback_agent=AGENT: the sandbox deleted (state volumes kept), the
                                agent marked `pod`; then the agent comes back in its container
   down                         openshell-down.yml: stop pod deftfolk-openshell (sandboxes stop; volumes kept)
@@ -14,7 +14,8 @@ Deployment state is Ansible's (deploy/ansible, D-138); these commands call it th
 
 The playbooks never touch pod `deftfolk`. A sandboxed Hermes' container belongs to the crew's pod, so this command
 stops it after `up --agent hermes` and brings it back after `rollback hermes` (as `deftfolk up` keeps it stopped).
-Hermes in a sandbox is EXPERIMENTAL: `up --agent hermes` refuses unless DEFTFOLK_OPENSHELL_HERMES=experimental.
+Hermes in a sandbox is EXPERIMENTAL: `up --agent hermes` refuses unless DEFTFOLK_OPENSHELL_HERMES=experimental. Deftfolk's
+SRE agent runs HolmesGPT in sre-core's own gateway (`deftfolk sre`, D-164), not here.
 """
 from __future__ import annotations
 
@@ -64,9 +65,9 @@ def playbook(play: str, check: bool = False, **extra) -> None:
 def cmd_up(agent: str | None) -> None:
     if agent:
         if agent not in CFG["agents"]:
-            die(f"unknown agent {agent!r} (holmes or hermes)")
+            die(f"unknown agent {agent!r} (hermes)")
         if CFG["agents"][agent]["experimental"] and os.environ.get("DEFTFOLK_OPENSHELL_HERMES") != "experimental":
-            die("Hermes in a sandbox is experimental (docs/SRE.md lists what is not solved yet). "
+            die("Hermes in a sandbox is experimental (docs/OPENSHELL.md lists what is not solved yet). "
                 "Set DEFTFOLK_OPENSHELL_HERMES=experimental to try it on a test install.")
     playbook("openshell.yml", mark_agent=agent or "")
     if agents().get("hermes") == "sandbox":
@@ -75,7 +76,7 @@ def cmd_up(agent: str | None) -> None:
 
 def cmd_rollback(agent: str) -> None:
     if agent not in CFG["agents"]:
-        die("usage: deftfolk openshell rollback holmes|hermes")
+        die("usage: deftfolk openshell rollback hermes")
     playbook("openshell-down.yml", rollback_agent=agent)
     if agent == "hermes":
         # The sandbox linked each profile's SOUL.md, skills, scripts and common into the crew pack; the container
@@ -84,8 +85,6 @@ def cmd_rollback(agent: str) -> None:
              "find", "/data/profiles", "-mindepth", "2", "-maxdepth", "2", "-type", "l", "-delete"])
         run(["podman", "start", "deftfolk-hermes"], check=False)
         print("deftfolk openshell: hermes is back in its container; now run `deploy/bin/deftfolk configure`")
-    else:
-        print("deftfolk openshell: holmes is back in pod deftfolk-sre after `deploy/bin/deftfolk sre up`")
 
 
 def cmd_status() -> None:
@@ -106,7 +105,7 @@ def main(argv: list[str]) -> None:
     elif cmd == "status":
         cmd_status()
     elif cmd == "probe":
-        playbook("sre-test.yml")
+        playbook("openshell-probe.yml")
     elif cmd == "rollback" and len(argv) == 2:
         cmd_rollback(argv[1])
     elif cmd == "down":

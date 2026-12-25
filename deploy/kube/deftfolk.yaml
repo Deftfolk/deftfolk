@@ -59,6 +59,8 @@ spec:
         - {name: MM_SERVICESETTINGS_ENABLELOCALMODE, value: "true"}
         - {name: MM_SERVICESETTINGS_ENABLEBOTACCOUNTCREATION, value: "true"}
         - {name: MM_SERVICESETTINGS_ENABLEUSERACCESSTOKENS, value: "true"}
+        # The SRE agent's /sre slash command POSTs to its bridge on the host (deploy/sre-pack, sre-core).
+        - {name: MM_SERVICESETTINGS_ALLOWEDUNTRUSTEDINTERNALCONNECTIONS, value: host.containers.internal}
         - {name: MM_TEAMSETTINGS_ENABLEOPENSERVER, value: "false"}
         - {name: MM_PLUGINSETTINGS_ENABLEUPLOADS, value: "false"}
       ports:
