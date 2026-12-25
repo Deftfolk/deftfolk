@@ -1,10 +1,12 @@
 """Apply the crew pack to the running stack (S1). Thin glue over `hermes config set`, `mmctl` and the Mattermost API.
 
-Usage: deftfolk_configure.py hermes|mattermost|check-jobs   (run through `deploy/bin/deftfolk`, which sets the environment)
+Usage: deftfolk_configure.py hermes|mattermost|check-jobs|render-kube   (run through `deploy/bin/deftfolk`, which sets the environment)
 """
+import hashlib
 import json
 import os
 import re
+import shlex
 import subprocess
 import sys
 import time
@@ -159,11 +161,127 @@ def home_channel(name, spec, mm):
     return channel
 
 
-def configure_hermes():
+# D-159: configure renders every profile's config.yaml and .env on the host, and the pod mounts them read-only from the
+# ConfigMap `deftfolk-profiles` and the Secret `deftfolk-profile-env` that `deftfolk up` appends to the pod YAML.
+# Neither the crew nor a stray `hermes config set` can change a setting at run time, and an upgrade applies the whole
+# pack with one restart instead of hundreds of `hermes config set` calls.
+PROFILE_CONFIGMAP = "deftfolk-profiles"
+PROFILE_SECRET = "deftfolk-profile-env"
+# The keys Hermes v1.0.8 (the pinned image) stamps into a profile's config.yaml itself. Rendered as Hermes writes them,
+# so loading the read-only file never needs a migration that would save it.
+HERMES_CONFIG_VERSION = 60
+HERMES_DEFAULT_PLUGINS = ["google", "hermes-mobile-app-connector", "qqbot", "weixin"]
+ENV_HEADER = ("# Per-profile secrets for this Hermes profile, rendered by `deftfolk configure` (D-159).\n"
+              "# Mounted read-only: edit the crew pack or the instance's secrets/ and run `deftfolk configure`.\n")
+YAML_BOOL = {"y": True, "yes": True, "true": True, "on": True, "n": False, "no": False, "false": False, "off": False}
+
+
+def cli_value(text):
+    """What `hermes config set KEY TEXT` stores for TEXT: Hermes reads it as YAML 1.1, so JSON stays JSON, `off` is
+    false and `0` is a number; an empty value stays an empty string (observed with Hermes v1.0.8). Covers the values
+    configure sets; anything else stays the string."""
+    text = str(text)
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    low = text.strip().lower()
+    if low in YAML_BOOL and text.strip() in (low, low.capitalize(), low.upper()):
+        return YAML_BOOL[low]
+    if re.fullmatch(r"[-+]?(0|[1-9][0-9_]*)", text.strip()):
+        return int(text.strip().replace("_", ""))
+    if re.fullmatch(r"[-+]?([0-9][0-9_]*)?\.[0-9_]+([eE][-+][0-9]+)?", text.strip()):
+        return float(text.strip().replace("_", ""))
+    return text
+
+
+def set_path(doc, dotted, value):
+    *parents, leaf = dotted.split(".")
+    for key in parents:
+        doc = doc.setdefault(key, {})
+    doc[leaf] = value
+
+
+def profile_settings(name, spec, ctx):
+    """(config key, value as configure passed it to `hermes config set`) in the order configure applied them before
+    D-159, and the profile's .env lines. Pure: reads only ctx."""
+    pack, models, mm, readonly = ctx["pack"], ctx["models"], ctx["mm"], ctx["readonly"]
+    spec = fill(spec, models)
+    out = []
+    # Profiles do not inherit the root config, so D-64's board settings go to each one too;
+    # otherwise the Chief of staff subscribes to its cards and posts their completions to #decisions.
+    out += [(f"kanban.{key}", json.dumps(val)) for key, val in pack["kanban"].items()]
+    model = spec["model"]
+    out += [(f"model.{key}", str(model[key])) for key in ("provider", "base_url", "key_env", "default", "context_length")]
+    if model.get("extra_body"):
+        out.append(("model.extra_body", json.dumps(model["extra_body"])))
+    out.append(("plugins.enabled", json.dumps(spec["plugins"])))
+    # D-116: the shared disabled list applies to every profile, minus what a profile explicitly holds
+    # (only the low-trust researcher holds web and delegation).
+    out.append(("agent.disabled_toolsets", json.dumps([t for t in pack["disabled_toolsets"] if t not in spec["toolsets"]])))
+    out.append(("platform_toolsets.cli", json.dumps(spec["toolsets"])))
+    out.append(("platform_toolsets.mattermost", json.dumps(spec["toolsets"])))
+    # Audit A4: scheduled jobs never read memory, so a note planted in a chat cannot steer an unattended run.
+    out.append(("platform_toolsets.cron", json.dumps(cron_toolsets(spec["toolsets"]))))
+    out.append(("skills.creation_nudge_interval", "0"))
+    extract = web_extract(spec, ctx["environ"], ctx["web"])
+    if extract is not None:
+        out.append(("web.extract_backend", extract[0]))  # always set, so choosing none again takes effect
+    for key, val in spec.get("config", {}).items():
+        out.append((key, val if isinstance(val, str) else json.dumps(val)))  # strings as is, not JSON-quoted
+    server = github_server(spec, readonly)
+    # D-116: the Researcher gets no GitHub server at all
+    out.append(("mcp_servers", json.dumps({"github": server} if server else {})))
+    var = name.upper().replace("-", "_")
+    lines = {"DEFTFOLK_MODEL_API_KEY": ctx["endpoint"]["DEFTFOLK_MODEL_API_KEY"]}
+    if mm.get(f"MM_TOKEN_{var}"):
+        # Explicit, so stale config cannot silence a bot and scheduled jobs can deliver (D-100).
+        out.append(("platforms.mattermost.enabled", "true"))
+        # V2: #decisions holds only decisions, so no "gateway online / shutting down" pings there (D-114).
+        out.append(("platforms.mattermost.gateway_restart_notification", "false"))
+        # Answers only: tool-by-tool progress and mid-turn narration stay out of the channels (D-114).
+        out.append(("display.platforms.mattermost.tool_progress", "off"))
+        out.append(("display.platforms.mattermost.interim_assistant_messages", "false"))
+        lines.update(mattermost_env(mm[f"MM_TOKEN_{var}"], mm["MM_OWNER_ID"], home_channel(name, spec, mm), peer_chat()))
+        # D-155: the loop guard always on; with teammate conversation, one challenge-response round
+        out.append(("gateway.bot_loop_guard", json.dumps(LOOP_GUARD)))
+    # D-155: Hermes Bot Mode's private agent-to-agent channel (message_agent in Desktop/Webapp "Bot Chat") off, so
+    # teammates talk only where the owner sees them, in Mattermost, and each turn has one path
+    out.append(("agent.bot_mode_protocol", json.dumps(False)))
+    lines.update(spec.get("env", {}))  # non-secret settings such as SEARXNG_URL
+    if extract is not None:
+        lines.update(extract[1])  # D-145: the extraction URL and the selected backend's key, this profile only
+    if (spec.get("completion_contract_token") or spec.get("github_token") == "read-only") and readonly:
+        lines["GH_TOKEN"] = readonly
+    if spec.get("jobs"):
+        lines["DEFTFOLK_REPOS"] = ctx["environ"].get("CONNECTED_REPOS", "").strip('"')
+        lines["DEFTFOLK_OWNER"] = ctx["owner"]()
+        # D-159: the Temporal worker's automatic feed lines (D-124) go to #activity, never to #team; an install
+        # that has not run mattermost-setup since has no #activity yet, and then the feed posts nothing
+        lines["DEFTFOLK_CREW_CHANNEL"] = mm.get("MM_CHANNEL_ACTIVITY", "")
+        lines["DEFTFOLK_TEAM_CHANNEL"] = channel_id(mm, "team")  # D-158 request threads, and D-159 hand-offs
+        lines["DEFTFOLK_CREW_BOTS"] = " ".join(crew_bots(pack))  # D-159: who may open a hand-off thread
+        lines.update(case_env(mm))  # D-154: the worker's case switch and channel
+        lines["DEFTFOLK_TIMEZONE"] = owner_timezone()  # D-128: spend windows are the owner's day and month
+    return out, lines
+
+
+def profile_config(settings):
+    """The whole config.yaml of a profile: Hermes's own stamp first, as Hermes orders it, then every setting."""
+    doc = {"_config_version": HERMES_CONFIG_VERSION, "plugins": {"enabled": [], "disabled": []},
+           "_default_plugins_installed": list(HERMES_DEFAULT_PLUGINS)}
+    for key, text in settings:
+        set_path(doc, key, cli_value(text))
+    return doc
+
+
+def load_inputs():
+    """Read and check everything configure renders from, refusing before anything is written or applied."""
     pack = json.loads((CREW / "hermes/profiles.json").read_text())
-    check_low_trust(pack)  # before anything is applied
+    check_low_trust(pack)
+    web = env_file(SECRETS / "web.env")
     for spec in pack["profiles"].values():  # D-145: a bad extraction setting refuses before anything is applied
-        web_extract(spec, os.environ, env_file(SECRETS / "web.env"))
+        web_extract(spec, os.environ, web)
     if not (DIR / "config/models.json").is_file():
         sys.exit(f"deftfolk: missing {DIR}/config/models.json (copy crew/models.example.json, step 3 of docs/install.md); "
                  "'deftfolk doctor' lists everything still missing")
@@ -176,98 +294,161 @@ def configure_hermes():
     for name, spec in pack["profiles"].items():  # D-150: before anything is applied
         if mm.get(f"MM_TOKEN_{name.upper().replace('-', '_')}"):
             home_channel(name, spec, mm)
-    spend_config(models)
     readonly = (SECRETS / "gh-readonly.token").read_text().strip() if (SECRETS / "gh-readonly.token").exists() else ""
+    login = []
+
+    def owner():  # one GitHub call per render, and none when no profile has jobs
+        if not login:
+            login.append(owner_login())
+        return login[0]
+    return {"pack": pack, "models": models, "endpoint": endpoint, "mm": mm, "readonly": readonly, "web": web,
+            "environ": os.environ, "owner": owner}
+
+
+def render_profiles(ctx):
+    """profile -> (config.yaml text, .env text). Deterministic for the same inputs."""
+    rendered = {}
+    for name, spec in ctx["pack"]["profiles"].items():
+        settings, lines = profile_settings(name, spec, ctx)
+        rendered[name] = (to_yaml(profile_config(settings)), ENV_HEADER + "".join(f"{k}={v}\n" for k, v in lines.items()))
+    return rendered
+
+
+def yaml_key(key):
+    return key if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_.-]*", key) else json.dumps(key)
+
+
+def to_yaml(value, indent=0):
+    """Block YAML with every string JSON-quoted (a JSON string is a valid YAML double-quoted scalar), so nothing a
+    value contains can change its type or the document's structure."""
+    pad = " " * indent
+    if isinstance(value, dict):
+        if not value:
+            return "{}\n"
+        out = ""
+        for key, val in value.items():
+            if isinstance(val, (dict, list)) and val:
+                out += f"{pad}{yaml_key(str(key))}:\n" + to_yaml(val, indent + 2)
+            else:
+                out += f"{pad}{yaml_key(str(key))}: " + to_yaml(val, indent + 2)
+        return out
+    if isinstance(value, list):
+        if not value:
+            return "[]\n"
+        out = ""
+        for item in value:
+            if isinstance(item, (dict, list)) and item:
+                body = to_yaml(item, indent + 2)
+                out += f"{pad}- " + body[indent + 2:]
+            else:
+                out += f"{pad}- " + to_yaml(item, indent + 2)
+        return out
+    return json.dumps(value) + "\n"
+
+
+def block(text, indent):
+    return "|\n" + "".join(" " * indent + line + "\n" for line in text.splitlines())
+
+
+def kube_objects(rendered):
+    """The ConfigMap of every profile's config.yaml and the Secret of every profile's .env, for the pod YAML. The
+    ConfigMap holds no secret value: tokens and keys live only in the Secret (tests/test_crew.py checks this)."""
+    config = "".join(f"  {name}.config.yaml: {block(text, 4)}" for name, (text, _) in rendered.items())
+    env = "".join(f"  {name}.env: {block(text, 4)}" for name, (_, text) in rendered.items())
+    return ("---\n# D-159: every profile's settings, rendered by `deftfolk configure` and mounted read-only.\n"
+            f"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {PROFILE_CONFIGMAP}\ndata:\n{config}"
+            "---\n# D-159: every profile's .env (tokens and keys), mounted read-only, one file per profile.\n"
+            f"apiVersion: v1\nkind: Secret\nmetadata:\n  name: {PROFILE_SECRET}\ntype: Opaque\nstringData:\n{env}")
+
+
+def placeholder_objects(pack):
+    """Before the first configure (no models.json or endpoint key yet): empty settings, so the pod still starts."""
+    return kube_objects({name: ("{}\n", ENV_HEADER) for name in pack["profiles"]})
+
+
+def render_kube():
+    """`deftfolk up` appends this to the pod YAML. Refuses a pack configure would refuse; before the first configure's
+    inputs exist it renders empty profiles and says so."""
+    pack = json.loads((CREW / "hermes/profiles.json").read_text())
+    check_low_trust(pack)
+    if not (DIR / "config/models.json").is_file() or not env_file(SECRETS / "endpoint.env").get("DEFTFOLK_MODEL_API_KEY"):
+        print("deftfolk: note: no models.json or model key yet, so the profiles start empty; run 'deftfolk configure' "
+              "once they are in place", file=sys.stderr)
+        sys.stdout.write(placeholder_objects(pack))
+        return
+    sys.stdout.write(kube_objects(render_profiles(load_inputs())))
+
+
+def rendered_digest(text):
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def notes(ctx):
+    for name, spec in ctx["pack"]["profiles"].items():
+        extract = web_extract(spec, ctx["environ"], ctx["web"])
+        if extract is not None and not extract[0]:
+            print(f"deftfolk: note: {name} has no page extraction (WEB_EXTRACT_BACKEND is empty), so its briefs "
+                  "rest on search snippets and say so; see 'Page reading for the Researcher' in docs/install.md")
+
+
+def configure_hermes():
+    """Render, apply with `deftfolk up` when the rendered profiles changed (one pod restart), then the parts that are
+    not static: new profiles' state folders, the root board settings and scheduled jobs."""
+    ctx = load_inputs()  # refuses before anything is applied
+    spend_config(ctx["models"])
+    pack, mm = ctx["pack"], ctx["mm"]
+    objects = kube_objects(render_profiles(ctx))
+    notes(ctx)
+    state = DIR / "run/profiles.sha256"  # written by `deftfolk up` with what it played
+    played = state.read_text().strip() if state.exists() else ""
     existing = hermes("profile", "list")
-    for key, val in pack["kanban"].items():
-        hermes("config", "set", f"kanban.{key}", json.dumps(val))
-    for name, spec in pack["profiles"].items():
-        spec = fill(spec, models)
-        if name not in existing:
-            hermes("profile", "create", name, "--no-credentials", "--no-skills", "--no-alias")
-        h = ["-p", name, "config", "set"]
-        # Profiles do not inherit the root config, so D-64's board settings go to each one too;
-        # otherwise the Chief of staff subscribes to its cards and posts their completions to #decisions.
-        for key, val in pack["kanban"].items():
-            hermes(*h, f"kanban.{key}", json.dumps(val))
-        model = spec["model"]
-        for key in ("provider", "base_url", "key_env", "default", "context_length"):
-            hermes(*h, f"model.{key}", str(model[key]))
-        if model.get("extra_body"):
-            hermes(*h, "model.extra_body", json.dumps(model["extra_body"]))
-        hermes(*h, "plugins.enabled", json.dumps(spec["plugins"]))
-        # D-116: the shared disabled list applies to every profile, minus what a profile explicitly holds
-        # (only the low-trust researcher holds web and delegation).
-        hermes(*h, "agent.disabled_toolsets", json.dumps([t for t in pack["disabled_toolsets"] if t not in spec["toolsets"]]))
-        hermes(*h, "platform_toolsets.cli", json.dumps(spec["toolsets"]))
-        hermes(*h, "platform_toolsets.mattermost", json.dumps(spec["toolsets"]))
-        # Audit A4: scheduled jobs never read memory, so a note planted in a chat cannot steer an unattended run.
-        hermes(*h, "platform_toolsets.cron", json.dumps(cron_toolsets(spec["toolsets"])))
-        hermes(*h, "skills.creation_nudge_interval", "0")
-        extract = web_extract(spec, os.environ, env_file(SECRETS / "web.env"))
-        if extract is not None:
-            hermes(*h, "web.extract_backend", extract[0])  # always set, so choosing none again takes effect
-            if not extract[0]:
-                print(f"deftfolk: note: {name} has no page extraction (WEB_EXTRACT_BACKEND is empty), so its briefs "
-                      "rest on search snippets and say so; see 'Page reading for the Researcher' in docs/install.md")
-        for key, val in spec.get("config", {}).items():
-            hermes(*h, key, val if isinstance(val, str) else json.dumps(val))  # strings as is, not JSON-quoted
-        server = github_server(spec, readonly)
-        if server:
-            hermes(*h, "mcp_servers.github", json.dumps(server))
-        else:  # D-116: the Researcher gets no GitHub server at all
-            hermes("-p", name, "config", "set", "--force", "mcp_servers", "{}")
-        var = name.upper().replace("-", "_")
-        lines = {"DEFTFOLK_MODEL_API_KEY": endpoint["DEFTFOLK_MODEL_API_KEY"]}
-        if mm.get(f"MM_TOKEN_{var}"):
-            # Explicit, so stale config cannot silence a bot and scheduled jobs can deliver (D-100).
-            hermes(*h, "platforms.mattermost.enabled", "true")
-            # V2: #decisions holds only decisions, so no "gateway online / shutting down" pings there (D-114).
-            hermes(*h, "platforms.mattermost.gateway_restart_notification", "false")
-            # Answers only: tool-by-tool progress and mid-turn narration stay out of the channels (D-114).
-            hermes(*h, "display.platforms.mattermost.tool_progress", "off")
-            hermes(*h, "display.platforms.mattermost.interim_assistant_messages", "false")
-            channel = home_channel(name, spec, mm)
-            peer = peer_chat()
-            lines.update(mattermost_env(mm[f"MM_TOKEN_{var}"], mm["MM_OWNER_ID"], channel, peer))
-            # D-155: the loop guard always on; with teammate conversation, one challenge-response round
-            hermes(*h, "gateway.bot_loop_guard", json.dumps(LOOP_GUARD))
-        # D-155: Hermes Bot Mode's private agent-to-agent channel (message_agent in Desktop/Webapp "Bot Chat") off, so
-        # teammates talk only where the owner sees them, in Mattermost, and each turn has one path
-        hermes(*h, "agent.bot_mode_protocol", json.dumps(False))
-        lines.update(spec.get("env", {}))  # non-secret settings such as SEARXNG_URL
-        if extract is not None:
-            lines.update(extract[1])  # D-145: the extraction URL and the selected backend's key, this profile only
-        if (spec.get("completion_contract_token") or spec.get("github_token") == "read-only") and readonly:
-            lines["GH_TOKEN"] = readonly
-        if spec.get("jobs"):
-            lines["DEFTFOLK_REPOS"] = os.environ.get("CONNECTED_REPOS", "").strip('"')
-            lines["DEFTFOLK_OWNER"] = owner_login()
-            # D-159: the Temporal worker's automatic feed lines (D-124) go to #activity, never to #team; an install
-            # that has not run mattermost-setup since has no #activity yet, and then the feed posts nothing
-            lines["DEFTFOLK_CREW_CHANNEL"] = mm.get("MM_CHANNEL_ACTIVITY", "")
-            lines["DEFTFOLK_TEAM_CHANNEL"] = channel_id(mm, "team")  # D-158 request threads, and D-159 hand-offs
-            lines["DEFTFOLK_CREW_BOTS"] = " ".join(crew_bots(pack))  # D-159: who may open a hand-off thread
-            lines.update(case_env(mm))  # D-154: the worker's case switch and channel
-            lines["DEFTFOLK_TIMEZONE"] = owner_timezone()  # D-128: spend windows are the owner's day and month
-        env = {f"L_{i}": f"{k}={v}" for i, (k, v) in enumerate(lines.items())}
-        stale = [*EXTRACT_KEYS.values(), "FIRECRAWL_API_URL"] if extract is not None else []  # a backend chosen before
-        keys = " ".join(dict.fromkeys([*lines, *stale]))
-        script = (f"f=/opt/data/profiles/{name}/.env; touch $f; for k in {keys}; do sed -i \"/^$k=/d\" $f; done; "
-                  + "; ".join(f'printf "%s\\n" "${k}" >> $f' for k in env)
-                  + f"; chown 10000:10000 $f; chmod 600 $f")
-        as_root(script, env)
-        # SOUL.md, skills/ and scripts/ are read-only mounts from the crew pack (D-95); nothing to copy.
-        print(f"deftfolk: configured profile {name}")
-    run(["podman", "restart", f"{POD}-hermes"])
-    for name, spec in pack["profiles"].items():
+    missing = [name for name in pack["profiles"] if not re.search(rf"(^|\s){re.escape(name)}(\s|$)", existing)]
+    for name in missing:
+        hermes("profile", "create", name, "--no-credentials", "--no-skills", "--no-alias")
+        print(f"deftfolk: created profile {name}")
+    # The root profile's board settings (D-64): the only settings still written with the CLI, in one exec.
+    hermes_batch([["config", "set", f"kanban.{key}", json.dumps(val)] for key, val in pack["kanban"].items()])
+    if played != rendered_digest(objects):
+        # The pinned release's own `up` plays the pod YAML with the new ConfigMap and Secret: one restart of the pod.
+        up = subprocess.run([str(REPO / "deploy/bin/deftfolk"), "up"],
+                            env={**os.environ, "DEFTFOLK_DELEGATED": "1", "DEFTFOLK_DIR": str(DIR)})
+        if up.returncode != 0:
+            sys.exit("deftfolk: 'deftfolk up' failed, so the rendered profiles are not live; nothing else was changed")
+        print("deftfolk: applied the rendered profiles (pod recreated)")
+    elif missing:
+        run(["podman", "restart", f"{POD}-hermes"])
+    else:
+        print("deftfolk: profiles unchanged; no restart")
+    for name in job_profiles(pack):
+        spec = pack["profiles"].get(name, {})
         prune_jobs(name, {job["name"] for job in spec.get("jobs", [])})
         for job in spec.get("jobs", []):
             apply_job(name, job, mm)
         resume_jobs(name, recurring(spec))
     for line in paused_jobs(pack):
         print(f"deftfolk: warning: {line}", file=sys.stderr)
-    print("deftfolk: Hermes restarted with the crew pack")
+    print("deftfolk: Hermes runs the crew pack")
+
+
+def job_profiles(pack):
+    """The profiles whose scheduled jobs configure reconciles: those the pack gives jobs, and any profile of the pack
+    with a job store, so a job the pack dropped is still pruned (M6). One exec instead of a `cron list` per profile.
+    If no store is found where the pack has jobs, Hermes keeps them elsewhere: then every profile is listed."""
+    found = run(["podman", "exec", f"{POD}-hermes", "sh", "-c",
+                 "for f in /opt/data/profiles/*/cron/jobs.json; do [ -s \"$f\" ] && echo \"$f\"; done; true"])
+    stores = set(re.findall(r"^/opt/data/profiles/([a-z0-9-]+)/cron/jobs\.json$", found, re.M))
+    with_jobs = [name for name, spec in pack["profiles"].items() if spec.get("jobs")]
+    if with_jobs and not stores:
+        return list(pack["profiles"])
+    return [name for name in pack["profiles"] if name in stores or name in with_jobs]
+
+
+def hermes_batch(commands):
+    """Several Hermes CLI commands in one `podman exec`, stopping at the first failure."""
+    if not commands:
+        return ""
+    script = " && ".join("hermes " + " ".join(shlex.quote(a) for a in cmd) for cmd in commands)
+    return run(["podman", "exec", "-u", "10000", "-e", "HERMES_HOME=/opt/data", f"{POD}-hermes", "sh", "-c", script])
 
 
 def spend_config(models):
@@ -659,4 +840,4 @@ def configure_mattermost():
 
 
 if __name__ == "__main__":
-    {"hermes": configure_hermes, "mattermost": configure_mattermost, "check-jobs": check_jobs}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
+    {"hermes": configure_hermes, "mattermost": configure_mattermost, "check-jobs": check_jobs, "render-kube": render_kube}.get(sys.argv[1] if len(sys.argv) > 1 else "", lambda: sys.exit(__doc__))()
