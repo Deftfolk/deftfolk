@@ -7,6 +7,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # D-153: the behaviour specification this release runs from, at exactly the commit pinned in crew/spec.json
+      # (.local is ignored by git and by the documentation check).
+      - uses: actions/checkout@v4
+        with:
+          repository: Deftfolk/skills
+          ref: 1594f53392a7ecc4088c3ce6b76b53e59844757a
+          path: .local/spec/skills
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -15,3 +23,5 @@ jobs:
       - run: make check
         env:
           DEFTFOLK_REQUIRE_TEMPORAL: "1"  # a skipped Temporal suite fails here; local runs without the SDK still skip
+          DEFTFOLK_REQUIRE_SPEC: "1"  # D-153: a missing specification fails here; local runs without it still skip
+          DEFTFOLK_SKILLS: ${{ github.workspace }}/.local/spec/skills
