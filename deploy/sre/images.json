@@ -1,8 +1,0 @@
-{
-  "_comment": "Third-party images of pod deftfolk-sre, pinned by multi-arch index digest (docs/SRE.md). Read by the Ansible deploy (deploy/ansible/sre.yml), make sre-lint and the evals. Change a digest only after reading the release notes, then make sre-lint, deftfolk sre eval, a release and deftfolk upgrade.",
-  "SRE_HOLMES_IMAGE": "docker.io/robustadev/holmes@sha256:4003351d21897f36d0b30b68a69574683f944246e018415bf90a600992de5a9a",
-  "SRE_PROMETHEUS_IMAGE": "docker.io/prom/prometheus@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c",
-  "SRE_ALERTMANAGER_IMAGE": "docker.io/prom/alertmanager@sha256:4e3d029e69c7f61dd53a2b31a3dc427a2b81736cffca185c0854075e07969e36",
-  "SRE_BLACKBOX_IMAGE": "docker.io/prom/blackbox-exporter@sha256:ea1c7aa3ef3f307cd03e85f34abb604478ccb90b567fc690da0cd9776da76b13",
-  "versions": {"SRE_HOLMES_IMAGE": "0.50.0", "SRE_PROMETHEUS_IMAGE": "v3.17.0", "SRE_ALERTMANAGER_IMAGE": "v0.35.1", "SRE_BLACKBOX_IMAGE": "v0.29.1"}
-}
