@@ -1,16 +1,16 @@
 # Deftfolk
 
-**Delegate engineering work across your repositories. Come back to verified changes and only the decisions that need you.**
+**A self-hosted digital team that builds your software while you are away. You set the direction; the team talks it through, builds it, checks it and brings back only the decisions that need you.**
 
 [![check](https://github.com/Deftfolk/deftfolk/actions/workflows/check.yml/badge.svg)](https://github.com/Deftfolk/deftfolk/actions/workflows/check.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)
 
-Deftfolk is a digital engineering team that you host. Thirty-one AI teammates, each with a name, a job and its own identity in your Mattermost, work together on what you ask for and deliver it as reviewed pull requests in your GitHub repositories. You ask once, approve the spec, and merge. The team handles the rest: it writes the spec, builds the change, has it checked by an independent reviewer on a different model, retries what fails and tells you only what needs you.
+Deftfolk is a digital product team you run yourself. Thirty-one AI teammates, each with a name, a role and its own identity in your Mattermost, work together the way a small team does: a Chief of staff takes your request, a product manager scopes it, engineers and advisors weigh in where their judgment matters, an Engineer builds it and an independent Reviewer checks it. You see them talk to each other in one thread, and the result arrives as a reviewed pull request in your GitHub repository.
 
-It runs on your Mac, with any OpenAI-compatible model endpoint you choose. GitHub enforces your authority: the agents work under their own identities, and only you approve work and merge it.
+You stay in charge with three touches: ask, approve the spec, merge. Everything between them, from scoping and building to review, retries and conflict recovery, runs without you. GitHub enforces that boundary outside the model: the teammates work under their own identities, and only you approve work and merge it. Deftfolk runs on your Mac with any OpenAI-compatible model endpoint you choose.
 
-**Who it is for.** Experienced developers who already use Claude Code, Codex or OpenCode, maintain several GitHub repositories and have little uninterrupted time. Any of those agents can implement a change. Deftfolk takes over the coordination around it: writing the spec, starting runs, retrying failures, getting an independent review, and remembering what is waiting on you.
+**Who it is for.** Builders who own software products across several GitHub repositories and have more to ship than uninterrupted time to ship it, typically experienced developers who already use Claude Code, Codex or OpenCode. Those tools are excellent at writing a change while you watch. Deftfolk is the team around them: it decides what to build with you, coordinates the people-shaped work (specs, reviews, follow-ups, what is waiting on you) and keeps delivering while you are doing something else.
 
 ---
 
