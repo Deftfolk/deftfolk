@@ -39,9 +39,9 @@ These are early measurements on Deftfolk's own projects, not on outside users' p
 
 No single piece below is new. The combination is the point.
 
-**1. A team you can watch.** Thirty-one teammates, each with a name, one role and its own Mattermost bot, work in your threads. You see the Chief of staff assign, the PM question the Product engineer, and the team converge on evidence from the code. It is not one hidden agent returning a diff.
+**1. It can't go rogue.** Authority lives in GitHub, outside the model. Each builder works under its own GitHub App with fixed permissions and writes only through validated safe outputs. Work starts only from your `agent:ready` label, and only you merge. The coding agents run in GitHub's sandbox, never on your Mac, and a chat message never authorises anything.
 
-**2. It can't go rogue.** Authority lives in GitHub, outside the model. Each builder works under its own GitHub App with fixed permissions and writes only through validated safe outputs. Work starts only from your `agent:ready` label, and only you merge. The coding agents run in GitHub's sandbox, never on your Mac, and a chat message never authorises anything.
+**2. A team you can watch.** Thirty-one teammates, each with a name, one role and its own Mattermost bot, work in your threads. You see the Chief of staff assign, the PM question the Product engineer, and the team converge on evidence from the code. It is not one hidden agent returning a diff.
 
 **3. It checks itself.** The builder and the reviewer use different harnesses on different model families: in the reference setup, `pi` on GLM builds and Codex on Qwen reviews. The Reviewer checks every acceptance criterion against the exact head and cannot approve. Each pull request carries an evidence table, and code, not a model, holds back a review that lacks it.
 
@@ -51,15 +51,17 @@ No single piece below is new. The combination is the point.
 
 ## Deftfolk vs other tools
 
-| | Coding agent you drive (Claude Code, Codex, OpenCode) | Chat-bot team products (for example Grok Team Bots) | Issue-to-PR agents (for example GitHub Copilot's coding agent) | Deftfolk |
-|---|---|---|---|---|
-| **Shape** | One agent, one session, you steer | Named bots in a hosted chat | One agent turns an assigned issue into a pull request | A team that scopes, specs, builds and reviews |
-| **Who decides what to build** | You, turn by turn | You and the bots, in chat | You write the issue | The team works it out with you; you approve the spec |
-| **Who reviews** | You | You | You, plus optional automated review | A different harness on a different model family, then you |
-| **Authority** | Usually your own credentials on your machine | The product's permissions | GitHub permissions, hosted by GitHub | Per-agent GitHub Apps, safe outputs, your label and your merge |
-| **When you're away** | Stops when the session ends | Depends on the product | Works the assigned issue in the background | Durable workflows retry, recover and wait for you |
-| **Hosting and models** | Local or vendor cloud; vendor or chosen models | Hosted | Hosted | Self-hosted, any OpenAI-compatible model |
-| **Where it is better than Deftfolk** | Faster for one task you watch; no setup | Hosted, no setup, general-purpose | Built into GitHub; almost no setup | Not for a single quick change you want now |
+| | Coding agent you drive (Claude Code, Codex, OpenCode) | Chat-bot team products (for example Grok Team Bots) | Issue-to-PR agents (for example GitHub Copilot's coding agent) | Desktop agent workspaces (for example OpenBot) | Deftfolk |
+|---|---|---|---|---|---|
+| **Shape** | One agent, one session, you steer | Named bots in a hosted chat | One agent turns an assigned issue into a pull request | Your agent CLIs (Codex, Claude Code, Gemini, Hermes and others) share channels in a desktop app | A team that scopes, specs, builds and reviews |
+| **Who decides what to build** | You, turn by turn | You and the bots, in chat | You write the issue | You, in chat; agents also follow up on plans unprompted | The team works it out with you; you approve the spec |
+| **Who reviews** | You | You | You, plus optional automated review | You | A different harness on a different model family, then you |
+| **Authority** | Usually your own credentials on your machine | The product's permissions | GitHub permissions, hosted by GitHub | Your user account on your computer; full access by default, narrower per agent if you choose | Per-agent GitHub Apps, safe outputs, your label and your merge |
+| **When you're away** | Stops when the session ends | Depends on the product | Works the assigned issue in the background | Proactive follow-ups and crash-safe message queues; no approval gate | Durable workflows retry, recover and wait for you |
+| **Hosting and models** | Local or vendor cloud; vendor or chosen models | Hosted | Hosted | Local desktop app or self-hosted server; each agent's own provider, or a local or OpenAI-compatible model | Self-hosted, any OpenAI-compatible model |
+| **Where it is better than Deftfolk** | Faster for one task you watch; no setup | Hosted, no setup, general-purpose | Built into GitHub; almost no setup | A polished app for Mac, Windows, Linux and phones, quick to install, any agent, and more than code (browser, meetings, computer use) | Not for a single quick change you want now |
+
+**Closest in spirit: OpenBot.** [OpenBot](https://github.com/openbot-hub/openbot) also runs a team of agents on your computer, in shared channels with task owners and delegation, and can host Hermes Agent. The difference is where authority and checking live. In OpenBot, agents work with your user account and full access by default, and its own README calls that "an explicit current product decision, not a security boundary"; you review what they do. In Deftfolk, agents never act as you: each builder holds its own GitHub App, nothing is built without your `agent:ready` label, a different model family reviews every criterion, only you merge, and Temporal carries the work through restarts and upgrades. Choose OpenBot for a general desktop workspace across many agents and personal tasks; choose Deftfolk to delegate software delivery across repositories without handing over your account.
 
 Deftfolk does not replace your coding agent. It is the team around one, and it takes real setup: a Mac, a GitHub organization, one GitHub App per agent and a model endpoint. If you are happy with hosted models and agents that act as you, hosted tools are less work. Deftfolk builds on [Hermes Agent](https://github.com/NousResearch/hermes-agent), [GitHub Agentic Workflows](https://github.com/github/gh-aw), Temporal, Mattermost, SearXNG, Podman and restic. A longer comparison is in the [landscape](docs/landscape.md).
 

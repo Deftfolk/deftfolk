@@ -120,6 +120,31 @@ class Rendering(unittest.TestCase):
         self.assertEqual(yaml.safe_load(self.c.to_yaml({"a": {"b": [1, {"c": "on"}], "d": {}}, "e": []})),
                          {"a": {"b": [1, {"c": "on"}], "d": {}}, "e": []}, "strings stay strings")
 
+    def test_the_pms_chat_reads_github_and_only_its_board_runs_and_jobs_write(self):
+        # D-166, live 2026-12-25: the PM's chat, woken by a mention, wrote the same spec as the card's board run
+        # (sandbox #65 and #66). Hermes gives board runs the `cli` toolsets, so only the chat loses GitHub writes.
+        ctx = self.c.load_inputs()
+        doc = {}
+        for key, value in self.c.profile_settings("pm", ctx["pack"]["profiles"]["pm"], ctx)[0]:
+            self.c.set_path(doc, key, self.c.cli_value(value))
+        chat, cli, cron = (doc["platform_toolsets"][k] for k in ("mattermost", "cli", "cron"))
+        self.assertIn("mcp-github-read", chat)
+        self.assertNotIn("mcp-github", chat)
+        self.assertIn("mcp-github", cli)
+        self.assertIn("mcp-github", cron)
+        full, read = doc["mcp_servers"]["github"], doc["mcp_servers"]["github-read"]
+        self.assertIn("issue_write", full["tools"]["include"])
+        self.assertEqual(read["args"], ["stdio", "--read-only"])
+        self.assertFalse(set(read["tools"]["include"]) & self.c.GITHUB_WRITE_TOOLS)
+        self.assertIn("issue_read", read["tools"]["include"])
+        self.assertEqual(read["env"], full["env"], "the same App, no new credential")
+        # The Chief of staff comments and starts the Engineer from chat by design: its chat keeps the full server.
+        chief = {}
+        for key, value in self.c.profile_settings("chief-of-staff", ctx["pack"]["profiles"]["chief-of-staff"], ctx)[0]:
+            self.c.set_path(chief, key, self.c.cli_value(value))
+        self.assertIn("mcp-github", chief["platform_toolsets"]["mattermost"])
+        self.assertNotIn("github-read", chief["mcp_servers"])
+
     def test_rendering_is_deterministic(self):
         self.assertEqual(self.rendered(), self.rendered())
         first = self.c.kube_objects(self.rendered())

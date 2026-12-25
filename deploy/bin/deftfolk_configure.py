@@ -220,7 +220,7 @@ def profile_settings(name, spec, ctx):
     # (only the low-trust researcher holds web and delegation).
     out.append(("agent.disabled_toolsets", json.dumps([t for t in pack["disabled_toolsets"] if t not in spec["toolsets"]])))
     out.append(("platform_toolsets.cli", json.dumps(spec["toolsets"])))
-    out.append(("platform_toolsets.mattermost", json.dumps(spec["toolsets"])))
+    out.append(("platform_toolsets.mattermost", json.dumps(chat_toolsets(spec))))
     # Audit A4: scheduled jobs never read memory, so a note planted in a chat cannot steer an unattended run.
     out.append(("platform_toolsets.cron", json.dumps(cron_toolsets(spec["toolsets"]))))
     out.append(("skills.creation_nudge_interval", "0"))
@@ -231,7 +231,10 @@ def profile_settings(name, spec, ctx):
         out.append((key, val if isinstance(val, str) else json.dumps(val)))  # strings as is, not JSON-quoted
     server = github_server(spec, readonly)
     # D-116: the Researcher gets no GitHub server at all
-    out.append(("mcp_servers", json.dumps({"github": server} if server else {})))
+    servers = {"github": server} if server else {}
+    if server and spec.get("chat_github") == "read-only":
+        servers["github-read"] = chat_github_server(server)
+    out.append(("mcp_servers", json.dumps(servers)))
     var = name.upper().replace("-", "_")
     lines = {"DEFTFOLK_MODEL_API_KEY": ctx["endpoint"]["DEFTFOLK_MODEL_API_KEY"]}
     if mm.get(f"MM_TOKEN_{var}"):
@@ -569,6 +572,26 @@ def check_jobs():
     """`deftfolk heartbeat`: say which expected jobs are paused (after a restore, or by hand). Warns, never fails."""
     for line in paused_jobs():
         print(f"deftfolk: warning: {line}", file=sys.stderr)
+
+
+GITHUB_WRITE_TOOLS = {"issue_write", "add_issue_comment", "actions_run_trigger", "create_pull_request", "update_pull_request",
+                      "merge_pull_request", "create_or_update_file", "push_files", "create_branch", "delete_file",
+                      "sub_issue_write", "assign_copilot_to_issue", "pull_request_review_write", "add_comment_to_pending_review"}
+
+
+def chat_toolsets(spec):
+    """D-166: a profile whose chat may only read GitHub (`chat_github: read-only`) gets the read-only server in
+    Mattermost instead of its own; its board runs (Hermes's `cli` toolsets) and scheduled jobs keep the full server.
+    A woken chat then cannot do a card's work a second time (live: two spec issues for one card)."""
+    if spec.get("chat_github") != "read-only":
+        return spec["toolsets"]
+    return ["mcp-github-read" if t == "mcp-github" else t for t in spec["toolsets"]]
+
+
+def chat_github_server(server):
+    """The same App, with the server's own read-only mode and the write tools left out of its allowlist."""
+    return {**server, "args": ["stdio", "--read-only"],
+            "tools": {"include": [t for t in server["tools"]["include"] if t not in GITHUB_WRITE_TOOLS]}}
 
 
 def cron_toolsets(toolsets):
