@@ -212,10 +212,10 @@ def configure_hermes():
             hermes(*h, "display.platforms.mattermost.tool_progress", "off")
             hermes(*h, "display.platforms.mattermost.interim_assistant_messages", "false")
             channel = home_channel(name, spec, mm)
-            lines.update({"MATTERMOST_URL": "http://127.0.0.1:8065", "MATTERMOST_TOKEN": mm[f"MM_TOKEN_{var}"],
-                          "MATTERMOST_ALLOWED_USERS": mm["MM_OWNER_ID"], "MATTERMOST_REQUIRE_MENTION": "true",
-                          "MATTERMOST_REPLY_MODE": "thread", "MATTERMOST_ALLOW_BOTS": "none",
-                          "MATTERMOST_HOME_CHANNEL": channel})
+            peer = peer_chat()
+            lines.update(mattermost_env(mm[f"MM_TOKEN_{var}"], mm["MM_OWNER_ID"], channel, peer))
+            # D-155: the loop guard always on; with teammate conversation, one challenge-response round
+            hermes(*h, "gateway.bot_loop_guard", json.dumps(LOOP_GUARD))
         lines.update(spec.get("env", {}))  # non-secret settings such as SEARXNG_URL
         if extract is not None:
             lines.update(extract[1])  # D-145: the extraction URL and the selected backend's key, this profile only
@@ -434,6 +434,25 @@ def api(method, path, body=None, token=None, port=None):
             return resp.status, resp.headers, json.loads(resp.read() or b"null")
     except urllib.error.HTTPError as exc:
         return exc.code, exc.headers, json.loads(exc.read() or b"null")
+
+
+# D-155: teammate conversation between bot personas (Deftfolk/skills docs/mattermost.md, "Conversation and assignment
+# are separate paths"). Hermes admits a sender only when Mattermost's account record says it is a bot, only on an explicit
+# mention, and its loop guard ends the exchange: a question, an answer, a challenge and a reply after the last human post.
+LOOP_GUARD = {"enabled": True, "max_hops": 4, "bot_replies_expect_reply": True}
+
+
+def peer_chat():
+    """DEFTFOLK_PEER_CHAT=1 in config.env lets bot personas answer each other's mentions; off by default."""
+    return os.environ.get("DEFTFOLK_PEER_CHAT", "").strip() == "1"
+
+
+def mattermost_env(token, owner_id, channel, peer):
+    """A bot profile's Mattermost settings. The owner allowlist, required mentions and thread replies always hold;
+    bot senders are admitted on mention only with teammate conversation on, and never for every post (no `all`)."""
+    return {"MATTERMOST_URL": "http://127.0.0.1:8065", "MATTERMOST_TOKEN": token, "MATTERMOST_ALLOWED_USERS": owner_id,
+            "MATTERMOST_REQUIRE_MENTION": "true", "MATTERMOST_REPLY_MODE": "thread",
+            "MATTERMOST_ALLOW_BOTS": "mentions" if peer else "none", "MATTERMOST_HOME_CHANNEL": channel}
 
 
 def configure_mattermost():

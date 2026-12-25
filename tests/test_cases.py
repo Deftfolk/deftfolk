@@ -8,6 +8,7 @@ tests assert actors, audience, stages, receipts and outcomes, not wording.
 """
 import asyncio
 import json
+import re
 import sys
 import unittest
 from pathlib import Path
@@ -353,6 +354,14 @@ class Field(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c for c in self.board.tasks], [f"k-{ROOT_POST}"])
         self.assertIn("Request: " + REQUEST, self.board.tasks[f"k-{ROOT_POST}"]["body"], "the owner's words, verbatim")
         self.assertEqual(self.board.tasks[f"k-{ROOT_POST}"]["status"], "blocked", "parked: no worker is spawned on it")
+
+    async def test_case_turns_never_wake_a_bot_by_mention(self):  # D-155: assignment and conversation stay separate
+        self.chat.owner_posts(REQUEST)
+        await self.office()
+        await self.run_case(rounds=6)
+        asks = [p["text"] for p in self.chat.thread if "Ask:" in p["text"]]
+        self.assertTrue(asks)
+        self.assertTrue(all("@\u200b" in t and not re.search(r"@[a-z]", t) for t in asks), "mentions are broken in relay text")
 
     async def test_switched_off_nothing_happens(self):
         case_card(self.board)
