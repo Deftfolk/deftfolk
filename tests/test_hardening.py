@@ -1120,7 +1120,10 @@ class Authority(unittest.TestCase):
             self.assertIsNone(p["github_app"], name)
             self.assertFalse(set(p["toolsets"]) & {"kanban", "memory", "terminal", "file", "code_execution", "cronjob",
                                                    "web", "search", "browser", "delegation"}, name)
-            self.assertLessEqual(set(p["github_tools"]), {"get_file_contents"}, name)
+            # D-167: only a persona whose specification skill needs a project's issue history reads issues, read-only
+            reads = {"get_file_contents"} | ({"issue_read", "list_issues", "search_issues", "pull_request_read",
+                                              "list_pull_requests"} if name == "upstream-maintainer" else set())
+            self.assertEqual(set(p["github_tools"]), reads if p.get("github_token") else set(), name)
 
     def test_low_trust_profiles_hold_no_writes(self):  # D-116, D-121, D-123: Researcher and Marketing write nothing
         profiles = json.loads((CREW / "hermes/profiles.json").read_text())["profiles"]

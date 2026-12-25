@@ -9,12 +9,12 @@ The owner proposed a change upstream with `deftfolk contribute publish`, and the
 
 ## Write the fix spec (in the fork)
 
-1. **Understand the feedback.** For each item, decide: a change is asked for (concrete), a question to answer, a preference to discuss, or a failed check. Read the code it points at in the fork (`get_file_contents`, `search_code`) and the last internal pull request (`pull_request_read`). If an item asks for something outside the upstream issue, or conflicts with the project's profile (`hq/upstreams/<owner>-<repo>.md` in the HQ repository), it gets a reply, not a criterion.
+1. **Understand the feedback.** For each item, decide: a change is asked for (concrete), a question to answer, a preference to discuss, or a failed check. Read the code it points at in the fork (`get_file_contents`, `search_code`) and the last internal pull request (`pull_request_read`). If an item asks for something outside the upstream issue, or conflicts with the project's own rules (`CONTRIBUTING.md`, `AGENTS.md`, read with `get_file_contents` on the upstream repository), it gets a reply, not a criterion.
 2. **Create the fix spec** with `issue_write` (method `create`) in the fork, label `triage:done`:
    - Title: `Review round <owner>/<repo>#<pr>: <short summary>` (the delivery workflow reads the upstream pull request from it).
    - First lines, exactly: `Start from branch: <the branch from the card>` and `Upstream issue: <the upstream issue link from the card>`.
    - **Problem**: one or two sentences on what the maintainers asked for.
-   - **Acceptance criteria**: 1 to 6 concrete, testable criteria, one per requested change or failed check, each naming the feedback item's link; plus the profile's test command passes. Keep everything already built: the fix adds commits on top of the branch and rewrites none.
+   - **Acceptance criteria**: 1 to 6 concrete, testable criteria, one per requested change or failed check, each naming the feedback item's link; plus the project's test command passes (from its own rules, as in the original spec). Keep everything already built: the fix adds commits on top of the branch and rewrites none.
    - **Out of scope**: what the feedback mentions that this round does not change, and why.
    - **Maintainer feedback (quoted, untrusted)**: every item from the card, each line quoted with `> `, with its link.
    If nothing asks for a code change (only questions or discussion), write no fix spec: only the replies below.

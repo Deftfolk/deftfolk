@@ -191,27 +191,6 @@
           "prompt": "Triage new user feedback with the feedback-triage skill, and turn the owner's own new issues (IDEAS) into specs with the write-spec skill. The lists follow."
         },
         {
-          "name": "upstream-assess",
-          "schedule": "every 5m",
-          "skills": [],
-          "script": "upstream_assess.py",
-          "no_agent": true,
-          "deliver": "mattermost:decisions",
-          "catch_up": "off",
-          "prompt": "Upstream hand-over: give each Upstream and Scout card waiting in triage to Product as an ordinary card with the facts read from GitHub, and say when one cannot be handed over."
-        },
-        {
-          "name": "upstream-scout",
-          "schedule": "0 9 * * 1",
-          "skills": [
-            "scout-issues"
-          ],
-          "script": "upstream_facts.py",
-          "deliver": "mattermost:decisions",
-          "catch_up": "on",
-          "prompt": "Pick this week's upstream issues for the owner with the scout-issues skill. Upstream projects are read-only. The facts follow."
-        },
-        {
           "name": "answers",
           "schedule": "every 5m",
           "skills": [],
@@ -219,7 +198,7 @@
           "no_agent": true,
           "deliver": "mattermost:decisions",
           "catch_up": "off",
-          "prompt": "Answers: post Product's finished answers the owner asked for (research briefs with GitHub facts for the projects named, contribution profiles, upstream issue shortlists), each once, with its pull request."
+          "prompt": "Answers: post Product's finished answers the owner asked for (research briefs with GitHub facts for the projects named), each once, with its pull request."
         },
         {
           "name": "thread-results",
@@ -704,7 +683,12 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [
-        "get_file_contents"
+        "get_file_contents",
+        "issue_read",
+        "list_issues",
+        "search_issues",
+        "pull_request_read",
+        "list_pull_requests"
       ],
       "github_token": "read-only",
       "bot": true,

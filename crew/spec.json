@@ -2,7 +2,8 @@
   "repo": "Deftfolk/skills",
   "commit": "37500082e3a1e9f628757a401c99180a2bd5c5c9",
   "journeys": {
-    "field": "test_cases.py"
+    "field": "test_cases.py",
+    "upstream": "test_upstream_journey.py"
   },
   "local_skills": [
     "chief-of-staff/conversation",
@@ -11,7 +12,6 @@
     "marketing/announce",
     "marketing/launch-plan",
     "marketing/positioning",
-    "pm/assess-upstream",
     "pm/brainstorming",
     "pm/design-discovery",
     "pm/explain-change",
@@ -19,7 +19,6 @@
     "pm/repo-practices",
     "pm/research",
     "pm/review-to-fix-spec",
-    "pm/scout-issues",
     "pm/set-direction",
     "pm/weekly-review",
     "pm/write-spec",
@@ -48,7 +47,7 @@
       "sales": "not-built",
       "strategy": "not-built",
       "technology": "not-built",
-      "upstream": "not-built"
+      "upstream": "partial"
     },
     "personas": {
       "ai-evaluator": "absent",

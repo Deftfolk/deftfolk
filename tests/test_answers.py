@@ -1,8 +1,8 @@
 """D-145: a research question asked in chat gets an answer in #decisions; upstream candidates are a shortlist the owner
 chooses from; Product never starts an assessment by itself; page extraction is the owner's choice.
 
-The answer job's reads are faked at pm_facts.read / gh_list and upstream_facts.project, so its own selection, waiting,
-formatting and bookkeeping run."""
+The answer job's reads are faked at pm_facts.read / gh_list, so its own selection, waiting, formatting and bookkeeping
+run. D-167: no scored project facts are added to an answer; judging a project is a persona's work."""
 import importlib.util
 import io
 import json
@@ -22,8 +22,6 @@ sys.path.insert(0, str(CREW / "scripts/pm"))
 sys.path.insert(0, str(CREW / "scripts/common"))
 import pm_facts as pf  # noqa: E402
 import answers as ra  # noqa: E402
-import upstream_assess as ua  # noqa: E402
-import upstream_facts as uf  # noqa: E402
 
 spec = importlib.util.spec_from_file_location("deftfolk_configure", ROOT / "deploy/bin/deftfolk_configure.py")
 configure = importlib.util.module_from_spec(spec)
@@ -38,15 +36,7 @@ ANSWER = ("Brief passed. Start with: kubernetes-sigs/agent-sandbox, it fits your
           "2. ai-openshell/openshell: you already run it; guide read\n"
           "Candidates: kubernetes-sigs/agent-sandbox, ai-openshell/openshell, not a repo, ../x\n"
           "Ping @channel now\n"
-          "Your next step: choose one and ask the Chief of staff \"should I contribute to <owner/repo>?\"")
-FACTS = ["project license=Apache-2.0 archived=no pushed=2026-12-23 open_prs=40",
-         "files contributing=CONTRIBUTING.md agents=none dco=none cla=none code_of_conduct=code-of-conduct.md pr_template=none",
-         "outsiders window=90d sampled_prs=200 outsider_prs=133 merged=72 closed_unmerged=61 merge_rate=54% reviewed=90 "
-         "median_first_review_h=13",
-         "candidates read=60 ranked=33 not_landable=assigned:4",
-         'issue=12 score=40 why=good_first+15,help_wanted+20,small+10,comments+3 created=2026-11-01 reactions=0 comments=3 '
-         'size=small risk=none title="Add docs"',
-         'issue=14 score=20 why=help_wanted+20 created=2026-11-02 reactions=0 comments=0 size=unknown risk=none title="X"']
+          "Your next step: choose one and tell the Chief of staff \"contribute to <owner/repo>\"")
 
 
 def card(cid, title, assignee="pm", status="done", done_ago=600, result=""):
@@ -63,7 +53,7 @@ class Board:
     """A fake `hermes kanban list|show --json` and pull request list; counts the GitHub reads."""
 
     def __init__(self, cards, prs=(PR,), shown=None, fail_board=False):
-        self.cards, self.prs, self.shown, self.fail_board, self.project_calls = cards, list(prs), shown or {}, fail_board, []
+        self.cards, self.prs, self.shown, self.fail_board = cards, list(prs), shown or {}, fail_board
 
     def read(self, args, what, raw=False):
         if args[:4] == ["hermes", "kanban", "list", "--json"]:
@@ -78,15 +68,11 @@ class Board:
         assert path.startswith(f"repos/{HQ}/pulls?state=all"), path
         return self.prs
 
-    def project(self, repo, now):
-        self.project_calls.append(repo)
-        return FACTS
-
 
 def run(board, home, repos=HQ):
     with mock.patch.dict(os.environ, {"HERMES_HOME": home, "DEFTFOLK_REPOS": repos}), \
             mock.patch.object(pf, "read", board.read), mock.patch.object(pf, "gh_list", board.gh_list), \
-            mock.patch.object(uf, "project", board.project), redirect_stdout(io.StringIO()) as out:
+            redirect_stdout(io.StringIO()) as out:
         ra.main(now=NOW)
     return out.getvalue()
 
@@ -102,7 +88,7 @@ class AnswerJob(unittest.TestCase):
             self.assertEqual(json.loads(Path(home, ra.STATE).read_text()), ["t_v1"])
             self.assertEqual(run(Board([RESEARCH, REVIEW]), home), "", "an old review is never news")
 
-    def test_answer_has_the_reply_the_brief_link_and_github_facts_once(self):
+    def test_answer_has_the_reply_and_the_brief_link_once(self):
         with tempfile.TemporaryDirectory() as home:
             seed(home)
             board = Board([RESEARCH, REVIEW])
@@ -112,12 +98,7 @@ class AnswerJob(unittest.TestCase):
             self.assertIn(f"The brief: https://github.com/{HQ}/pull/112 (open)", out)
             self.assertIn("@\u200bchannel", out, "a mention in model text cannot ping the channel")
             self.assertNotIn("@channel", out)
-            self.assertEqual(board.project_calls, ["kubernetes-sigs/agent-sandbox", "ai-openshell/openshell"],
-                             "only exact owner/repo names from the Candidates line are read")
-            self.assertIn("- kubernetes-sigs/agent-sandbox: license Apache-2.0, last push 2026-12-23; contributing guide "
-                          "CONTRIBUTING.md; no DCO or CLA file; outsider pull requests in 90 days: 72 merged of 133 decided "
-                          "(54%), median first maintainer review 13 h; landable open issues 33 (of the top 2, 1 labelled "
-                          "good first issue)", out)
+            self.assertNotIn("outsider pull requests", out, "D-167: no scored facts")
             self.assertEqual(run(Board([RESEARCH, REVIEW]), home), "", "each answer is posted once")
 
     def test_waits_for_the_brief_pull_request_then_posts_without_it(self):
@@ -148,14 +129,6 @@ class AnswerJob(unittest.TestCase):
             self.assertEqual(run(Board([], fail_board=True), home), "")
             self.assertEqual(json.loads(Path(home, ra.STATE).read_text()), [])
 
-    def test_github_facts_failure_is_named_not_hidden(self):
-        with tempfile.TemporaryDirectory() as home:
-            seed(home)
-            board = Board([RESEARCH, REVIEW])
-            board.project = lambda repo, now: (_ for _ in ()).throw(RuntimeError("GitHub GraphQL read failed: timeout"))
-            out = run(board, home)
-            self.assertIn("- kubernetes-sigs/agent-sandbox: GitHub facts unavailable (GitHub GraphQL read failed: timeout)", out)
-
     def test_only_finished_recent_review_cards_of_product(self):
         with tempfile.TemporaryDirectory() as home:
             seed(home)
@@ -168,12 +141,6 @@ class AnswerJob(unittest.TestCase):
             board = Board([RESEARCH, REVIEW], fail_board=True)
             self.assertEqual(run(board, home, repos=""), "")
             self.assertFalse(Path(home, ra.STATE).exists())
-
-    def test_candidates_are_exact_names_at_most_five(self):
-        self.assertEqual(ra.candidates("Candidates: a/b, `c/d`, https://github.com/e/f, a/b, x, ../y, g/h.git"),
-                         ["a/b", "c/d", "e/f"])
-        self.assertEqual(len(ra.candidates("Candidates: " + ", ".join(f"o/r{i}" for i in range(9)))), ra.MAX_CANDIDATES)
-        self.assertEqual(ra.candidates("no line here"), [])
 
     def test_long_answers_are_capped(self):
         text = ra.clean("\n".join(["x" * 200] * 50))
@@ -198,17 +165,6 @@ class Wiring(unittest.TestCase):
         for phrase in ("never guess whether something was deployed", "I could not check X"):
             self.assertIn(phrase, self.chief)
 
-    def test_answers_name_a_renamed_project_and_never_print_n_a_hours(self):
-        lines = ["project renamed_to=neworg/new license=Apache-2.0 archived=no pushed=2026-12-24 open_prs=3",
-                 "files contributing=CONTRIBUTING.md agents=none dco=DCO cla=none code_of_conduct=none pr_template=none",
-                 "outsiders window=90d sampled_prs=0 outsider_prs=0 merged=0 closed_unmerged=0 merge_rate=n/a reviewed=0 median_first_review_h=n/a",
-                 "candidates read=0 ranked=0 not_landable=none"]
-        with mock.patch.object(ra.uf, "project", return_value=lines):
-            line = ra.facts_line("old/name", NOW)
-        self.assertIn("(now neworg/new; GitHub redirects the old name)", line)
-        self.assertIn("DCO file DCO", line)
-        self.assertNotIn("n/a h", line)
-
     def test_answer_job_is_script_only_and_goes_to_decisions(self):
         job = next(j for j in self.pm["jobs"] if j["name"] == "answers")
         self.assertEqual((job["script"], job.get("no_agent"), job["deliver"], job["skills"]),
@@ -216,14 +172,13 @@ class Wiring(unittest.TestCase):
 
     def test_product_writes_the_answer_into_the_result(self):
         for need in ("`result` set to the **whole answer**", "`Candidates: <owner/repo>, <owner/repo>, …`", "#decisions",
-                     "`Start with: <owner/repo>`", "should I contribute to <owner/repo>?"):
+                     "`Start with: <owner/repo>`", "contribute to <owner/repo>\"; the Open-source Maintainer then assesses it"):
             self.assertIn(need, self.skill)
 
     def test_product_never_starts_an_assessment_from_a_shortlist(self):  # live t_8cfbc712
-        self.assertIn("**Never open an `Upstream:`, `Scout:` or `Spec:` card, or any other card, for a project on a shortlist**",
-                      self.skill)
-        self.assertIn("never an `Upstream:` card", self.skill.split("## Check before you hand off")[1])
-        self.assertIn("only that opens an `Upstream:` card; nobody picks for them", self.chief)
+        self.assertIn("**Never open a card, or ask the Open-source Maintainer, for a project on a shortlist**", self.skill)
+        self.assertIn("nothing for a project on a shortlist", self.skill.split("## Check before you hand off")[1])
+        self.assertIn("the owner then names one, which goes to the Open-source Maintainer as in step 4a", self.chief)
 
     def test_which_project_questions_are_shortlists_with_owner_context(self):
         self.assertIn("| `Research: upstream candidates for <topic>` | `pm` | `research` |", self.chief)
@@ -315,177 +270,6 @@ class PageExtraction(unittest.TestCase):
             self.assertIn(need, guide)
 
 
-class FakeCli:
-    """`hermes kanban` as the hand-over sees it: list, show, create (idempotent by key), comment, unblock, archive."""
-
-    def __init__(self, cards, fail_board=False):
-        self.cards = {c["id"]: {"comments": [], **c} for c in cards}
-        self.keys, self.writes, self.fail_board, self.n = {}, [], fail_board, 0
-
-    def read(self, args, what, raw=False):
-        verb = args[2]
-        if verb == "list":
-            if self.fail_board:
-                raise RuntimeError("board read failed: down")
-            return [{k: v for k, v in c.items() if k != "comments"} for c in self.cards.values() if c["status"] != "archived"]
-        if verb == "show":
-            c = self.cards[args[4]]
-            return {"task": {k: v for k, v in c.items() if k != "comments"}, "comments": c["comments"]}
-        self.writes.append(tuple(args[2:]))
-        if verb == "create":
-            key = args[args.index("--idempotency-key") + 1]
-            if key not in self.keys:
-                self.n += 1
-                cid = f"t_new{self.n}"
-                self.cards[cid] = {"id": cid, "title": args[3], "assignee": args[args.index("--assignee") + 1],
-                                   "skills": [args[args.index("--skill") + 1]], "status": "blocked", "comments": []}
-                self.keys[key] = cid
-            out = json.dumps(self.cards[self.keys[key]] | {"comments": None})
-        elif verb == "comment":
-            self.cards[args[-2]]["comments"].append({"body": args[-1]})
-            out = "Comment added"
-        elif verb == "unblock":
-            self.cards[args[3]]["status"] = "ready"
-            out = "Unblocked"
-        elif verb == "archive":
-            self.cards[args[3]]["status"] = "archived"
-            out = "Archived"
-        else:
-            raise AssertionError(args)
-        return mock.Mock(returncode=0, stdout=out, stderr="")
-
-
-UP_CARD = {"id": "t_tri", "title": "Upstream: kubernetes-sigs/agent-sandbox", "assignee": "pm", "status": "triage",
-           "body": "Owner's words: \"should I contribute to kubernetes-sigs/agent-sandbox?\""}
-
-
-def hand(cli, home, project=lambda repo, now: FACTS, scout=None):
-    with mock.patch.dict(os.environ, {"HERMES_HOME": home}), mock.patch.object(pf, "read", cli.read), \
-            mock.patch.object(uf, "project", project), mock.patch.object(uf, "scout", scout or (lambda now: print("SCOUT 1 watched hq=Org/hq"))), \
-            redirect_stdout(io.StringIO()) as out:
-        ua.main(now=NOW)
-    return out.getvalue()
-
-
-class HandOver(unittest.TestCase):  # D-145: triage cards cannot be completed, so the job hands them over with facts
-    def test_triage_card_becomes_a_ready_card_with_one_facts_comment(self):
-        with tempfile.TemporaryDirectory() as home:
-            cli = FakeCli([UP_CARD])
-            self.assertEqual(hand(cli, home), "")
-            new = cli.cards["t_new1"]
-            self.assertEqual((new["title"], new["assignee"], new["skills"], new["status"]),
-                             (UP_CARD["title"], "pm", ["assess-upstream"], "ready"), "same title: the outbox path comes from it")
-            self.assertEqual(len(new["comments"]), 1)
-            self.assertTrue(new["comments"][0]["body"].startswith(ua.FACTS_MARK))
-            self.assertIn("UPSTREAM kubernetes-sigs/agent-sandbox card=t_tri profile=hq/upstreams/kubernetes-sigs-agent-sandbox.md",
-                          new["comments"][0]["body"])
-            self.assertIn(FACTS[0], new["comments"][0]["body"])
-            self.assertEqual(cli.cards["t_tri"]["status"], "archived")
-            self.assertIn("--initial-status", cli.writes[0])
-            self.assertEqual([w[0] for w in cli.writes], ["create", "comment", "unblock", "comment", "archive"])
-            self.assertEqual(hand(cli, home), "")
-            self.assertEqual(len(cli.writes), 5, "nothing left to do on the next run")
-
-    def test_a_run_cut_short_is_finished_without_a_second_comment(self):
-        with tempfile.TemporaryDirectory() as home:
-            cli = FakeCli([UP_CARD])
-            real = cli.read
-
-            def stop_at_unblock(args, what, raw=False):
-                if args[2] == "unblock":
-                    raise RuntimeError("board write failed (unblock): locked")
-                return real(args, what, raw)
-            cli.read = stop_at_unblock
-            self.assertIn("the board refused the hand-over", hand(cli, home))
-            self.assertEqual((cli.cards["t_new1"]["status"], cli.cards["t_tri"]["status"]), ("blocked", "triage"))
-            cli.read = real
-            self.assertEqual(hand(cli, home), "")
-            self.assertEqual(len(cli.cards["t_new1"]["comments"]), 1, "never double-comment")
-            self.assertEqual((cli.cards["t_new1"]["status"], cli.cards["t_tri"]["status"]), ("ready", "archived"))
-            self.assertEqual(cli.n, 1, "the idempotency key finds the card made before")
-
-    def test_a_card_already_moved_is_not_commented_or_unblocked_again(self):
-        with tempfile.TemporaryDirectory() as home:
-            cli = FakeCli([UP_CARD])
-            cli.keys["handover-t_tri"] = "t_w"
-            cli.cards["t_w"] = {"id": "t_w", "title": UP_CARD["title"], "assignee": "pm", "status": "running", "comments": []}
-            hand(cli, home)
-            self.assertEqual([w[0] for w in cli.writes], ["create", "comment", "archive"])
-            self.assertEqual(cli.cards["t_w"]["comments"], [])
-
-    def test_a_failed_read_keeps_triage_and_is_told_once(self):
-        with tempfile.TemporaryDirectory() as home:
-            cli = FakeCli([UP_CARD])
-            down = lambda repo, now: (_ for _ in ()).throw(RuntimeError("GitHub GraphQL read failed: timeout"))
-            out = hand(cli, home, project=down)
-            self.assertIn("Card t_tri \"Upstream: kubernetes-sigs/agent-sandbox\" waits in triage: GitHub cannot be read", out)
-            self.assertEqual(cli.writes, [], "never a card without its facts")
-            self.assertEqual(hand(cli, home, project=down), "", "told once")
-            self.assertEqual(hand(cli, home), "")
-            self.assertEqual(cli.cards["t_tri"]["status"], "archived")
-
-    def test_invalid_title_and_board_failure(self):
-        with tempfile.TemporaryDirectory() as home:
-            cli = FakeCli([dict(UP_CARD, title="Upstream: the sandbox one")])
-            self.assertIn("Ask again with the project as owner/repo", hand(cli, home))
-            self.assertEqual(cli.writes, [])
-        with tempfile.TemporaryDirectory() as home:
-            self.assertIn("the board cannot be read", hand(FakeCli([], fail_board=True), home))
-
-    def test_scout_card_goes_to_scout_issues_with_its_facts(self):
-        with tempfile.TemporaryDirectory() as home:
-            cli = FakeCli([dict(UP_CARD, id="t_sc", title="Scout: upstream issues")])
-            hand(cli, home)
-            new = cli.cards["t_new1"]
-            self.assertEqual(new["skills"], ["scout-issues"])
-            self.assertIn("SCOUT card=t_sc\nSCOUT 1 watched hq=Org/hq", new["comments"][0]["body"])
-        with tempfile.TemporaryDirectory() as home:
-            cli = FakeCli([dict(UP_CARD, id="t_sc", title="Scout: upstream issues")])
-            out = hand(cli, home, scout=lambda now: print("SCOUT unavailable: DEFTFOLK_REPOS is not set"))
-            self.assertIn("waits in triage", out)
-            self.assertEqual(cli.writes, [])
-
-    def test_only_these_board_verbs_and_no_model(self):
-        text = (CREW / "scripts/pm/upstream_assess.py").read_text()
-        self.assertEqual(set(re.findall(r'cli\(\["([a-z]+)"', text)), {"create", "comment", "unblock", "archive"})
-        self.assertNotIn('"specify"', text, "specify asks a model to rewrite the title, which names the outbox file")
-
-    def test_product_never_creates_an_upstream_card_itself(self):  # live t_8cfbc712, PRs #109 and #113
-        for skill in (CREW / "skills/pm").glob("*/SKILL.md"):
-            text = skill.read_text()
-            self.assertNotRegex(text, r"kanban_create`?[^.\n]*title `Upstream:", skill.parent.name)
-        assess = (CREW / "skills/pm/assess-upstream/SKILL.md").read_text()
-        self.assertIn("Never create another card to carry a profile", assess)
-        self.assertNotIn("`task_id` set to the block's `card=` id", assess, "the worker completes its own card")
-        scout = (CREW / "skills/pm/scout-issues/SKILL.md").read_text()
-        self.assertIn("Finish your card with `kanban_complete`", scout)
-
-
-class ProfileAndScoutAnswers(unittest.TestCase):
-    def test_finished_profile_and_scout_cards_are_posted_once(self):
-        prof = card("t_p", "Upstream: up/proj", done_ago=300,
-                    result="# Contribution profile: up/proj\n\nRecommendation: contribute\nWelcoming.\n")
-        scout = card("t_s", "Scout: upstream issues", done_ago=300, result="**Upstream issues this week**\n- up/proj#3")
-        pr = dict(PR, title="[draft] Upstream: up/proj", head={"ref": "draft/product/9"}, html_url=f"https://github.com/{HQ}/pull/9")
-        with tempfile.TemporaryDirectory() as home:
-            seed(home)
-            out = run(Board([prof, scout], prs=[pr]), home)
-            self.assertIn("**Contribution profile for up/proj:** contribute. Welcoming.", out)
-            self.assertIn(f"The profile: https://github.com/{HQ}/pull/9 (open).", out)
-            self.assertIn("add the project's section to hq/upstreams.md", out)
-            self.assertIn("**Upstream issues you asked for:**", out)
-            self.assertIn("up/proj#3", out)
-            self.assertEqual(run(Board([prof, scout], prs=[pr]), home), "")
-
-    def test_profile_waits_for_its_pull_request_and_blocked_is_told(self):
-        prof = card("t_p", "Upstream: up/proj", done_ago=300, result="Recommendation: no\nThey forbid AI.")
-        with tempfile.TemporaryDirectory() as home:
-            seed(home)
-            self.assertEqual(run(Board([prof], prs=[]), home), "")
-            blocked = dict(prof, result="Blocked: the facts are missing")
-            self.assertIn("not written. Blocked: the facts are missing", run(Board([blocked], prs=[]), home))
-
-
 class DraftBody(unittest.TestCase):
     """The outbox pull request says what the draft is, what asked for it, what it says, its limits and what merging
     does, built from the path, persona, title and content only; untrusted text cannot ping or inject Markdown."""
@@ -517,15 +301,6 @@ class DraftBody(unittest.TestCase):
                      "Every claim rests on search-result snippets", "It starts no work"):
             self.assertIn(need, body)
         self.assertNotRegex(body, r"\b(D|F|AT)-\d+", "no internal shorthand")
-
-    def test_upstream_profile(self):
-        profile = ("# Contribution profile: up/proj\n\nRecommendation: contribute\nWelcoming and active.\n\n## Project facts\n"
-                   "License: Apache-2.0.\n\n## AI-usage policy\nAllowed with conditions.\n\n## Sign-off\nDCO on every commit.\n")
-        body = self.body("hq/upstreams/up-proj.md", profile, title="Upstream: up/proj", persona="product")
-        for need in ("A contribution profile for a public project", "Recommendation: contribute - Welcoming and active.",
-                     "Project facts: License: Apache-2.0.", "AI-usage policy: Allowed with conditions.", "Sign-off: DCO on every commit.",
-                     "add its section to hq/upstreams.md", "Nothing is written to the upstream project"):
-            self.assertIn(need, body)
 
     def test_untrusted_text_cannot_ping_or_inject(self):
         brief = "## Recommendation\n@channel [click](https://evil.example) `x` " + "y" * 500 + "\n"

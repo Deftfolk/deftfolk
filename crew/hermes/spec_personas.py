@@ -28,6 +28,10 @@ HOME = {"expert-bot": "team", "advisor": "team", "case-worker": "cases"}  # mode
 TITLED = ("advisor", "case-worker")  # D-157: these bots show the specification's title; the D-156 bots keep theirs
 COORDINATORS = ("chief-of-staff", "pm")  # the profiles with a GitHub App; every other bot is low-trust
 READ_REPO = ["get_file_contents"]  # engineering personas read code through the owner's read-only token
+# D-167: a persona whose specification skill takes a project's issue history as input also reads issues and pull
+# requests, read-only (least privilege: issue text is written by strangers)
+READ_ISSUES = ["issue_read", "list_issues", "search_issues", "pull_request_read", "list_pull_requests"]
+ISSUE_READERS = {"df-prepare-upstream"}
 MODEL = {"provider": "custom", "base_url": "{{model_base_url}}", "key_env": "DEFTFOLK_MODEL_API_KEY",
          "default": "{{coordinator_model}}", "context_length": 131072, "extra_body": {"reasoning_effort": "low"},
          "fallback": "{{coordinator_fallback_model}}"}
@@ -53,7 +57,8 @@ def profile(name: str, record: dict) -> dict:
     spec = {"persona": f"crew/personas/{name}/SOUL.md", "model": dict(MODEL),
             "toolsets": ["skills", "todo"] + (["mcp-github"] if engineering else []), "plugins": [],
             "skills_writable": False, "github_app": None}
-    spec["github_tools"] = list(READ_REPO) if engineering else []
+    spec["github_tools"] = (list(READ_REPO) + (list(READ_ISSUES) if ISSUE_READERS & set(record.get("skills", [])) else [])
+                            if engineering else [])
     if engineering:
         spec["github_token"] = "read-only"
     spec["bot"] = MODES[op["mode"]]

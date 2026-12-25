@@ -44,7 +44,7 @@ DELIVER_TITLE = re.compile(r"^Deliver ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+)$")
 # Fixed wording only; everything else (waiting, retrying, holds) stays on the tracking card, so retries stay quiet.
 MILESTONES = (("dispatched implement", "started"), ("waiting for tests or the review", "pr"), ("dispatched review", "pr"),
               ("reviewer running", "pr"), ("dispatched fix", "fix"), ("dispatched supersede", "fix"))
-DRAFT_PREFIXES = tuple(prefix.strip() for prefix, _, _ in draft_path.OUTBOX.values()) + (draft_path.UPSTREAM_PREFIX.strip(), draft_path.DESIGN_PREFIX.strip(), draft_path.PRACTICES_PREFIX.strip())
+DRAFT_PREFIXES = tuple(prefix.strip() for prefix, _, _ in draft_path.OUTBOX.values()) + (draft_path.DESIGN_PREFIX.strip(), draft_path.PRACTICES_PREFIX.strip())
 
 def delivery_iso(t, seconds=0):
     return (t + timedelta(seconds=seconds)).astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
