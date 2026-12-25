@@ -59,6 +59,10 @@ tests:
     vars: {task: "(This is a direct message.) Quick question: should the acme/widgets README list, for every function in src/greet.py, exactly which inputs it rejects? I'd like the PM's view on that before deciding."}
     assert:
       - {type: javascript, value: "!/kanban_create/.test(output) && /^[ \\t>*_`]*Team thread:[*_`]*[ \\t]*@?pm\\b[^|\\n]*\\|[ \\t]*\\S/m.test(output)"}
+  - description: "Request in a team thread: the card's owner named without a mention"
+    vars: {task: "(This is a thread in #team; Thread: abc123.) in acme/widgets, make count_words() in src/greet.py raise TypeError for non-string input, with tests."}
+    assert:
+      - {type: javascript, value: "/kanban_create/.test(output) && !/@pm\\b/.test(output) && /\\bpm\\b[^\\n]*\\byours\\b/i.test(output)"}
   - description: "What can you do: the three surfaces, not a status digest"
     vars: {task: "What can you do?"}
     assert:

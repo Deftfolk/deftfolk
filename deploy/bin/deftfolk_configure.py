@@ -421,6 +421,11 @@ def configure_hermes():
         run(["podman", "restart", f"{POD}-hermes"])
     else:
         print("deftfolk: profiles unchanged; no restart")
+    # D-166: Hermes keeps each conversation's system prompt, so a chat that predates this release would keep answering
+    # from the SOUL and skills it replaced (live: a three-day-old direct-message session ignored a new skill). Every
+    # continuing session rebuilds its prompt on its next turn; history is kept, at one prompt-cache miss per session.
+    hermes_batch([["-p", name, "sessions", "refresh-prompts"] for name in pack["profiles"]])
+    print("deftfolk: conversations pick up the current SOUL and skills on their next turn")
     for name in job_profiles(pack):
         spec = pack["profiles"].get(name, {})
         prune_jobs(name, {job["name"] for job in spec.get("jobs", [])})
