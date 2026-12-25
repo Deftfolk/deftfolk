@@ -94,12 +94,44 @@ class Spec(unittest.TestCase):
                 self.assertTrue((ROOT / "tests" / test).is_file(), f"{journey}: missing acceptance test {test}")
 
 
+    def test_coverage_lists_everything_the_specification_defines(self):
+        """Every journey, persona and integration guide in the specification has a stated status here, so nothing it
+        defines is skipped silently. Statuses change only with the work that changes them."""
+        listing = subprocess.run(["git", "-C", str(SKILLS), "ls-tree", "-r", "--name-only", PIN["commit"]],
+                                 capture_output=True, text=True, check=True).stdout.splitlines()
+        journeys = {Path(p).stem for p in listing if re.fullmatch(r"journeys/[a-z-]+\.md", p)} - {"README", "walkthrough"}
+        guides = {p.split("/")[1] for p in listing if re.fullmatch(r"integrations/[a-z0-9-]+/SKILL\.md", p)}
+        personas = set(json.loads(spec_file("personas.json")))
+        cover = PIN["coverage"]
+        self.assertEqual(set(cover["journeys"]), journeys)
+        self.assertEqual(set(cover["personas"]), personas)
+        self.assertEqual(set(cover["integrations"]), guides)
+
+
 class SpecRules(unittest.TestCase):
     """The rules that need no specification checkout."""
 
     def test_local_skills_only_shrink(self):
         self.assertLessEqual(len(PIN["local_skills"]), LOCAL_AT_PIN, "new persona skills come from Deftfolk/skills")
         self.assertEqual(PIN["local_skills"], sorted(set(PIN["local_skills"])))
+
+    def test_coverage_statuses_are_backed_by_the_runtime(self):
+        """built: a journey with its acceptance test. profile: a Hermes profile in crew/hermes/profiles.json. worker:
+        a gh-aw workflow under crew/workflows. double: a labelled test double, never a live identity."""
+        cover = PIN["coverage"]
+        allowed = {"journeys": {"built", "not-built"}, "personas": {"profile", "worker", "double", "absent"},
+                   "integrations": {"built", "unverified", "not-built"}}
+        for kind, values in cover.items():
+            self.assertLessEqual(set(values.values()), allowed[kind], kind)
+        built = {j for j, s in cover["journeys"].items() if s == "built"}
+        self.assertEqual(built, set(PIN["journeys"]), "a built journey is listed with its acceptance test, and only then")
+        profiles = set(json.loads((ROOT / "crew/hermes/profiles.json").read_text()).get("profiles", {}))
+        workers = {"engineer": "engineer.md", "reviewer": "reviewer.md", "release": "release-growth.md"}
+        for persona, status in cover["personas"].items():
+            if status == "profile":
+                self.assertIn(persona, profiles, persona)
+            if status == "worker":
+                self.assertTrue((ROOT / "crew/workflows" / workers.get(persona, f"{persona}.md")).is_file(), persona)
 
     def test_drift_is_detected(self):  # the check can fail
         f = ROOT / "crew/spec.json"
