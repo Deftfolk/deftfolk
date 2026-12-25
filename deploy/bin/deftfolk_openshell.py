@@ -15,7 +15,7 @@ Deployment state is Ansible's (deploy/ansible, D-138); these commands call it th
 The playbooks never touch pod `deftfolk`. A sandboxed Hermes' container belongs to the crew's pod, so this command
 stops it after `up --agent hermes` and brings it back after `rollback hermes` (as `deftfolk up` keeps it stopped).
 Hermes in a sandbox is EXPERIMENTAL: `up --agent hermes` refuses unless DEFTFOLK_OPENSHELL_HERMES=experimental. Deftfolk's
-SRE agent runs HolmesGPT in sre-core's own gateway (`deftfolk sre`, D-159), not here.
+SRE agent runs HolmesGPT in sre-core's own gateway (`deftfolk sre`, D-164), not here.
 """
 from __future__ import annotations
 

@@ -181,10 +181,10 @@ apply() {  # new mounts need a new pod; mattermost-setup covers new profiles; re
   DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" up && wait_mattermost && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" mattermost-setup \
     && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" configure && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" refresh
 }
-sre_root() {  # D-159: the SRE agent's state root, the pack's namespace.state_root (sre-core installs there)
+sre_root() {  # D-164: the SRE agent's state root, the pack's namespace.state_root (sre-core installs there)
   python3 -c 'import json, os, sys; print(os.path.expanduser(json.load(open(sys.argv[1]))["namespace"]["state_root"]))' \
     "$REPO/deploy/sre-pack/pack.json"; }
-converge_addons() {  # D-138, D-159: the SRE agent (sre-core) and Deftfolk's OpenShell follow the pinned release, only where installed
+converge_addons() {  # D-138, D-164: the SRE agent (sre-core) and Deftfolk's OpenShell follow the pinned release, only where installed
   local cli="$REPO/deploy/bin/deftfolk"
   if [ -d "$(sre_root)/sre/config" ]; then DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" sre up || return 1; fi  # not installed: unchanged
   if grep -q '"sandbox"' "$DEFTFOLK_DIR/openshell/agents.json" 2>/dev/null; then DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" openshell up || return 1; fi
@@ -443,7 +443,7 @@ usage: deftfolk <command>
                      propose reviewed fork work upstream as you, with your own gh login (D-132)
   refresh            re-apply the crew pack to every connected repository (weekly)
   check   OWNER/REPO readiness and conformance report for a repository (changes nothing)
-  sre CMD            the SRE agent on sre-core (docs/SRE.md, D-159; Deftfolk's pack in deploy/sre-pack): plan |
+  sre CMD            the SRE agent on sre-core (docs/SRE.md, D-164; Deftfolk's pack in deploy/sre-pack): plan |
                      up [--skip-eval] | down | uninstall | test | status | ask "Q" | disable | enable |
                      mattermost-setup | eval | actions [status] (every action needs your approval on its card in
                      chat). Once installed, upgrade re-converges it

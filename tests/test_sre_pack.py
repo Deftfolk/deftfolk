@@ -1,4 +1,4 @@
-"""deploy/sre-pack: Deftfolk's pack for the pinned sre-core release (journey: Deftfolk/skills journeys/incident.md; D-159)."""
+"""deploy/sre-pack: Deftfolk's pack for the pinned sre-core release (journey: Deftfolk/skills journeys/incident.md; D-164)."""
 import json
 import os
 import re
@@ -32,7 +32,7 @@ class Pack(unittest.TestCase):
         self.assertIn("{{ env.SRE_MODEL }}", (PACK / "model_list.yaml").read_text())
 
     def test_the_old_in_repo_implementation_is_gone(self):
-        """D-159: Deftfolk carries only its pack; the agent, its deploy, its contract and its eval are sre-core's."""
+        """D-164: Deftfolk carries only its pack; the agent, its deploy, its contract and its eval are sre-core's."""
         for path in ("deploy/sre", "deploy/ansible/roles/sre", "deploy/ansible/actions", "deploy/ansible/sre.yml",
                      "docs/SRE-AUTONOMY.md", "docs/SRE-CONTRACT.md", "deploy/openshell/policies/holmes.yaml"):
             self.assertFalse((ROOT / path).exists(), path)

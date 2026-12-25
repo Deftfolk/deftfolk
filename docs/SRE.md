@@ -1,6 +1,6 @@
 # The SRE agent (on sre-core)
 
-Status: **proposed in D-159** ([decisions.md](decisions.md)); running on the owner's Mac from the pinned release. Journey: Deftfolk/skills `journeys/incident.md` (alert, investigation, proposal, owner approval, action, outcome).
+Status: **proposed in D-164** ([decisions.md](decisions.md)); running on the owner's Mac from the pinned release. Journey: Deftfolk/skills `journeys/incident.md` (alert, investigation, proposal, owner approval, action, outcome).
 
 Deftfolk's SRE agent is [sre-core](https://github.com/Deftfolk/sre-core), the product-agnostic SRE core of the Deftfolk ecosystem. Deftfolk carries only its **pack**; it does not reimplement the agent. sre-core holds HolmesGPT in an OpenShell sandbox, the chat bridge, the host observer, the actuator and its guards, the Temporal flow, the Ansible collection that installs all of it, the eval gate and the shared contract (`CONTRACT.md`). The rules are sre-core's and are never weakened here: the agent investigates read-only and proposes; only the actuator acts, once, after the owner's reaction on its signed card in `#ops`; a deny wins.
 

@@ -1,5 +1,5 @@
 """Deftfolk's Ansible (deploy/ansible, D-138): Deftfolk's own OpenShell playbooks and the pinned Ansible that also runs
-sre-core's collection for `deftfolk sre` (D-159). One deploy path, pinned, no secret on argv or in output, pod `deftfolk`
+sre-core's collection for `deftfolk sre` (D-164). One deploy path, pinned, no secret on argv or in output, pod `deftfolk`
 never touched, volumes always kept, and the default Deftfolk path unchanged without the SRE agent.
 
 The static checks need PyYAML; the syntax checks and the end-to-end converge need ansible-playbook (the pinned one in CI,
@@ -209,7 +209,7 @@ class Wiring(unittest.TestCase):
         src = (ROOT / "deploy" / "bin" / "deftfolk_sre.py").read_text()
         self.assertIn("deftfolk_ansible.ensure()", src)
         self.assertFalse((ANSIBLE / "sre.yml").exists() or (ANSIBLE / "roles" / "sre").exists() or (ANSIBLE / "actions").exists(),
-                         "the SRE agent's deploy is sre-core's collection (D-159)")
+                         "the SRE agent's deploy is sre-core's collection (D-164)")
 
     def test_no_other_caller_runs_ansible(self):
         out = subprocess.run(["git", "grep", "-l", "-e", "ansible-playbook", "-e", "deftfolk_ansible", "--", "deploy", "crew", "Makefile", ".github"],

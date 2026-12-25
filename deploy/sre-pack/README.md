@@ -18,4 +18,4 @@ Install through the collection `deftfolk.sre_core` (image and collection from `s
 key stays with the host actuator; the bridge never holds it.
 
 Not yet in the catalog (next, as plugins): configure, pause/resume a crew cron job, cancel a workflow, converge.
-This pack is the only SRE code in Deftfolk (D-159): `deftfolk sre` verifies, extracts and runs the pinned release ([docs/SRE.md](../../docs/SRE.md)).
+This pack is the only SRE code in Deftfolk (D-164): `deftfolk sre` verifies, extracts and runs the pinned release ([docs/SRE.md](../../docs/SRE.md)).

@@ -54,7 +54,7 @@ class Upgrade(unittest.TestCase):
             (fakes / name).write_text("#!/usr/bin/env bash\n" + body + "\n")
             (fakes / name).chmod(0o755)
         self.log = root / "log"
-        # HOME too: `upgrade` re-converges an installed SRE agent found under ~ (D-159); never the real one here
+        # HOME too: `upgrade` re-converges an installed SRE agent found under ~ (D-164); never the real one here
         (root / "user").mkdir()
         self.env = {**os.environ, "HOME": str(root / "user"), "PATH": f"{fakes}:{os.environ['PATH']}", "DEFTFOLK_DIR": str(self.home),
                     "DEFTFOLK_SOURCE": str(self.src), "LOG": str(self.log), "REAL_PY": sys.executable,

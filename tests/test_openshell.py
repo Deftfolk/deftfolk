@@ -47,7 +47,7 @@ class Pins(unittest.TestCase):
         self.assertRegex(CFG["cli"]["darwin_arm64_sha256"], SHA256)
         self.assertRegex(CFG["cli"]["prover_darwin_arm64_sha256"], SHA256)
         self.assertEqual(CFG["cli"]["version"], "v" + CFG["chart"]["version"])
-        self.assertEqual(set(CFG["agents"]), {"hermes"}, "HolmesGPT runs in sre-core's own gateway (D-159)")
+        self.assertEqual(set(CFG["agents"]), {"hermes"}, "HolmesGPT runs in sre-core's own gateway (D-164)")
         self.assertIn("release-publish", CFG["cosign_identity"]["certificate_identity_regexp"])
 
 

@@ -1,6 +1,6 @@
 # Deftfolk's OpenShell platform (experimental Hermes sandbox)
 
-Deftfolk's own OpenShell gateway, for running Hermes in a sandbox as an experiment (D-134, D-138). Deftfolk's SRE agent does **not** use it: sre-core runs HolmesGPT in its own gateway pod, `deftfolk-sre-openshell` ([SRE.md](SRE.md), D-159).
+Deftfolk's own OpenShell gateway, for running Hermes in a sandbox as an experiment (D-134, D-138). Deftfolk's SRE agent does **not** use it: sre-core runs HolmesGPT in its own gateway pod, `deftfolk-sre-openshell` ([SRE.md](SRE.md), D-164).
 
 [OpenShell](https://github.com/ai-openshell/openshell) runs an agent in a sandbox: a workload pod with no network of its own plus a supervisor pod that checks every outbound connection against a per-binary, deny-by-default policy (host, port, and for HTTP the method and path, `enforcement: enforce`). Agents get credential placeholders; the supervisor injects the real value only on the endpoints its provider profile allows.
 

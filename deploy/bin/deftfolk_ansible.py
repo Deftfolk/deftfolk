@@ -1,5 +1,5 @@
 """The pinned Ansible (D-138). Runs deploy/ansible for `deftfolk openshell` (docs/OPENSHELL.md); `deftfolk sre` runs sre-core's
-collection with the same binary (ensure(), D-159). Nothing else runs Ansible.
+collection with the same binary (ensure(), D-164). Nothing else runs Ansible.
 
 ansible-core and its dependencies come from deploy/ansible/requirements.txt (versions and sha256 hashes), installed on
 first use into a private venv at $DEFTFOLK_DIR/tools/ansible with pip --require-hashes --only-binary=:all:. A changed

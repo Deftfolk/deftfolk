@@ -4,7 +4,7 @@ home_dir: "{{ lookup('ansible.builtin.env', 'HOME') }}"
 deftfolk_dir: "{{ lookup('ansible.builtin.env', 'DEFTFOLK_DIR') | default(home_dir ~ '/.deftfolk', true) }}"
 repo_dir: "{{ (playbook_dir ~ '/../..') | realpath }}"      # the pinned release this playbook came from (D-119)
 openshell_src: "{{ repo_dir }}/deploy/openshell"
-sre_pack_file: "{{ repo_dir }}/deploy/sre-pack/pack.json"   # the SRE agent's pack (D-159): read for its observer port only
+sre_pack_file: "{{ repo_dir }}/deploy/sre-pack/pack.json"   # the SRE agent's pack (D-164): read for its observer port only
 secrets_dir: "{{ deftfolk_dir }}/secrets"
 openshell_home: "{{ deftfolk_dir }}/openshell"       # CLI, its config and state, TLS, manifests, volumes, agents.json
 openshell_cli: "{{ openshell_home }}/os"

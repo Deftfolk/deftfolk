@@ -1,4 +1,4 @@
-"""`deftfolk sre` on sre-core (deploy/bin/deftfolk_sre.py, D-159; journey: Deftfolk/skills journeys/incident.md): the pin is
+"""`deftfolk sre` on sre-core (deploy/bin/deftfolk_sre.py, D-164; journey: Deftfolk/skills journeys/incident.md): the pin is
 checked, provenance is verified fail-closed, the extracted collection must match the pinned sha256, the previous core is
 kept, the kill switch is a file, unsupported commands refuse, and no secret reaches argv or the terminal. Temp dirs and
 fakes only: no network, no podman, no Ansible."""

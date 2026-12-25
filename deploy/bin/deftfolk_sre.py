@@ -1,4 +1,4 @@
-"""Deftfolk SRE agent on sre-core (docs/SRE.md, D-159). Called by `deftfolk sre <command>` after `load`, from the pinned release.
+"""Deftfolk SRE agent on sre-core (docs/SRE.md, D-164). Called by `deftfolk sre <command>` after `load`, from the pinned release.
 
 Deftfolk supplies only its pack (deploy/sre-pack); the agent, its deploy and its eval are sre-core's, pinned by image digest,
 commit and collection checksum in deploy/sre-pack/sre-core.json. State lives under the pack's namespace.state_root (R,
