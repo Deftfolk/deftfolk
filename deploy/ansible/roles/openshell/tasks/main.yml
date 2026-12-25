@@ -1,4 +1,4 @@
-# Role openshell, converge (openshell.yml; docs/SRE.md "Agents in OpenShell sandboxes", D-138). Deftfolk's own k3s +
+# Role openshell, converge (openshell.yml; docs/OPENSHELL.md, D-138). Deftfolk's own k3s +
 # OpenShell gateway, provider profiles, providers and the sandbox of every agent marked `sandbox`. Idempotent: the k3s
 # pod and each sandbox are recreated only when their spec hash changes, a provider only when its (hashed) credentials
 # change. Separate from any other project's OpenShell: own pod, network, volume, gateway port and name, and CLI config
@@ -14,10 +14,10 @@
 - name: A known agent; Hermes only as an experiment
   ansible.builtin.assert:
     that:
-      - mark_agent in ['', 'holmes', 'hermes']
+      - mark_agent in ['', 'hermes']
       - not mark_agent or not openshell.agents[mark_agent].experimental or lookup('ansible.builtin.env', 'DEFTFOLK_OPENSHELL_HERMES') == 'experimental'
     fail_msg: >-
-      unknown agent, or Hermes in a sandbox without DEFTFOLK_OPENSHELL_HERMES=experimental (it is experimental: docs/SRE.md
+      unknown agent, or Hermes in a sandbox without DEFTFOLK_OPENSHELL_HERMES=experimental (it is experimental: docs/OPENSHELL.md
       lists what is not solved yet; try it on a test install only)
     quiet: true
 
@@ -28,21 +28,14 @@
   changed_when: false
   check_mode: false
 
-- name: HolmesGPT's rendered config (its sandbox mounts it)
-  ansible.builtin.stat:
-    path: "{{ sre_rendered }}/holmes/config.yaml"
-  register: os_holmes_cfg
-
 - name: Preconditions
   ansible.builtin.assert:
     that:
       - os_uname.stdout == 'Darwin arm64'
-      - os_holmes_cfg.stat.exists
       - have_endpoint | bool
       - os_llm.scheme in ['http', 'https'] and os_llm.hostname
     fail_msg: >-
-      needs Apple Silicon macOS (the pinned CLI), `deftfolk sre up` first (HolmesGPT's sandbox uses its rendered config), and
-      an http(s) DEFTFOLK_MODEL_BASE_URL in {{ secrets_dir }}/endpoint.env
+      needs Apple Silicon macOS (the pinned CLI) and an http(s) DEFTFOLK_MODEL_BASE_URL in {{ secrets_dir }}/endpoint.env
     quiet: true
   vars:
     os_llm: "{{ (endpoint.DEFTFOLK_MODEL_BASE_URL | default('http://invalid')) | urlsplit }}"
@@ -68,9 +61,6 @@
     - "{{ openshell_home }}/dl"
     - "{{ openshell_home }}/manifests"
     - "{{ openshell_home }}/profiles"
-    - "{{ openshell_home }}/ca"
-    - "{{ openshell_home }}/volumes/holmes-config"
-    - "{{ openshell_home }}/volumes/holmes-skills"
     - "{{ openshell_home }}/volumes/hermes-crew"
 
 - name: Private directories (TLS, provider credential hashes)
@@ -164,12 +154,6 @@
     dest: "{{ openshell_home }}/manifests/openshell-helmchart.yaml"
     mode: "0644"
 
-- name: Volumes admitted to the HolmesGPT sandbox
-  ansible.builtin.copy:
-    src: "{{ openshell_src }}/volumes-holmes.yaml"
-    dest: "{{ openshell_home }}/manifests/volumes-holmes.yaml"
-    mode: "0644"
-
 - name: Volumes admitted to the Hermes sandbox (only while Hermes is sandboxed)
   ansible.builtin.copy:
     src: "{{ openshell_src }}/volumes-hermes.yaml"
@@ -183,19 +167,7 @@
     state: absent
   when: os_where.hermes != 'sandbox'
 
-# (into the existing directories: k3s bind-mounts each directory, which keeps its inode)
-- name: HolmesGPT's config and skills for its sandbox
-  ansible.builtin.copy:
-    src: "{{ item.src }}/"
-    dest: "{{ openshell_home }}/volumes/{{ item.dest }}/"
-    mode: "0644"
-    directory_mode: "0755"
-  loop:
-    - {src: "{{ sre_rendered }}/holmes", dest: holmes-config}
-    - {src: "{{ sre_src }}/skills", dest: holmes-skills}
-  loop_control:
-    label: "{{ item.dest }}"
-
+# (into the existing directory: k3s bind-mounts it, which keeps its inode)
 - name: The crew pack for a sandboxed Hermes (read-only in the sandbox)
   ansible.builtin.copy:
     src: "{{ lookup('ansible.builtin.env', 'CREW_DIR') | default(repo_dir ~ '/crew', true) }}/"
@@ -220,7 +192,6 @@
     openshell_spec_sha: >-
       {{ (lookup('ansible.builtin.template', 'openshell-k3s.yaml.j2', template_vars={'openshell_spec_sha': ''})
           ~ lookup('ansible.builtin.template', 'openshell-helmchart.yaml.j2')
-          ~ lookup('ansible.builtin.file', openshell_src ~ '/volumes-holmes.yaml')
           ~ (lookup('ansible.builtin.file', openshell_src ~ '/volumes-hermes.yaml') if os_where.hermes == 'sandbox' else '')) | hash('sha256') }}
 
 - name: Rendered k3s pod spec

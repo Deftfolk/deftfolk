@@ -1,0 +1,16 @@
+# The isolation probes from inside every sandboxed agent (docs/OPENSHELL.md), read-only. Run only through
+# `deftfolk openshell probe`.
+- name: Deftfolk OpenShell (probe)
+  hosts: deftfolk
+  gather_facts: false
+  roles: [inputs]
+  tasks:
+    - name: Isolation probes
+      ansible.builtin.include_role:
+        name: openshell
+        tasks_from: probe
+    - name: Probes pass
+      ansible.builtin.assert:
+        that: openshell_probe_failed | length == 0
+        fail_msg: "isolation probe failed for {{ openshell_probe_failed }}; roll back with `deftfolk openshell rollback AGENT`"
+        quiet: true
