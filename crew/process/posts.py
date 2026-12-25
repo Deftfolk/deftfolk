@@ -50,6 +50,10 @@ WAITS = "Nothing retries until you choose."
 # One shape (D-114): why it needs the owner, which link, what happens if they do nothing.
 WHY = {
     "ready-to-merge": ("ready to merge: the tests and the review passed.", "pr_url", "It waits for your merge."),
+    # D-152: the earlier ready-to-merge post is stale; nothing to choose, so no options and no reminder
+    "ready-withdrawn": ("no longer ready to merge: the pull request changed after the review (from {old_head} to {head}), "
+                        "so the earlier ready-to-merge post no longer applies and the new commit is reviewed again.",
+                        "pr_url", "Wait for a new ready-to-merge post before merging."),
     "spec-ready": ("spec ready for your approval. Add `agent:ready` to build.", "url", "Nothing starts until you do."),
     "unapproved": ("`agent:ready` was added by {labelled_by}, not you, so nothing was started.", "url",
                    "Nothing starts until you add the label yourself."),

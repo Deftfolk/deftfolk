@@ -31,6 +31,7 @@ D135 = "d135-review-outcomes"  # passed, changes requested, insufficient evidenc
 D140 = "d140-office-isolation"  # drafts beside the office, sections guarded and reported once, short office posts
 D147 = "d147-dependency-ordering"  # the spec's Depends on and Touches hold work; holds noted on the tracking card
 D151 = "d151-situation-on-the-card"  # every change of a delivery's situation noted on its tracking card
+D152 = "d152-stale-merge-decision"  # a ready-to-merge decision for a replaced head is withdrawn, once
 NOTES_A_DAY = 48  # D-151: situation notes a delivery writes on its card per UTC day, at most
 DAY = 288  # polls of 5 minutes: each long-lived run continues as new about once a day
 DRAFT_POLL = timedelta(seconds=30)  # D-133: how often the draft outbox looks at its propose-draft run
@@ -161,7 +162,8 @@ class DeliveryWorkflow:
                 facts["owner"] = owner
                 self.asked = set()
                 ordering = workflow.patched(D147)
-                steps = decide(state, facts, iso(workflow.now()), outcomes=workflow.patched(D135), ordering=ordering)
+                steps = decide(state, facts, iso(workflow.now()), outcomes=workflow.patched(D135), ordering=ordering,
+                               withdraw=workflow.patched(D152))
                 for kind, args in steps:
                     if kind in ("complete", "close"):
                         if await self.attempt("finish_card", card, args.get("url", ""), args.get("reason", "")) is not None:

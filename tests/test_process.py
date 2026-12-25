@@ -1233,6 +1233,38 @@ class Process(unittest.IsolatedAsyncioTestCase):
         await self.polls(10, step=3600)
         self.assertEqual(self.chat.posts, [])
 
+    async def test_a_new_commit_after_ready_to_merge_withdraws_it_once(self):  # D-152, journey: replace B after review
+        self.world.open_pr()
+        await self.deliver()
+        await self.polls(until=lambda: self.chat.posts)
+        self.assertIn("ready to merge", self.chat.posts[0])
+        new = "def5678" + "0" * 33
+        self.world.open_pr(head=new, review=None, head_date="2026-12-11T02:00:00Z")  # pushed after the review
+        await self.polls(until=lambda: len(self.chat.posts) >= 2)
+        await self.polls(3)
+        self.assertEqual(len(self.chat.posts), 2, "withdrawn once, however many polls pass")
+        self.assertIn("no longer ready to merge", self.chat.posts[1])
+        self.assertIn("abc1234", self.chat.posts[1])
+        self.assertIn("def5678", self.chat.posts[1])
+        self.assertEqual(self.modes(), ["review"], "the new head is reviewed, nothing else is dispatched")
+        self.world.open_pr(head=new, review="pass", head_date="2026-12-11T02:00:00Z")
+        with self.world.lock:
+            self.world.reviews[0]["submitted_at"] = "2026-12-11T03:00:00Z"
+        self.world.finish_runs()
+        await self.polls(until=lambda: len(self.chat.posts) >= 3)
+        await self.polls(2)
+        self.assertEqual(len(self.chat.posts), 3)
+        self.assertIn("ready to merge", self.chat.posts[2], "the reviewed new head is ready again")
+        self.assertNotIn("no longer", self.chat.posts[2])
+
+    async def test_an_unchanged_head_is_never_withdrawn(self):  # D-152 control: same input apart from the push
+        self.world.open_pr()
+        await self.deliver()
+        await self.polls(until=lambda: self.chat.posts)
+        await self.polls(5)
+        self.assertEqual(len(self.chat.posts), 1)
+        self.assertNotIn("no longer", self.chat.posts[0])
+
     async def test_delivery_reminds_then_settles_on_merge(self):
         self.world.open_pr()
         handle = await self.deliver()
@@ -1733,12 +1765,27 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         # and D-145 (histories/d145/, the release before D-147's dependency ordering, plus a delivery whose spec
         # declares Touches beside an overlapping open pull request)
         # and D-147 (histories/d147/, the release before D-151's situation notes, with a held delivery)
-        self.assertEqual(len(files), 26, "office, delivery, request and draft histories, six releases")
+        # and D-151 (histories/d151/, the release before D-152's withdrawn merge decisions, with a delivery told ready
+        # whose pull request then got a new commit)
+        self.assertEqual(len(files), 32, "office, delivery, request and draft histories, seven releases")
         for f in files:
             await replayer.replay_workflow(WorkflowHistory.from_json(f.stem, f.read_text()))
 
     async def test_previous_release_histories_replay(self):
         await self.replay()
+
+    async def test_the_d152_change_needs_its_gate(self):  # a replaced head under the old code, replayed ungated, breaks
+        from temporalio import workflow
+        from temporalio.client import WorkflowHistory
+        from temporalio.worker import Replayer
+        f = ROOT / "tests/histories/d151/replaced-head" / f"{delivery.delivery_id(REPO, N)}.json"
+        history = WorkflowHistory.from_json(f.stem, f.read_text())
+        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts"))
+        await Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner).replay_workflow(history)
+        real = workflow.patched
+        with mock.patch.object(workflow, "patched", lambda patch_id: True if patch_id == delivery.D152 else real(patch_id)):
+            with self.assertRaises(workflow.NondeterminismError):
+                await Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner).replay_workflow(history)
 
     async def test_an_ungated_change_is_caught(self):  # the test can fail: without the patch gate, replay breaks
         from temporalio import workflow
@@ -1957,6 +2004,51 @@ class Rules(unittest.TestCase):
         self.assertEqual(rules.decide(state, self.facts(), "2026-12-11T02:00:00Z")[0][0], "dispatch")
         state.update(implement=rules.MAX_IMPLEMENT, pending={"mode": "implement", "pr": None, "at": "2026-12-11T00:00:00Z"})
         self.assertEqual(rules.decide(state, self.facts(), "2026-12-11T02:00:00Z")[0][1]["situation"], "stalled")
+
+    # --- D-152: a merge decision for a head that was replaced is withdrawn, once ---
+
+    def test_a_replaced_head_withdraws_the_ready_to_merge_decision(self):
+        state = rules.fresh(T0)
+        state["told"] = ["ready 11 abc1234"]
+        f = self.facts(pr=self.pr(head="def5678", review="none (older commit)"))
+        steps = rules.decide(state, f, "2026-12-12T00:00:00Z", outcomes=True, withdraw=True)
+        tells = [a for k, a in steps if k == "tell"]
+        self.assertEqual([(a["situation"], a["key"], a["old_head"], a["head"]) for a in tells],
+                         [("ready-withdrawn", "withdrawn 11 abc1234", "abc1234", "def5678")])
+        self.assertEqual(steps[-1], ("dispatch", {"mode": "review", "pr": 11}), "the new head is reviewed as before")
+
+    def test_withdrawal_is_told_once_and_never_for_the_current_head(self):
+        state = rules.fresh(T0)
+        state["told"] = ["ready 11 abc1234", "withdrawn 11 abc1234"]
+        f = self.facts(pr=self.pr(head="def5678", review="none (older commit)"))
+        self.assertNotIn("tell", [k for k, _ in rules.decide(state, f, "2026-12-12T00:00:00Z", outcomes=True, withdraw=True)])
+        same = rules.fresh(T0)
+        same["told"] = ["ready 11 abc1234"]  # the head that was declared ready is still the head: nothing to withdraw
+        steps = rules.decide(same, self.facts(pr=self.pr()), "2026-12-12T00:00:00Z", outcomes=True, withdraw=True)
+        self.assertEqual([a["situation"] for k, a in steps if k == "tell"], ["ready-to-merge"])
+
+    def test_a_replaced_pull_request_withdraws_its_decision(self):  # supersede after a conflict: a new pull request number
+        state = rules.fresh(T0)
+        state["told"] = ["ready 11 abc1234"]
+        steps = rules.decide(state, self.facts(pr=self.pr(number=12, head="def5678", review="none")),
+                             "2026-12-12T00:00:00Z", outcomes=True, withdraw=True)
+        self.assertEqual([a["key"] for k, a in steps if k == "tell"], ["withdrawn 11 abc1234"])
+
+    def test_without_the_gate_nothing_is_withdrawn(self):  # runs started before D-152 decide exactly as before
+        state = rules.fresh(T0)
+        state["told"] = ["ready 11 abc1234"]
+        f = self.facts(pr=self.pr(head="def5678", review="none (older commit)"))
+        self.assertEqual(rules.decide(dict(state, told=list(state["told"])), f, "2026-12-12T00:00:00Z", outcomes=True),
+                         [("dispatch", {"mode": "review", "pr": 11})])
+
+    def test_the_withdrawal_post_says_what_changed_and_asks_nothing(self):
+        post = posts.render({"situation": "ready-withdrawn", "title": json.dumps("@all Add x"), "old_head": "abc1234",
+                             "head": "def5678", "pr_url": "https://github.com/o/r/pull/11"})
+        self.assertEqual(len(post.splitlines()), 1, "no options: the owner has nothing to choose")
+        for text in ("no longer ready to merge", "abc1234", "def5678", "https://github.com/o/r/pull/11"):
+            self.assertIn(text, post)
+        self.assertNotIn("@all", post)
+        self.assertNotIn("ready-withdrawn", rules.REMINDED, "a withdrawal is information, never reminded")
 
     def test_every_situation_has_worded_options(self):
         for situation, opts in posts.OPTIONS.items():

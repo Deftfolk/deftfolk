@@ -183,11 +183,13 @@ def overlap_hold(f: dict) -> str | None:
     return f"waiting for {who} to merge: both change {held[0][1]}"
 
 
-def decide(state: dict, f: dict, now: str, outcomes: bool = False, ordering: bool = False) -> list:
+def decide(state: dict, f: dict, now: str, outcomes: bool = False, ordering: bool = False, withdraw: bool = False) -> list:
     """The next steps for one issue, as (kind, args) pairs. Mutates `state` only to reset on re-approval and to count
     attempts. `outcomes` (D-137, set by the workflow from its patch gate) tells the four review outcomes apart.
     `ordering` (D-147, likewise) applies the spec's Depends on and Touches sections and returns their waits as `hold`
-    steps; a spec without them decides exactly as before."""
+    steps; a spec without them decides exactly as before.
+    `withdraw` (D-152, likewise) tells the owner once when a head they were told is ready to merge is no longer the pull
+    request's head: the earlier decision is stale and the new head is reviewed again."""
     if f["merged"]:
         return [("complete", {"url": f["merged"]})]
     if not f["open"]:
@@ -254,6 +256,8 @@ def decide(state: dict, f: dict, now: str, outcomes: bool = False, ordering: boo
             return steps + [("hold", {"why": why})]
         return steps + [("dispatch", {"mode": "implement", "pr": None})]
     n = str(pr["number"])
+    if withdraw:
+        steps += withdrawn(state, pr, n)
     test = pr["test"]
     if f.get("upstream") and test == "missing":  # D-132: upstream projects have no `test` job; the spec carries the
         test = "success"                        # project's test command, which the Engineer and Reviewer run
@@ -294,6 +298,19 @@ def decide(state: dict, f: dict, now: str, outcomes: bool = False, ordering: boo
         if finished or now >= iso(datetime.fromisoformat(pr["head_date"].replace("Z", "+00:00")) + STALL):
             return steps + [("dispatch", {"mode": "review", "pr": pr["number"]})]
     return steps + [("wait", {"why": "waiting for tests or the review"})]
+
+
+def withdrawn(state: dict, pr: dict, n: str) -> list:
+    """D-152: a `ready` decision the owner was told for a head that is no longer this pull request's head (a new commit,
+    or a pull request that replaced it) is withdrawn with one post. Keys come from `told`, so each is said once."""
+    current, told = f"ready {n} {pr['head']}", state["told"]
+    steps = []
+    for key in told:
+        if key.startswith("ready ") and key != current and "withdrawn " + key[6:] not in told:
+            old_n, old_head = key[6:].split(" ", 1)
+            steps.append(("tell", {"situation": "ready-withdrawn", "key": "withdrawn " + key[6:], "pr_url": pr["url"],
+                                   "old_pr": old_n, "old_head": old_head, "head": pr["head"]}))
+    return steps
 
 
 def review_outcome(state: dict, f: dict, pr: dict, n: str, now: str) -> list:
