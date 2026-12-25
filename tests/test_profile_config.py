@@ -120,6 +120,31 @@ class Rendering(unittest.TestCase):
         self.assertEqual(yaml.safe_load(self.c.to_yaml({"a": {"b": [1, {"c": "on"}], "d": {}}, "e": []})),
                          {"a": {"b": [1, {"c": "on"}], "d": {}}, "e": []}, "strings stay strings")
 
+    def test_the_pms_chat_reads_github_and_only_its_board_runs_and_jobs_write(self):
+        # D-166, live 2026-12-25: the PM's chat, woken by a mention, wrote the same spec as the card's board run
+        # (sandbox #65 and #66). Hermes gives board runs the `cli` toolsets, so only the chat loses GitHub writes.
+        ctx = self.c.load_inputs()
+        doc = {}
+        for key, value in self.c.profile_settings("pm", ctx["pack"]["profiles"]["pm"], ctx)[0]:
+            self.c.set_path(doc, key, self.c.cli_value(value))
+        chat, cli, cron = (doc["platform_toolsets"][k] for k in ("mattermost", "cli", "cron"))
+        self.assertIn("mcp-github-read", chat)
+        self.assertNotIn("mcp-github", chat)
+        self.assertIn("mcp-github", cli)
+        self.assertIn("mcp-github", cron)
+        full, read = doc["mcp_servers"]["github"], doc["mcp_servers"]["github-read"]
+        self.assertIn("issue_write", full["tools"]["include"])
+        self.assertEqual(read["args"], ["stdio", "--read-only"])
+        self.assertFalse(set(read["tools"]["include"]) & self.c.GITHUB_WRITE_TOOLS)
+        self.assertIn("issue_read", read["tools"]["include"])
+        self.assertEqual(read["env"], full["env"], "the same App, no new credential")
+        # The Chief of staff comments and starts the Engineer from chat by design: its chat keeps the full server.
+        chief = {}
+        for key, value in self.c.profile_settings("chief-of-staff", ctx["pack"]["profiles"]["chief-of-staff"], ctx)[0]:
+            self.c.set_path(chief, key, self.c.cli_value(value))
+        self.assertIn("mcp-github", chief["platform_toolsets"]["mattermost"])
+        self.assertNotIn("github-read", chief["mcp_servers"])
+
     def test_rendering_is_deterministic(self):
         self.assertEqual(self.rendered(), self.rendered())
         first = self.c.kube_objects(self.rendered())
@@ -165,12 +190,12 @@ class Rendering(unittest.TestCase):
     stores = "/opt/data/profiles/pm/cron/jobs.json\n/opt/data/profiles/cto/cron/jobs.json\n"
 
     def configure_calls(self, played):
-        calls = []
+        calls, self.batches = [], []
         (self.dir / "run").mkdir(exist_ok=True)
         (self.dir / "run/profiles.sha256").write_text(played + "\n")
         listing = "\n".join(f"  {n}  model  running" for n in json.loads((ROOT / "crew/hermes/profiles.json").read_text())["profiles"])
         with mock.patch.object(self.c, "hermes", lambda *a: calls.append(("hermes",) + a) or listing), \
-                mock.patch.object(self.c, "hermes_batch", lambda cmds: calls.append(("batch", len(cmds)))), \
+                mock.patch.object(self.c, "hermes_batch", lambda cmds: calls.append(("batch", len(cmds))) or self.batches.append(cmds)), \
                 mock.patch.object(self.c, "run", lambda args, **k: calls.append(("run",) + tuple(args)) or self.stores), \
                 mock.patch.object(self.c.subprocess, "run", lambda args, **k: calls.append(("run",) + tuple(args))
                                   or mock.Mock(returncode=0)), \
@@ -190,6 +215,19 @@ class Rendering(unittest.TestCase):
         ups = [c for c in changed if c[0] == "run" and c[1] != "podman"]
         self.assertEqual(len(ups), 1)
         self.assertEqual(ups[0][1:], (str(ROOT / "deploy/bin/deftfolk"), "up"))
+
+    def test_every_profiles_conversations_pick_up_the_current_soul_and_skills(self):
+        # D-166, live 2026-12-25: a three-day-old direct-message session kept the system prompt Hermes stored for it and
+        # ignored a skill the upgrade had replaced; a fresh session followed it. Configure, run by every upgrade, asks
+        # each profile's continuing sessions to rebuild their prompt, whether or not the rendered profiles changed.
+        profiles = list(json.loads((ROOT / "crew/hermes/profiles.json").read_text())["profiles"])
+        digest = self.c.rendered_digest(self.c.kube_objects(self.rendered()))
+        for played in (digest, "0" * 64):
+            with self.subTest(changed=played != digest):
+                self.configure_calls(played)
+                refresh = [b for b in self.batches if b and b[0][2:] == ["sessions", "refresh-prompts"]]
+                self.assertEqual(len(refresh), 1, "one exec for every profile")
+                self.assertEqual(refresh[0], [["-p", name, "sessions", "refresh-prompts"] for name in profiles])
 
     def test_jobs_are_reconciled_only_where_the_pack_has_jobs_or_hermes_has_a_store(self):
         pack = {"profiles": {"chief-of-staff": {"jobs": [{"name": "a"}]}, "pm": {}, "cto": {}, "fde": {}}}

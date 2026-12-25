@@ -536,6 +536,21 @@ class ChatRules(unittest.TestCase):
         suite = (ROOT / "evals/routing.yaml").read_text(encoding="utf-8")
         self.assertIn('description: "Teammate\'s view in a direct message: the hand-off line, no card"', suite)
 
+    def test_a_cards_owner_is_named_without_a_mention_so_only_the_board_runs_the_card(self):
+        # Live 2026-12-25 (D-166): the Chief of staff wrote "@pm yours: Spec card t_513bb885" in the request thread; the
+        # mention woke the PM's chat, which wrote the same spec as the board run (sandbox #65 and #66, 44 s apart).
+        # Deftfolk/skills docs/mattermost.md: an assignment is posted "with mentions broken, so the conversation path
+        # never wakes anyone for it"; a mention is for a question.
+        skill = (CREW / "skills/chief-of-staff/conversation/SKILL.md").read_text(encoding="utf-8")
+        step = skill.split("6. **", 1)[1].split("\n7. ", 1)[0]
+        self.assertIn("name each persona that owns a card by username without the at-sign", step)
+        self.assertIn('"pm yours: Spec card t_12', step)
+        self.assertIn("Never write the at-sign before a card's owner", step)
+        self.assertIn("A mention is only for a question.", step)
+        self.assertIsNone(re.search(r"@[a-z-]+ yours:", skill), "no example a model could copy that wakes the card's owner")
+        suite = (ROOT / "evals/routing.yaml").read_text(encoding="utf-8")
+        self.assertIn('description: "Request in a team thread: the card\'s owner named without a mention"', suite)
+
     def test_every_bot_knows_a_direct_message_is_private_and_how_to_move_to_team(self):
         import spec_personas
         for name in self.bots():

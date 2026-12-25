@@ -329,10 +329,11 @@ class Wording(unittest.TestCase):
     def read(self, rel):
         return (CREW / rel).read_text(encoding="utf-8")
 
-    def test_the_chief_binds_the_thread_and_assigns_by_mention(self):
+    def test_the_chief_binds_the_thread_and_names_the_assignment_without_a_mention(self):
+        # D-166 replaces D-158's assignment by mention: the card's owner is named without the at-sign (see test_team).
         s = self.read("skills/chief-of-staff/conversation/SKILL.md")
-        for phrase in ("`Thread: <id>`", "Never in a direct message", "Assign by mention in the thread",
-                       "conversation and assignment are separate paths", "Name each persona that owns a card by mention",
+        for phrase in ("`Thread: <id>`", "Never in a direct message", "Name the assignment in the thread without waking anyone",
+                       "conversation and assignment are separate paths", "name each persona that owns a card by username without the at-sign",
                        "one specific question", "Mention only teammates the request needs", "never answer on a persona's behalf",
                        "they mention nobody"):
             self.assertIn(phrase, s)

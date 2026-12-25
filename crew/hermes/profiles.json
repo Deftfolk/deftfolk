@@ -150,6 +150,7 @@
       "plugins": [],
       "skills_writable": false,
       "github_app": "pm",
+      "chat_github": "read-only",
       "github_tools": [
         "issue_read",
         "list_issues",
