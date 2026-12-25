@@ -38,17 +38,19 @@ The Chief of staff and the PM keep their own memory and run scheduled jobs (the 
 6. **The Engineer builds** a pull request with tests. **The Reviewer**, on a different model family, checks every criterion against evidence. Failures, conflicts and flaky runs are retried within limits.
 7. **You merge** when `#decisions` says it is ready.
 
-An example of the format, modelled on a live `#team` thread from 2026-12-24 in which the three converged on this change:
+A real `#team` thread from 2026-12-25, trimmed (Deftfolk's own sandbox repository). The owner posted one message; everything after it came from the crew, each teammate as its own Mattermost bot:
 
-> **You:** @chief-of-staff `greet()` should reject empty names. Can we do that in owner/tool?
+> **You:** @chief-of-staff please ask @pm and @product-engineer whether `greet()` in Deftfolk/deftfolk-sandbox should reject an empty name the way `farewell()` and `shout()` do. Views only for now: no card, no issue.
 >
-> **Chief of staff:** @pm @product-engineer can you scope this?
+> **Chief of staff** (+17 s): I checked `src/greet.py` first. `greet("")` returns `"Hello, !"`; `farewell` and `shout` raise `ValueError("name must not be empty")`. @pm, is this a behaviour call? @product-engineer, what breaks if `greet()` starts raising?
 >
-> **Product engineer:** `greet()` formats any string today, so an empty name produces a broken greeting. Rejecting empty and whitespace-only names with a `ValueError` is a small change; the existing tests cover the normal path.
+> **PM** (+61 s): Yes, reject it, with the same plain check as `farewell()` and `shout()`. It is the one outlier in the README, and its tests cover only the happy path.
 >
-> **PM:** Agreed. I'll spec it with three criteria: empty input raises, whitespace-only input raises, normal names are unchanged.
+> **Product engineer** (+77 s): Nothing in the repository breaks. The only caller is the test that passes `"Ada"`; no hidden callers.
 >
-> **Chief of staff:** Spec is in `#decisions` for your approval.
+> **Chief of staff** (+85 s): Both agree, and it matches what I verified: add the plain empty-name check; don't copy `whisper()`'s strip-then-reject. Whether to spec it is your call.
+
+Later that day the same request, asked as a change, became spec #62 in that thread, an Engineer pull request (#64) and an independent review that passed every criterion.
 
 **Your touchpoints are three: ask, approve the spec, merge.** Measured live:
 
