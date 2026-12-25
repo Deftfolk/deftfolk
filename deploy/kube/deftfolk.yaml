@@ -1,4 +1,5 @@
-# Deftfolk stack on the Mac (D-94): run with `deploy/bin/deftfolk up`, which fills the ${...} values.
+# Deftfolk stack on the Mac (D-94): run with `deploy/bin/deftfolk up`, which fills the ${...} values and appends the
+# profiles' ConfigMap and Secret (D-160).
 # One pod: containers share localhost. Mattermost is published on 127.0.0.1 only (D-88, reach it via Tailscale serve).
 apiVersion: v1
 kind: Secret
@@ -174,6 +175,70 @@ spec:
         - {name: skills-privacy, mountPath: /opt/data/profiles/privacy/skills, readOnly: true}
         - {name: soul-devrel, mountPath: /opt/data/profiles/devrel/SOUL.md, readOnly: true}
         - {name: skills-devrel, mountPath: /opt/data/profiles/devrel/skills, readOnly: true}
+        # D-160: each profile's config.yaml and .env, rendered by `deftfolk configure`, as single read-only files from
+        # the ConfigMap and Secret appended to this YAML: no setting changes at run time, not even by `hermes config set`.
+        - {name: profile-config, mountPath: /opt/data/profiles/chief-of-staff/config.yaml, subPath: chief-of-staff.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/chief-of-staff/.env, subPath: chief-of-staff.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/pm/config.yaml, subPath: pm.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/pm/.env, subPath: pm.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/researcher/config.yaml, subPath: researcher.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/researcher/.env, subPath: researcher.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/marketing/config.yaml, subPath: marketing.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/marketing/.env, subPath: marketing.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/product-engineer/config.yaml, subPath: product-engineer.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/product-engineer/.env, subPath: product-engineer.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/fde/config.yaml, subPath: fde.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/fde/.env, subPath: fde.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/architect/config.yaml, subPath: architect.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/architect/.env, subPath: architect.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/ux-designer/config.yaml, subPath: ux-designer.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/ux-designer/.env, subPath: ux-designer.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/user-researcher/config.yaml, subPath: user-researcher.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/user-researcher/.env, subPath: user-researcher.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/security/config.yaml, subPath: security.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/security/.env, subPath: security.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/platform/config.yaml, subPath: platform.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/platform/.env, subPath: platform.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/data-ai/config.yaml, subPath: data-ai.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/data-ai/.env, subPath: data-ai.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/technical-writer/config.yaml, subPath: technical-writer.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/technical-writer/.env, subPath: technical-writer.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/product-analyst/config.yaml, subPath: product-analyst.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/product-analyst/.env, subPath: product-analyst.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/support/config.yaml, subPath: support.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/support/.env, subPath: support.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/finops/config.yaml, subPath: finops.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/finops/.env, subPath: finops.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/upstream-maintainer/config.yaml, subPath: upstream-maintainer.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/upstream-maintainer/.env, subPath: upstream-maintainer.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/cto/config.yaml, subPath: cto.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/cto/.env, subPath: cto.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/cpo/config.yaml, subPath: cpo.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/cpo/.env, subPath: cpo.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/cmo/config.yaml, subPath: cmo.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/cmo/.env, subPath: cmo.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/cro/config.yaml, subPath: cro.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/cro/.env, subPath: cro.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/cfo/config.yaml, subPath: cfo.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/cfo/.env, subPath: cfo.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/engineering-manager/config.yaml, subPath: engineering-manager.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/engineering-manager/.env, subPath: engineering-manager.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/product-marketing/config.yaml, subPath: product-marketing.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/product-marketing/.env, subPath: product-marketing.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/solutions-engineer/config.yaml, subPath: solutions-engineer.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/solutions-engineer/.env, subPath: solutions-engineer.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/revops/config.yaml, subPath: revops.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/revops/.env, subPath: revops.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/growth/config.yaml, subPath: growth.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/growth/.env, subPath: growth.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/partnerships/config.yaml, subPath: partnerships.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/partnerships/.env, subPath: partnerships.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/legal/config.yaml, subPath: legal.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/legal/.env, subPath: legal.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/privacy/config.yaml, subPath: privacy.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/privacy/.env, subPath: privacy.env, readOnly: true}
+        - {name: profile-config, mountPath: /opt/data/profiles/devrel/config.yaml, subPath: devrel.config.yaml, readOnly: true}
+        - {name: profile-env, mountPath: /opt/data/profiles/devrel/.env, subPath: devrel.env, readOnly: true}
     - name: temporal
       # Open-source Temporal (MIT, github.com/temporalio/temporal) through the official CLI image's dev server: one
       # binary with SQLite persistence on a pod volume (D-124). gRPC and HTTP listen on 127.0.0.1 only. Headless: the
@@ -231,6 +296,9 @@ spec:
         - {name: hermes-data, mountPath: /opt/data/profiles, subPath: profiles, readOnly: true}
         # Only the Chief of staff's key and ids: the worker dispatches as that App and needs no other (D-135, D-150;
         # the Engineer and Release keys can write repository contents). Single files, never the secrets folders.
+        # D-160: the Chief of staff's rendered .env (the worker's settings), the same Secret file Hermes reads; no other
+        # profile's .env.
+        - {name: profile-env, mountPath: /opt/data/profiles/chief-of-staff/.env, subPath: chief-of-staff.env, readOnly: true}
         - {name: chief-key, mountPath: /run/deftfolk/chief-of-staff.pem, readOnly: true}
         - {name: chief-ids, mountPath: /run/deftfolk-apps/chief-of-staff.json, readOnly: true}
         - {name: stop-switch, mountPath: /run/deftfolk-switch, readOnly: true}
@@ -243,6 +311,13 @@ spec:
         - {name: deftfolk-config, mountPath: /run/deftfolk-config, readOnly: true}
         - {name: deftfolk-spend, mountPath: /run/deftfolk-spend, readOnly: true}
   volumes:
+    # D-160: from the ConfigMap and Secret that `deftfolk up` appends (deploy/bin/deftfolk_configure.py render-kube).
+    # 0444: Podman ignores fsGroup and the mounts are root-owned, so uid 10000 reads them by mode; in Kubernetes use
+    # fsGroup 10000 and 0440. Only the hermes container (all of it runs as uid 10000) sees every .env.
+    - name: profile-config
+      configMap: {name: deftfolk-profiles, defaultMode: 0444}
+    - name: profile-env
+      secret: {secretName: deftfolk-profile-env, defaultMode: 0444}
     - name: temporal-data
       persistentVolumeClaim: {claimName: deftfolk-temporal-data}
     - name: stop-switch

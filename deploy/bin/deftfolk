@@ -85,6 +85,12 @@ cmd_up() {
   [ -f "$APP_KEYS_DIR/chief-of-staff.pem" ] || die "missing $APP_KEYS_DIR/chief-of-staff.pem: copy the Chief of staff and PM App keys there (step 4 of docs/install.md); 'deftfolk doctor' checks every credential"
   [ -f "$APP_IDS_DIR/chief-of-staff.json" ] || die "missing $APP_IDS_DIR/chief-of-staff.json: write the Chief of staff App's ids there (step 4 of docs/install.md); 'deftfolk doctor' checks every credential"
   need_crew
+  # D-160: the profiles' rendered settings and .env files ride in the pod YAML as a ConfigMap and a Secret, rendered
+  # before anything stops, so a refused pack changes nothing. The file holds tokens: owner-only, removed on exit; its
+  # digest tells 'configure' what is live.
+  mkdir -p "$DEFTFOLK_DIR/run"; chmod 700 "$DEFTFOLK_DIR/run"
+  objects="$(umask 077; mktemp "$DEFTFOLK_DIR/run/profiles.XXXXXX")"; trap 'rm -f "$objects"' EXIT
+  python3 "$REPO/deploy/bin/deftfolk_configure.py" render-kube > "$objects" || die "cannot render the profiles; nothing was changed"
   cmd_build
   podman image exists docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956 \
     || podman pull --arch amd64 docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956
@@ -98,7 +104,9 @@ cmd_up() {
   podman run --rm --security-opt label=level:s0:c117,c441 -v deftfolk-temporal-data:/data:Z "$ALPINE_IMAGE" chown 1000:1000 /data
   board_layout
   export MM_DB_PASSWORD
-  render | podman kube play --replace -
+  profile_layout
+  { render; cat "$objects"; } | podman kube play --replace -
+  shasum -a 256 < "$objects" | cut -d' ' -f1 > "$DEFTFOLK_DIR/run/profiles.sha256"
   if hermes_sandboxed; then podman stop "$POD-hermes" >/dev/null; echo "deftfolk: Hermes runs in its OpenShell sandbox; its container is kept stopped"; fi
   if stopped; then podman stop "$POD-hermes" "$POD-worker" >/dev/null; echo "deftfolk: stop switch is on; Hermes and the worker kept stopped (run 'deftfolk resume')"; fi
   echo "deftfolk: up. Mattermost on 127.0.0.1:$MM_HOST_PORT, office view (Temporal UI) on 127.0.0.1:$TEMPORAL_UI_PORT, crew dashboard on 127.0.0.1:$HERMES_DASHBOARD_HOST_PORT (user owner, password in $SECRETS/dashboard.env)"
@@ -121,6 +129,19 @@ for f in kanban.db kanban; do [ -e $f ] || [ -L $f ] || ln -s board/$f $f; done'
 board_layout() {
   podman run --rm --security-opt label=level:s0:c117,c441 -v deftfolk-hermes-data:/data:Z "$ALPINE_IMAGE" sh -c "$BOARD_LAYOUT"
 }
+# D-160: a profile's config.yaml and .env are read-only mounts from now on. Run with Hermes and the worker stopped.
+# Idempotent. A .env still in the volume (an install from before D-160) moves to pre-d160/<profile>.env at the volume
+# root, a root-owned 0700 folder: the image's start hook re-owns everything under profiles/ to the runtime user on every
+# start, but not this folder, and the worker mounts only board/ and profiles/. So neither Hermes nor the worker reads the
+# old tokens. config.yaml stays in the volume under its mount, holding no secret. A rollback to a release from before
+# D-160 sees an empty .env and the old config.yaml again: its configure re-sets every key and rewrites .env.
+PROFILE_LAYOUT='set -e; cd /data/profiles 2>/dev/null || exit 0; mkdir -p /data/pre-d160; chown 0:0 /data/pre-d160; chmod 700 /data/pre-d160
+for d in */; do d=${d%/}; f=$d/.env
+  if [ -s $f ] && [ ! -L $f ] && [ ! -e /data/pre-d160/$d.env ]; then mv $f /data/pre-d160/$d.env; chown 0:0 /data/pre-d160/$d.env; : > $f; fi
+done'
+profile_layout() {
+  podman run --rm --security-opt label=level:s0:c117,c441 -v deftfolk-hermes-data:/data:Z "$ALPINE_IMAGE" sh -c "$PROFILE_LAYOUT"
+}
 
 cmd_down() { podman pod stop "$POD" >/dev/null && echo "deftfolk: stopped (volumes kept)"; }
 
@@ -134,6 +155,8 @@ cmd_status() {  # exits 1 when the configuration does not load, after saying why
   podman exec "$POD-hermes" true 2>/dev/null && hx kanban list 2>/dev/null | tail -5 | sed 's/^/  /' || true
 }
 
+# D-160: render every profile's config.yaml and .env; when they differ from what 'up' last played, re-play the pod
+# (one restart); then new profiles, the root board settings and the scheduled jobs.
 cmd_configure() { load; need_crew; need_hermes_container configure; ! stopped || die "the stop switch is on; run 'deftfolk resume' first"; python3 "$REPO/deploy/bin/deftfolk_configure.py" hermes; }
 cmd_connect() {  # D-132: connect Org/fork --upstream owner/repo connects a contribution fork
   load; need_crew; [ -n "${2:-}" ] || die "usage: deftfolk $1 owner/repo [--upstream owner/repo]"; python3 "$REPO/deploy/bin/deftfolk_connect.py" "$@"
@@ -309,16 +332,17 @@ cmd_restore() {  # AT-16: restore the latest snapshot; Hermes restarts with mess
   [ -s "$stage/stage/hermes.zip" ] && [ -s "$stage/stage/mattermost.sql" ] || die "snapshot is missing hermes.zip or mattermost.sql"
   podman cp "$stage/stage/hermes.zip" "$POD-hermes":/tmp/restore.zip
   podman exec -u 0 "$POD-hermes" chown 10000:10000 /tmp/restore.zip
-  # Personas and skills are read-only mounts from the crew pack (D-95), so the import cannot and must not
-  # overwrite them. Accept an "incomplete" import only when those are the sole skipped files.
+  # Personas and skills are read-only mounts from the crew pack (D-95), and each profile's config.yaml and .env are
+  # rendered by configure (D-160), so the import cannot and must not overwrite them. Accept an "incomplete" import
+  # only when those are the sole skipped files.
   local out skipped rc=0
   out="$(hx import /tmp/restore.zip --force --keep-host --messaging-off --routines-paused 2>&1)" || rc=$?
   skipped="$(printf '%s\n' "$out" | grep -E '^\s+\S+: \[Errno' || true)"
   # Audit B8: a failed import is only acceptable when the read-only persona and skill files are what it skipped.
   if [ "$rc" != 0 ] && [ -z "$skipped" ]; then die "hermes import failed (exit $rc): $(printf '%s\n' "$out" | tail -3)"; fi
   if printf '%s\n' "$out" | grep -q 'Import refused'; then die "hermes import refused: $(printf '%s\n' "$out" | grep 'Import refused')"; fi
-  if [ -n "$skipped" ] && printf '%s\n' "$skipped" | grep -v -E '^\s+profiles/[a-z-]+/(SOUL\.md|skills/|scripts/)' | grep -q .; then
-    die "hermes import skipped unexpected files: $(printf '%s\n' "$skipped" | grep -v -E 'profiles/[a-z-]+/(SOUL\.md|skills/|scripts/)')"
+  if [ -n "$skipped" ] && printf '%s\n' "$skipped" | grep -v -E '^\s+profiles/[a-z-]+/(SOUL\.md|skills/|scripts/|config\.yaml|\.env)' | grep -q .; then
+    die "hermes import skipped unexpected files: $(printf '%s\n' "$skipped" | grep -v -E 'profiles/[a-z-]+/(SOUL\.md|skills/|scripts/|config\.yaml|\.env)')"
   fi
   podman exec -u 0 "$POD-hermes" rm -f /tmp/restore.zip
   podman exec -i "$POD-postgres" psql -q -v ON_ERROR_STOP=1 --single-transaction -U mmuser -d mattermost \
@@ -388,7 +412,7 @@ usage: deftfolk <command>
   upgrade REF        pin a release: a tag, a full 40-character commit SHA, or --latest (origin/main); it must be
                      reachable from origin/main and pass this copy's tests, then up, mattermost-setup, configure and
                      refresh run; rolls back on failure
-  configure          apply crew/hermes/profiles.json to Hermes
+  configure          render crew/hermes/profiles.json into the profiles' read-only settings and apply them
   mattermost-setup   create owner, team, channels and one bot per profile
   stop | resume      stop switch: disable agent workflows, Hermes and the Temporal worker, or bring them back
   spend [report]     spend per persona against config/spend.json; disables a worker over its cap and re-enables it
