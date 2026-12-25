@@ -2191,6 +2191,16 @@ class Platform(unittest.TestCase):
         up = self.cli.split("cmd_up()")[1].split("\ncmd_down()")[0]
         self.assertIn('[ -f "$APP_IDS_DIR/chief-of-staff.json" ] || die', up, "a missing File mount fails clearly, first")
 
+    def test_worker_mounts_every_crew_file_it_reads_at_start(self):  # live 2026-12-25: worker.py read hermes/profiles.json, unmounted, and crash-looped
+        mounts, volumes = self.mounts("worker")
+        by_path = {path: (name, ro) for name, path, sub, ro in mounts}
+        self.assertIn("/opt/deftfolk/hermes/profiles.json", by_path, "worker.py reads the crew pack's profile list")
+        name, ro = by_path["/opt/deftfolk/hermes/profiles.json"]
+        self.assertTrue(ro, name)
+        self.assertEqual(volumes[name], ("hostPath", "${CREW_DIR}/hermes/profiles.json", "File"))
+        worker = (ROOT / "crew/process/worker.py").read_text()
+        self.assertIn('"hermes/profiles.json"', worker)
+
     def test_worker_mounts_two_folders_of_the_hermes_volume(self):  # D-150: not the root .env, nothing it can rewrite
         mounts, volumes = self.mounts("worker")
         data = [(path, sub, ro) for name, path, sub, ro in mounts if volumes[name] == ("claim", "deftfolk-hermes-data", None)]

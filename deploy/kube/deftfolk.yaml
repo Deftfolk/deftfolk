@@ -236,6 +236,8 @@ spec:
         - {name: stop-switch, mountPath: /run/deftfolk-switch, readOnly: true}
         - {name: process, mountPath: /opt/deftfolk/process, readOnly: true}
         - {name: crew-scripts, mountPath: /opt/deftfolk/scripts, readOnly: true}
+        # D-154: the worker reads the crew pack's profile list (which profiles have bots and cases) at start.
+        - {name: crew-profiles, mountPath: /opt/deftfolk/hermes/profiles.json, readOnly: true}
         # D-128: check_budget reads the owner's prices and caps and the gh-aw usage ledger; read-only, so the crew
         # cannot raise its own caps. The meter itself is crew/scripts/common, inside the crew-scripts mount.
         - {name: deftfolk-config, mountPath: /run/deftfolk-config, readOnly: true}
@@ -249,6 +251,8 @@ spec:
       hostPath: {path: ${CREW_DIR}/process, type: Directory}
     - name: crew-scripts
       hostPath: {path: ${CREW_DIR}/scripts, type: Directory}
+    - name: crew-profiles
+      hostPath: {path: ${CREW_DIR}/hermes/profiles.json, type: File}
     - name: mm-db
       persistentVolumeClaim: {claimName: deftfolk-mm-db}
     - name: mm-data
