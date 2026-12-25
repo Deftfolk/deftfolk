@@ -944,6 +944,16 @@ class TeammateConversation(unittest.TestCase):
         with unittest.mock.patch.dict("os.environ", {"DEFTFOLK_PEER_CHAT": "1"}):
             self.assertTrue(c.peer_chat())
 
+    def test_cases_need_the_switch_and_the_channel(self):  # D-154
+        c = self.configure()
+        with unittest.mock.patch.dict("os.environ", {"DEFTFOLK_CASES": ""}):
+            self.assertEqual([n for n, _ in c.team_channels()], ["decisions", "crew"])
+            self.assertEqual(c.case_env({"MM_CHANNEL_CASES": "x"}), {"DEFTFOLK_CASES": "0", "DEFTFOLK_CASE_CHANNEL": ""})
+        with unittest.mock.patch.dict("os.environ", {"DEFTFOLK_CASES": "1"}):
+            self.assertEqual([n for n, _ in c.team_channels()], ["decisions", "crew", "cases"])
+            self.assertEqual(c.case_env({}), {"DEFTFOLK_CASES": "0", "DEFTFOLK_CASE_CHANNEL": ""}, "no channel yet: off")
+            self.assertEqual(c.case_env({"MM_CHANNEL_CASES": "x"}), {"DEFTFOLK_CASES": "1", "DEFTFOLK_CASE_CHANNEL": "x"})
+
     def test_the_loop_guard_allows_one_challenge_round_and_is_always_applied(self):
         c = self.configure()
         self.assertEqual(c.LOOP_GUARD, {"enabled": True, "max_hops": 4, "bot_replies_expect_reply": True})
