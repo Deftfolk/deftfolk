@@ -91,7 +91,9 @@ def check_low_trust(pack):
         if spec.get("github_app"):
             continue
         toolsets, tools, token = set(spec.get("toolsets", [])), set(spec.get("github_tools", [])), spec.get("github_token")
-        extra = toolsets - LOW_TRUST_TOOLSETS.get(name, LOW_TRUST_DEFAULT)
+        # D-156: a profile on the owner's read-only token may also hold the read-only GitHub server (checked below)
+        allowed = LOW_TRUST_TOOLSETS.get(name, LOW_TRUST_DEFAULT | ({"mcp-github"} if token == "read-only" else set()))
+        extra = toolsets - allowed
         if extra:
             problems.append(f"{name} holds {', '.join(sorted(extra))}")
         if token not in (None, "read-only"):
@@ -228,6 +230,7 @@ def configure_hermes():
             lines["DEFTFOLK_REPOS"] = os.environ.get("CONNECTED_REPOS", "").strip('"')
             lines["DEFTFOLK_OWNER"] = owner_login()
             lines["DEFTFOLK_CREW_CHANNEL"] = mm.get("MM_CHANNEL_CREW", "")  # the Temporal worker's #crew lines (D-124)
+            lines.update(case_env(mm))  # D-154: the worker's case switch and channel
             lines["DEFTFOLK_TIMEZONE"] = owner_timezone()  # D-128: spend windows are the owner's day and month
         env = {f"L_{i}": f"{k}={v}" for i, (k, v) in enumerate(lines.items())}
         stale = [*EXTRACT_KEYS.values(), "FIRECRAWL_API_URL"] if extract is not None else []  # a backend chosen before
@@ -458,6 +461,22 @@ def mattermost_env(token, owner_id, channel, peer):
             "MATTERMOST_ALLOW_BOTS": "mentions" if peer else "none", "MATTERMOST_HOME_CHANNEL": channel}
 
 
+def cases_on():
+    """DEFTFOLK_CASES=1 in config.env turns on the private case channel and the host's case intake (D-154)."""
+    return os.environ.get("DEFTFOLK_CASES", "").strip() == "1"
+
+
+def team_channels():
+    """The private channels `configure mattermost` keeps: #decisions and #crew always, #cases when cases are on."""
+    return (("decisions", "Decisions"), ("crew", "Crew (agents)")) + ((("cases", "Cases"),) if cases_on() else ())
+
+
+def case_env(mm):
+    """The worker's case settings, written to the job profile it reads: off unless cases are on and the channel exists."""
+    on = cases_on() and bool(mm.get("MM_CHANNEL_CASES"))
+    return {"DEFTFOLK_CASES": "1" if on else "0", "DEFTFOLK_CASE_CHANNEL": mm.get("MM_CHANNEL_CASES", "") if on else ""}
+
+
 def configure_mattermost():
     port = os.environ.get("MM_HOST_PORT", "8065")
     path = SECRETS / "mattermost.env"
@@ -468,19 +487,21 @@ def configure_mattermost():
     run(mmctl + ["user", "create", "--email", email, "--username", owner, "--password", mm["MM_OWNER_PASSWORD"], "--system-admin"], check=False)
     run(mmctl + ["team", "create", "--name", "deftfolk", "--display-name", "Deftfolk", "--private"], check=False)
     run(mmctl + ["team", "users", "add", "deftfolk", owner], check=False)
-    for channel, title in (("decisions", "Decisions"), ("crew", "Crew (agents)")):
+    for channel, title in team_channels():
         run(mmctl + ["channel", "create", "--team", "deftfolk", "--name", channel, "--display-name", title, "--private"], check=False)
         run(mmctl + ["channel", "users", "add", f"deftfolk:{channel}", owner], check=False)
     status, headers, _ = api("POST", "/users/login", {"login_id": owner, "password": mm["MM_OWNER_PASSWORD"]}, port=port)
     token = headers.get("Token") or sys.exit(f"deftfolk: owner login failed ({status})")
     _, _, me = api("GET", "/users/me", token=token, port=port)
     _, _, team = api("GET", "/teams/name/deftfolk", token=token, port=port)
-    channels = {c: api("GET", f"/teams/{team['id']}/channels/name/{c}", token=token, port=port)[2]["id"] for c in ("decisions", "crew")}
-    updates = {"MM_OWNER_ID": me["id"], "MM_CHANNEL_DECISIONS": channels["decisions"], "MM_CHANNEL_CREW": channels["crew"]}
+    channels = {c: api("GET", f"/teams/{team['id']}/channels/name/{c}", token=token, port=port)[2]["id"] for c, _ in team_channels()}
+    updates = {"MM_OWNER_ID": me["id"], **{f"MM_CHANNEL_{c.upper()}": cid for c, cid in channels.items()}}
     pack = json.loads((CREW / "hermes/profiles.json").read_text())
-    for name in pack["profiles"]:
+    for name, spec in pack["profiles"].items():
+        if spec.get("bot") is False:  # D-156: case workers and advisors have no chat identity
+            continue
         var = name.upper().replace("-", "_")
-        display = "PM" if name == "pm" else name.replace("-", " ").capitalize()
+        display = {"pm": "PM", "cto": "CTO", "cmo": "CMO"}.get(name, name.replace("-", " ").capitalize())
         status, _, bot = api("POST", "/bots", {"username": name, "display_name": display, "description": f"Deftfolk {name}"}, token, port)
         uid = bot["user_id"] if status in (200, 201) else api("GET", f"/users/username/{name}", token=token, port=port)[2]["id"]
         api("POST", f"/teams/{team['id']}/members", {"team_id": team["id"], "user_id": uid}, token, port)

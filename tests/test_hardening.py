@@ -1082,10 +1082,17 @@ class Authority(unittest.TestCase):
 
     def test_profile_write_tools_are_pinned(self):
         profiles = json.loads((CREW / "hermes/profiles.json").read_text())["profiles"]
-        self.assertEqual(set(profiles), set(WRITE_TOOLS), "a new profile needs its write tools pinned here")
+        spec = {n for n, p in profiles.items() if p.get("spec_persona")}  # D-156: from the specification, all low-trust
+        self.assertEqual(set(profiles) - spec, set(WRITE_TOOLS), "a new hand-written profile needs its write tools pinned here")
         for name, p in profiles.items():
             writes = {t for t in p["github_tools"] if not READ_TOOL.search(t)}
-            self.assertEqual(writes, WRITE_TOOLS[name], f"{name}: write-capable GitHub tools changed")
+            self.assertEqual(writes, WRITE_TOOLS.get(name, set()), f"{name}: write-capable GitHub tools changed")
+        for name in spec:  # the specification's personas hold no App, board, memory, web or write tool
+            p = profiles[name]
+            self.assertIsNone(p["github_app"], name)
+            self.assertFalse(set(p["toolsets"]) & {"kanban", "memory", "terminal", "file", "code_execution", "cronjob",
+                                                   "web", "search", "browser", "delegation"}, name)
+            self.assertLessEqual(set(p["github_tools"]), {"get_file_contents"}, name)
 
     def test_low_trust_profiles_hold_no_writes(self):  # D-116, D-121, D-123: Researcher and Marketing write nothing
         profiles = json.loads((CREW / "hermes/profiles.json").read_text())["profiles"]

@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: Deftfolk/skills
-          ref: 8568d1ee2db5cfcc54f292622839b03508241f6a
+          ref: 9ee23890e7abcc643664f8ee95726a8122c1215d
           path: .local/spec/skills
           persist-credentials: false
       - uses: actions/setup-python@v5

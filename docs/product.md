@@ -80,6 +80,8 @@ Deftfolk's value is in what it does for the owner, not in its components. Every 
 
 **Order of work (D-141):** the P0 items in the order above, then the P1 items. Within them, proving what is built offline comes before building more: completion on merge, the review package and the reminders observed live, and an unaided install by a new owner. The earlier reliability order (D-127: the Temporal process layer, model fallback, the Researcher's own container, spend caps) continues inside P0.2, P0.5 and P1. More personas (Sales) wait until the P0 items hold. Every step is measured against the success measures below.
 
+**Updated 2026-12-24 (owner, D-153 to D-156):** Deftfolk runs from the Deftfolk/skills specification, so its journeys are the requirements and its build order applies: the field journey with visible teammate dialogue first, then delivery and release. The crew gains the specification's personas now (D-156), ahead of the P0 items above, because the owner wants the full team in Mattermost. GitHub authority and the owner's approvals are unchanged.
+
 ## v1 features
 
 Each feature exists because a flow step or a rule needs it. "Done when" is the acceptance condition.
