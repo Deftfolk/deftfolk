@@ -66,6 +66,7 @@
   "secret_prefix": "deftfolk-sre"
  },
  "integrations": {
+  "openshell": {"mode": "bundled", "gateway_port": 19706},
   "prometheus": {
    "mode": "bundled",
    "url": "http://127.0.0.1:19702"
@@ -91,7 +92,7 @@
   }
  },
  "holmes": {
-  "placement": "pod",
+  "placement": "sandbox",
   "model": "sre",
   "tool_prefix": "deftfolk",
   "toolsets": [
@@ -136,5 +137,6 @@
   "skills": "skills",
   "rules": "rules",
   "playbooks": "playbooks"
- }
+ },
+ "flow": {"enabled": true, "port": 19707, "ui_port": 19708}
 }
