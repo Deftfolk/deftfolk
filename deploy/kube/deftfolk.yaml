@@ -322,8 +322,7 @@ spec:
       # install's secret and pokes the affected workflows; a poke only says "look now", the workflows re-read GitHub and
       # re-check the approval as on every poll. Off unless DEFTFOLK_GITHUB_EVENTS=1 (then it idles with no socket).
       # Holds the Temporal address, the webhook secret and the repository list only: no App key, token or board.
-      # On the host's loopback for `deftfolk events forward` (gh webhook forward); in Kubernetes or OpenShift, route
-      # an ingress to container port 8790, path /github (docs/architecture.md).
+      # On the host's loopback only, for `deftfolk events forward` (gh webhook forward); a public endpoint is future work.
       image: ${HERMES_IMAGE}
       command: ["/opt/deftfolk-worker/bin/python", "/opt/deftfolk/process/events.py"]
       env:
