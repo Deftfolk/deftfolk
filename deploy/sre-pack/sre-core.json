@@ -1,7 +1,7 @@
 {
   "_doc": "The pinned sre-core release Deftfolk's SRE agent runs. Verify before use: gh attestation verify oci://<image> --repo Deftfolk/sre-core --deny-self-hosted-runners --source-ref refs/heads/main. Bump through a PR that runs the conformance check and the eval.",
-  "image": "ghcr.io/deftfolk/sre-core@sha256:ca18712ceae10bec84e659559ab1dcd43f0e9d5b2fc9b613ee3cb42541d69fb1",
-  "commit": "ed822b3711fa1af36015c6d9a9da1c25379d957f",
-  "collection": "deftfolk-sre_core-1.1.1.tar.gz",
-  "collection_sha256": "6f0862556b3bb4ab119cecfe8ccb26b3c6dd12733bf9196231da0794358264a2"
+  "image": "ghcr.io/deftfolk/sre-core@sha256:068b82f55c5767dcb0bc854aef72474aa5737394411ccaf35080faa5adbf7acb",
+  "commit": "6460c278d8e8a6efecd2d1a20a5711934c228a8d",
+  "collection": "deftfolk-sre_core-1.1.2.tar.gz",
+  "collection_sha256": "3b3c17499e3d04fde6e3866fd3c434c363f4e64835453e59ae7a62bd6e23a551"
 }

@@ -45,7 +45,7 @@
       "team": "deftfolk"
      },
      "annotations": {
-      "summary": "No crew release is pinned (~/.deftfolk/crew-current is missing)",
+      "summary": "No crew release is pinned (crew-current is missing in the instance directory, DEFTFOLK_DIR)",
       "skill": "stack-down",
       "description": "`deftfolk up`, configure and heartbeat refuse without a pinned release (D-119)."
      }
