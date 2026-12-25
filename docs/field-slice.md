@@ -13,7 +13,7 @@ Status: **design for owner review.** No code yet. It follows [Deftfolk/skills `d
 
 | Need | Existing path reused | What is added |
 |---|---|---|
-| Intake | The owner talks to the Chief of staff in Mattermost. The Chief routes a request as board cards (D-123), with a `Request:` parent for multi-step work. | The Chief opens a `Case:` parent for a field request made in a private case thread. The card carries that thread's channel and root post, the project and revision 1. The Chief skill gains one routing row; it does not judge the case itself. |
+| Intake | The owner's Mattermost identity is already in the Chief of staff profile (`MATTERMOST_ALLOWED_USERS`), and the board makes idempotent cards. | **The host, not a model, creates the case** (walkthrough: "The host authenticates the request and creates a permitted case record"). Each root post the owner writes in the configured case channel becomes one parked `Case:` card, idempotent by post id. The card holds the channel, the root post, revision 1 and the owner's words verbatim. Posts by anyone else, replies and bot posts are not cases. The Chief of staff skill is unchanged. |
 | Stage work | Board cards assigned to a persona with a named skill. `HermesBoard.create` is idempotent by key. | One child card per stage, assigned to the stage's persona with the stage's skill from the pinned specification. The key is the case, revision, stage, attempt and turn. |
 | Ledger and durability | `RequestWorkflow` follows a parent card and its children, with a ledger. `OfficeWorkflow.requests` starts it. | `RequestWorkflow` follows `Case:` parents too (versioned with `workflow.patched`). For a case, it takes the field graph as an input: version, sha256 digest and stages, read and validated by an activity before the run starts, never from disk inside workflow code (guide step 6). It advances only on an outcome key the current stage allows. An unknown outcome blocks once. |
 | Posting | `Activities.post` → `Mattermost.post`: idempotent by key, read back after a lost response. | `root_id` support, so a turn is a reply in the case thread. The returned post id is kept as the receipt. The read-back also checks the root. Existing posts are unchanged. |
@@ -42,14 +42,14 @@ PM is real. Its `scope` card uses the specification's `df-scope-change` skill, c
 
 ## Switch and rollback
 
-- **Switch:** `DEFTFOLK_CASES=1` in the Chief of staff profile environment, off by default. When off, the Chief routes no `Case:` card, `OfficeWorkflow` starts no case ledger and nothing changes.
+- **Switch:** `DEFTFOLK_CASES=1` and `DEFTFOLK_CASE_CHANNEL=<channel id>` in the Chief of staff profile environment, off by default. When off, the intake creates no `Case:` card, `OfficeWorkflow` starts no case ledger and nothing changes.
 - **Rollback:** turn the switch off. Running case ledgers finish their current card and stop advancing. Existing request, delivery and draft workflows are untouched, and the patch gates keep old histories replaying.
 
 ## Tests (guide steps 3 and 4), all with fake transports
 
 Each is a time-skipping Temporal test with `FakeBoard` and `FakeMattermost`:
 
-1. **Normal path:** the owner's opening message in a private thread → intake → reproduce (FDE double asks the Product Engineer double) → technical (hash proposed, FDE challenge, hash withdrawn) → scope (PM). Assert actors, audience (every post in the one thread, nothing in #crew or #decisions apart from the existing spec-ready notice), stages and the final `scoped` outcome. The owner sends no further message.
+1. **Normal path:** the owner's opening post in the case channel → host intake → intake → reproduce (FDE double asks the Product Engineer double) → technical (hash proposed, FDE challenge, hash withdrawn) → scope (PM). Assert actors, audience (every post in the one thread, nothing in #crew or #decisions apart from the existing spec-ready notice), stages and the final `scoped` outcome. The owner sends no further message.
 2. **Peer dialogue proof (`df-peer-dialogue`):** one PM question reaches two teammates; their answers, a challenge and a revision all land in the same visible thread with no owner prompt.
 3. **Duplicate delivery:** the same turn is delivered twice → one card, one post.
 4. **Lost acknowledgement:** a post succeeds but its response is lost → read back, no second post.
@@ -74,6 +74,10 @@ When test 1 passes, `crew/spec.json` marks `field` as built with its acceptance 
 - The remaining gaps, changed files and rollback.
 
 All offline. A live run needs the owner's authorisation, a private case channel and, for the doubled roles, new profiles.
+
+## Change after review
+
+The first draft had the Chief of staff open the `Case:` card. That trusted a model to write the binding, and it is not what the walkthrough says, so the host's intake does it instead (above).
 
 ## Questions for the owner
 
