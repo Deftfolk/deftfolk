@@ -65,6 +65,11 @@ def state_root() -> Path:
     return Path(pack()["namespace"]["state_root"]).expanduser()
 
 
+def instance_dir() -> Path:
+    """Deftfolk's instance directory (DEFTFOLK_DIR, default ~/.deftfolk), absolute: the host jobs run outside this shell."""
+    return Path(os.environ.get("DEFTFOLK_DIR") or Path.home() / ".deftfolk").expanduser().resolve()
+
+
 def secrets_dir() -> Path:
     return state_root() / "secrets"
 
@@ -201,7 +206,9 @@ def playbook_argv(binary: str, core: Path, play: str, pin: dict, check: bool = F
     if mode not in ("dry-run", "execute"):
         die(f"SRE_ACTUATOR_MODE must be dry-run or execute, not {mode!r}")
     extra = {"sre_pack_file": str(PACK_FILE), "sre_secrets_dir": str(secrets_dir()), "sre_core_dir": str(core),
-             "sre_image": pin["image"], "sre_actuator_mode": mode}
+             "sre_image": pin["image"], "sre_actuator_mode": mode,
+             # the pack's plugin (deploy/sre-pack/plugins.py) reads this instance's switch, pin and agents in the host jobs
+             "sre_extra_env": {"DEFTFOLK_DIR": str(instance_dir())}}
     if skip_eval:
         extra["skip_eval"] = True
     return [binary, str(core / PLAYBOOKS / play), *(["--check", "--diff"] if check else []), "-e", json.dumps(extra, sort_keys=True)]

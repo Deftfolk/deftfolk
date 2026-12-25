@@ -172,13 +172,20 @@ class Playbooks(Base):
         self.assertEqual(argv[2:4], ["--check", "--diff"])
         extra = json.loads(argv[-1])
         self.assertEqual(extra, {"sre_pack_file": str(ds.PACK_FILE), "sre_secrets_dir": str(self.root / "secrets"),
-                                 "sre_core_dir": str(self.root / "core"), "sre_image": PIN["image"], "sre_actuator_mode": "execute"})
+                                 "sre_core_dir": str(self.root / "core"), "sre_image": PIN["image"], "sre_actuator_mode": "execute",
+                                 "sre_extra_env": {"DEFTFOLK_DIR": str(ds.instance_dir())}})
         with mock.patch.dict("os.environ", {"SRE_ACTUATOR_MODE": "dry-run"}):
             skip = json.loads(ds.playbook_argv("x", self.root / "core", "install.yml", PIN, skip_eval=True)[-1])
         self.assertEqual((skip["skip_eval"], skip["sre_actuator_mode"]), (True, "dry-run"))
         with mock.patch.dict("os.environ", {"SRE_ACTUATOR_MODE": "yolo"}), self.assertRaises(SystemExit), \
                 contextlib.redirect_stderr(io.StringIO()):
             ds.playbook_argv("x", self.root / "core", "install.yml", PIN)
+
+    def test_the_host_jobs_get_this_instance_directory(self):
+        """The observer's plugin reads the instance's pin and switch: a custom DEFTFOLK_DIR must reach the host jobs."""
+        with mock.patch.dict("os.environ", {"DEFTFOLK_DIR": str(self.root / "instance")}):
+            extra = json.loads(ds.playbook_argv("x", self.root / "core", "install.yml", PIN)[-1])
+        self.assertEqual(extra["sre_extra_env"], {"DEFTFOLK_DIR": str((self.root / "instance").resolve())})
 
     def test_commands_run_the_core_playbooks(self):
         fake_core(self.root / "core")
