@@ -1,44 +1,20 @@
 # Deftfolk
 
-**A self-hosted digital team that builds your software while you are away. You set the direction; the team talks it through, builds it, checks it and brings back only the decisions that need you.**
+**A self-hosted AI team that builds your software while you are away. You set the direction. The team talks it through in front of you, builds it, checks it, and brings back only the decisions that need you.**
 
 [![check](https://github.com/Deftfolk/deftfolk/actions/workflows/check.yml/badge.svg)](https://github.com/Deftfolk/deftfolk/actions/workflows/check.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)
 
-Deftfolk is a digital product team you run yourself. Thirty-one AI teammates, each with a name, a role and its own identity in your Mattermost, work together the way a small team does: a Chief of staff takes your request, a product manager scopes it, engineers and advisors weigh in where their judgment matters, an Engineer builds it and an independent Reviewer checks it. You see them talk to each other in one thread, and the result arrives as a reviewed pull request in your GitHub repository.
+Most AI coding tools are one agent you drive. Deftfolk is a team you manage. Thirty-one named teammates live in your Mattermost and talk to each other where you can see it. GitHub, not the model, decides what they may touch. A second harness on a different model family checks every change. Durable workflows keep the work moving while you are offline. And it all runs on your Mac, with the models you choose.
 
-You stay in charge with three touches: ask, approve the spec, merge. Everything between them, from scoping and building to review, retries and conflict recovery, runs without you. GitHub enforces that boundary outside the model: the teammates work under their own identities, and only you approve work and merge it. Deftfolk runs on your Mac with any OpenAI-compatible model endpoint you choose.
+You touch the work three times: ask, approve the spec, merge.
 
-**Who it is for.** Builders who own software products across several GitHub repositories and have more to ship than uninterrupted time to ship it, typically experienced developers who already use Claude Code, Codex or OpenCode. Those tools are excellent at writing a change while you watch. Deftfolk is the team around them: it decides what to build with you, coordinates the people-shaped work (specs, reviews, follow-ups, what is waiting on you) and keeps delivering while you are doing something else.
+## What it feels like
 
----
+Before lunch you write one line in `#team`. The Chief of staff reads the code first, then pulls in the PM and the Product engineer. The PM asks the engineer one question, writes a spec with testable criteria, and `#decisions` asks you to approve it. You add one label in GitHub. When you come back, a pull request is waiting. A different model has reviewed it against every criterion, and `#decisions` says it is ready to merge.
 
-## A team you hire, not a tool you prompt
-
-Each teammate is a persistent persona with a name, one clear role, its own Mattermost bot and its own working context: a persona file, skills, tools and the conversation history of its threads. The Chief of staff is your front door. It assigns work to the teammate who owns it and follows it to the end, but does not do that teammate's work itself.
-
-| Group | Teammates | What they do |
-|---|---|---|
-| **Front door** | Chief of staff | Takes your requests, assigns them by mention, follows work through, sends the morning brief and escalates with options |
-| **Product, engineering and marketing** | PM, Product engineer, CTO, Researcher, Marketing, CMO | Specs, product judgement, technical answers grounded in the code, sourced research and write-ups of what shipped |
-| **Advisors** (21) | Solution architect, Security engineer, UX designer, Platform engineer, Data and AI engineer, Engineering manager, Technical writer, Product analyst, FinOps analyst, Open-source maintainer, Privacy and Legal specialists, and others | Answer questions in their field when a teammate or you mention them |
-| **Case workers** (3) | Forward deployed engineer, Support engineer, Solutions engineer | Carry field and support cases in `#cases` |
-| **Builders on GitHub** | Engineer, Reviewer, Release | Build approved specs as pull requests, review them independently, draft releases. Each runs in a fresh GitHub-hosted VM under its own GitHub App |
-
-The Chief of staff and the PM keep their own memory and run scheduled jobs (the brief, the weekly review, feedback triage). The other personas hold fewer tools by design: most have no GitHub credentials, and the Researcher can only search and read the web. The full list is in [crew/hermes/profiles.json](crew/hermes/profiles.json).
-
-## How the team works without you
-
-1. **You ask once** in `#team`, for example: "@chief-of-staff make `greet()` reject empty names in owner/tool".
-2. **The Chief of staff assigns it** by mentioning the teammates who own it. They stay in your thread.
-3. **Teammates consult each other** in the thread, each under its own name, and answer with evidence from the code until they agree on the change.
-4. **The PM writes the spec**: a GitHub issue with testable acceptance criteria. `#decisions` tells you it is ready.
-5. **You approve once** by adding the `agent:ready` label in GitHub.
-6. **The Engineer builds** a pull request with tests. **The Reviewer**, on a different model family, checks every criterion against evidence. Failures, conflicts and flaky runs are retried within limits.
-7. **You merge** when `#decisions` says it is ready.
-
-A real `#team` thread from 2026-12-25, trimmed (Deftfolk's own sandbox repository). The owner posted one message; everything after it came from the crew, each teammate as its own Mattermost bot:
+This is a real `#team` thread from 2026-12-25, trimmed, on Deftfolk's own sandbox repository. The owner posted one message. Every reply came from the crew, each teammate as its own Mattermost bot:
 
 > **You:** @chief-of-staff please ask @pm and @product-engineer whether `greet()` in Deftfolk/deftfolk-sandbox should reject an empty name the way `farewell()` and `shout()` do. Views only for now: no card, no issue.
 >
@@ -50,26 +26,70 @@ A real `#team` thread from 2026-12-25, trimmed (Deftfolk's own sandbox repositor
 >
 > **Chief of staff** (+85 s): Both agree, and it matches what I verified: add the plain empty-name check; don't copy `whisper()`'s strip-then-reject. Whether to spec it is your call.
 
-Later that day the same request, asked as a change, became spec #62 in that thread, an Engineer pull request (#64) and an independent review that passed every criterion.
+Later that day the same request, asked as a change, became spec #62, an Engineer pull request (#64) and an independent review that passed every criterion.
 
-**Your touchpoints are three: ask, approve the spec, merge.** Measured live:
+**Measured live, on Deftfolk's own repositories:**
 
-- For one small, single-file change in Deftfolk's sandbox repository, about 37 minutes from request to merge, with no owner actions beyond those three. That is one data point, not a promise: time depends on the size of the change, how many questions the spec needs, how long CI and review take, whether a fix round is needed, and how soon you approve and merge. Larger features, changes across several files or repositories, and anything routed to design first take longer. `deftfolk outcomes` reports the real medians and spread for your own repositories.
-- In an unattended trial, 14 of 14 merged pull requests needed no edits from the owner, and merge conflicts were recovered automatically by replacement runs.
+- **14 of 14** merged pull requests in an unattended trial needed no edits from the owner. Merge conflicts were rebuilt automatically by replacement runs.
+- **About 37 minutes** from request to merge for one small, single-file change, with no owner action beyond ask, approve and merge. That is one data point, not a promise. Bigger changes, more questions, slower CI, a fix round or a late approval all take longer. `deftfolk outcomes` reports the real medians and spread for your own repositories.
 
-These are early measurements on Deftfolk's own repositories, not on outside users' projects. A morning brief lists what is ready, what needs a decision and what failed. Everything else goes to the muted `#activity` feed.
+These are early measurements on Deftfolk's own projects, not on outside users' projects.
 
-## Where it differs from chat-bot teams
+## Why Deftfolk
 
-Team bot products such as Grok Team Bots, and agent features in Claude Code, Codex and OpenCode, already offer named assistants, a coordinating bot, memory, scheduled work and sandboxes. Deftfolk does not replace your coding agent, and it is not the only way to get those capabilities. It makes a few different choices, aimed at shipping software:
+No single piece below is new. The combination is the point.
 
-- **It ships through GitHub.** Work ends as merged pull requests, and the record is GitHub's issues, pull requests and reviews.
-- **Authority is enforced outside the model.** Each agent has its own GitHub App with fixed permissions. Branch protection and the approval label decide what starts and what merges, and only you merge. A chat message never authorises anything.
-- **Verification is independent.** The Reviewer runs on a different model family from the Engineer, under its own identity, and cannot approve.
-- **Workflows are durable.** Temporal keeps each delivery's state across restarts and upgrades, re-checks your approval before every dispatch and posts each decision once.
-- **You host it, with any model.** Mattermost, the personas and the workflows run on your Mac. Model calls go only to the OpenAI-compatible endpoint you choose.
+**1. A team you can watch.** Thirty-one teammates, each with a name, one role and its own Mattermost bot, work in your threads. You see the Chief of staff assign, the PM question the Product engineer, and the team converge on evidence from the code. It is not one hidden agent returning a diff.
 
-If you are happy with hosted models and agents acting as your own GitHub identity, hosted tools are less work to run. Deftfolk builds on [Hermes Agent](https://github.com/NousResearch/hermes-agent), [GitHub Agentic Workflows](https://github.com/github/gh-aw), Temporal, Mattermost, SearXNG, Podman and restic. A longer comparison is in the [landscape](docs/landscape.md).
+**2. It can't go rogue.** Authority lives in GitHub, outside the model. Each builder works under its own GitHub App with fixed permissions and writes only through validated safe outputs. Work starts only from your `agent:ready` label, and only you merge. The coding agents run in GitHub's sandbox, never on your Mac, and a chat message never authorises anything.
+
+**3. It checks itself.** The builder and the reviewer use different harnesses on different model families: in the reference setup, `pi` on GLM builds and Codex on Qwen reviews. The Reviewer checks every acceptance criterion against the exact head and cannot approve. Each pull request carries an evidence table, and code, not a model, holds back a review that lacks it.
+
+**4. It keeps working without you.** [Temporal](https://temporal.io) workflows wait, retry with backoff, rebuild conflicting pull requests and survive restarts and upgrades. They re-check your approval before every dispatch and post each decision once. You are pulled in only for decisions, with one reminder after a day and one escalation after three.
+
+**5. You own it.** Chat, personas and workflows run on your Mac in a Podman pod. Point it at any OpenAI-compatible endpoint, including open-weight models on infrastructure you control. Personas and skills are plain files in git. MIT licensed.
+
+## Deftfolk vs other tools
+
+| | Coding agent you drive (Claude Code, Codex, OpenCode) | Chat-bot team products (for example Grok Team Bots) | Issue-to-PR agents (for example GitHub Copilot's coding agent) | Deftfolk |
+|---|---|---|---|---|
+| **Shape** | One agent, one session, you steer | Named bots in a hosted chat | One agent turns an assigned issue into a pull request | A team that scopes, specs, builds and reviews |
+| **Who decides what to build** | You, turn by turn | You and the bots, in chat | You write the issue | The team works it out with you; you approve the spec |
+| **Who reviews** | You | You | You, plus optional automated review | A different harness on a different model family, then you |
+| **Authority** | Usually your own credentials on your machine | The product's permissions | GitHub permissions, hosted by GitHub | Per-agent GitHub Apps, safe outputs, your label and your merge |
+| **When you're away** | Stops when the session ends | Depends on the product | Works the assigned issue in the background | Durable workflows retry, recover and wait for you |
+| **Hosting and models** | Local or vendor cloud; vendor or chosen models | Hosted | Hosted | Self-hosted, any OpenAI-compatible model |
+| **Where it is better than Deftfolk** | Faster for one task you watch; no setup | Hosted, no setup, general-purpose | Built into GitHub; almost no setup | Not for a single quick change you want now |
+
+Deftfolk does not replace your coding agent. It is the team around one, and it takes real setup: a Mac, a GitHub organization, one GitHub App per agent and a model endpoint. If you are happy with hosted models and agents that act as you, hosted tools are less work. Deftfolk builds on [Hermes Agent](https://github.com/NousResearch/hermes-agent), [GitHub Agentic Workflows](https://github.com/github/gh-aw), Temporal, Mattermost, SearXNG, Podman and restic. A longer comparison is in the [landscape](docs/landscape.md).
+
+**Who it is for.** Builders who own software across several GitHub repositories and have more to ship than uninterrupted time to ship it, typically experienced developers who already use Claude Code, Codex or OpenCode.
+
+## The team
+
+Each teammate is a persistent persona with a name, one clear role, its own Mattermost bot and its own working context: a persona file, skills, tools and the history of its threads. The Chief of staff is your front door. It assigns work to the teammate who owns it and follows it to the end, but does not do that teammate's work itself.
+
+| Group | Teammates | What they do |
+|---|---|---|
+| **Front door** | Chief of staff | Takes your requests, assigns them by mention, follows work through, sends the morning brief and escalates with options |
+| **Product, engineering and marketing** | PM, Product engineer, CTO, Researcher, Marketing, CMO | Specs, product judgement, technical answers grounded in the code, sourced research and write-ups of what shipped |
+| **Advisors** (21) | Solution architect, Security engineer, UX designer, Platform engineer, Data and AI engineer, Engineering manager, Technical writer, Product analyst, FinOps analyst, Open-source maintainer, Privacy and Legal specialists, and others | Answer questions in their field when a teammate or you mention them |
+| **Case workers** (3) | Forward deployed engineer, Support engineer, Solutions engineer | Carry field and support cases in `#cases` |
+| **Builders on GitHub** | Engineer, Reviewer, Release | Build approved specs as pull requests, review them independently, draft releases. Each runs in a fresh GitHub-hosted VM under its own GitHub App |
+
+The Chief of staff and the PM keep their own memory and run scheduled jobs (the brief, the weekly review, feedback triage). The other personas hold fewer tools by design: most have no GitHub credentials, and the Researcher can only search and read the web. The full list is in [crew/hermes/profiles.json](crew/hermes/profiles.json).
+
+## How a request flows
+
+1. **You ask once** in `#team`, for example: "@chief-of-staff make `greet()` reject empty names in owner/tool".
+2. **The Chief of staff assigns it** by mentioning the teammates who own it. They stay in your thread.
+3. **Teammates consult each other** in the thread, each under its own name, with evidence from the code, until they agree.
+4. **The PM writes the spec**: a GitHub issue with testable acceptance criteria. `#decisions` tells you it is ready.
+5. **You approve once** by adding the `agent:ready` label in GitHub.
+6. **The Engineer builds** a pull request with tests. **The Reviewer**, on a different model family, checks every criterion against evidence. Failures, conflicts and flaky runs are retried within limits.
+7. **You merge** when `#decisions` says it is ready.
+
+A morning brief lists what is ready, what needs a decision and what failed. Everything else goes to the muted `#activity` feed.
 
 ## Core features
 
