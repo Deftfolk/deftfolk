@@ -28,10 +28,15 @@ Few places, each with one meaning.
 |---|---|---|---|
 | **DM with the Chief of staff** | The front door. Conversations, requests, questions | Owner and Chief of staff | Start everything here |
 | **#decisions** | The inbox: only things that need the owner | Chief of staff, Product, Marketing, Sales | Keep notifications on. Empty means nothing needs you |
-| **#crew** | The activity feed: started, shipped, FYI | Chief of staff, Product, Marketing | Muted; glance when curious |
-| **DM with Product, Marketing or Sales** | Optional conversations with a persona (shape an idea, a write-up, a post) | Owner and that persona | Only when the owner wants to think something through |
+| **#team** | Where the owner asks and the team discusses, one thread per request (D-158; `#crew` before D-159) | Owner and every persona bot, by mention | Post a request; follow its thread |
+| **#activity** | The automatic feed: started, opened, shipped, FYI (D-159) | Chief of staff (its feed job and the delivery workflow) | Muted when created; glance when curious |
+| **DM with a persona** | A private conversation with one persona (shape an idea, a write-up, a post) | Owner and that persona | Only when the owner wants to think something through |
 
-Every #decisions post follows one shape: **what** (one line), **why it needs you**, **one link**, and **what happens if you do nothing**. A post that does not need the owner goes to #crew.
+Every #decisions post follows one shape: **what** (one line), **why it needs you**, **one link**, and **what happens if you do nothing**. A post that does not need the owner goes to #activity. The feed never posts into #team, so #team holds only conversation.
+
+**From a direct message to the team (D-159).** In a direct message no other bot can see the conversation or be notified. When the Chief of staff or Product needs another role there, it ends its reply with one line, `Team thread: <usernames> | <question>`, and its own script-only job (`team-handoff`, every minute, no model) opens a root post in #team from that persona's bot: the teammates mentioned, its question and the owner's words, escaped. It replies in the direct message with the link, and the conversation continues in the thread. The root's props name the owner's direct-message post, and the binder reads that post back before results or delivery updates follow the request into the thread (`thread_binding.check`): the post must be live and the owner's, in the direct channel between the owner and the root's author, and the author a crew bot. Every other persona has no jobs (low-trust profiles, D-121), so in a direct message it names the teammates and the question and asks the owner to post it in #team.
+
+**Mattermost's own assistant is off (D-159).** Mattermost ships an AI plugin ("Agents", `mattermost-ai`) with its own bots and assistant identity. Beside the crew it would be a second assistant answering in the same place, with its own model access and none of the crew's authority rules, so `mattermost-setup` disables it, keeps Playbooks disabled and leaves Calls as it is. Threads are always collapsed into the Threads view (`CollapsedThreads: always_on`) and the owner follows every thread they post in (`ThreadAutoFollow`). Setup also files the owner's sidebar into "Team" (#team, #cases, #decisions) and "Feeds" (#activity, #ops) once, without undoing the owner's own arrangement later.
 
 Nothing to chase (V2): a decision still waiting after a day comes back once as "Reminder, waiting 1 day: …", and after three days once more as "Escalation, waiting 3 days: …", the same post with the same options. Then it stays quiet. Acting (adding the label, merging, closing) stops it, and nothing is posted while the office is stopped. Outbox `[draft]` pull requests waiting for a merge are reminded the same way (D-129).
 
@@ -42,7 +47,7 @@ One loop, started by the spec and closed by the release (see [product.md](produc
 | Persona | Role | Responsible for | Not responsible for | Where the owner meets it | Voice |
 |---|---|---|---|---|---|
 | **Owner** (human) | Decides | Direction (mission, goals), approving work, merging, publishing, limits | Coordinating, chasing, checking agent output line by line | — | — |
-| **Chief of staff** | The front door and coordinator | Understanding requests, routing them, following work to the end, the daily brief, escalating with options, starting a release draft when asked | Specs, goals, research, marketing copy, gathering another persona's sources, relaying drafts, code, reviews, any authority | DM (always), #decisions, #crew | Short, factual, always with links and evidence |
+| **Chief of staff** | The front door and coordinator | Understanding requests, routing them, following work to the end, the daily brief, escalating with options, starting a release draft when asked | Specs, goals, research, marketing copy, gathering another persona's sources, relaying drafts, code, reviews, any authority | DM (always), #decisions, #team, #activity | Short, factual, always with links and evidence |
 | **Product** | Product judgement and research | Direction (`hq/goals.md`), research questions handed to the Researcher on the board and acting on the briefs, turning evidence into testable specs, triaging outside feedback with draft replies, the weekly plan and review against the goals | Building, approving, replying to users in public | #decisions (research briefs, specs ready, feedback, weekly review), optional DM | Evidence first; proposes, never decides |
 | **Engineer** (worker) | Builds | One approved issue at a time as a pull request with tests; fixes when asked | Choosing work, merging | GitHub pull requests | Pull request descriptions |
 | **Reviewer** (worker) | Checks independently | Judging each acceptance criterion with evidence, on a different vendor's model | Approving, fixing | GitHub reviews | Verdict with file-and-line evidence |
@@ -82,11 +87,11 @@ Start: Mattermost DM ("we need X").
 1. The Chief of staff restates it and hands it to Product (`conversation` skill, Spec card).
 2. Product opens a spec issue (`write-spec`).
 3. **#decisions:** "Spec ready: X. Approve to build: [issue]". The owner adds `agent:ready` in GitHub.
-4. Engineer builds, Reviewer reviews, the delivery workflow follows up (D-124). Progress goes to **#crew**.
+4. Engineer builds, Reviewer reviews, the delivery workflow follows up (D-124). Progress goes to **#activity**, and to the request's thread in #team (D-158).
 5. **#decisions:** "Ready to merge: X, tests and review passed: [PR]". The owner merges in GitHub.
-6. **#crew:** "Shipped X".
+6. **#activity:** "Shipped X".
 
-Support: `conversation`, `write-spec`, the delivery workflow (D-124). **Gaps:** step 3 does not happen; a finished spec is mentioned only in the next daily brief or when asked. "Started" reports go to #decisions today, which makes the inbox noisy; they belong in #crew.
+Support: `conversation`, `write-spec`, the delivery workflow (D-124). **Gaps:** step 3 does not happen; a finished spec is mentioned only in the next daily brief or when asked. "Started" reports go to #decisions today, which makes the inbox noisy; they belong in #activity.
 
 ### J2b The owner writes the idea in GitHub
 
@@ -162,7 +167,7 @@ Start: Mattermost ("write a post about the export work", "draft the announcement
 
 1. The Chief of staff routes the owner's words as one `Marketing: positioning`, `Marketing: launch <name>` or `Marketing: announce <tag>` card.
 2. Marketing (a low-trust Hermes profile with read-only GitHub and no write tools, board, memory or web, D-121, D-123) reads its own sources (`hq/goals.md`, the README, the merged positioning, the release notes), drafts, and checks its draft before returning it.
-3. The draft outbox proposes the result unchanged through `propose-draft` (`persona: marketing`), so it arrives as a pull request under `hq/marketing/`, with one line in #crew.
+3. The draft outbox proposes the result unchanged through `propose-draft` (`persona: marketing`), so it arrives as a pull request under `hq/marketing/`, with one line in #activity.
 4. The owner edits and merges, then publishes it themselves.
 
 Support: the Marketing profile and its `positioning`, `launch-plan` and `announce` skills; `conversation` (routing); the outbox contract. Conformance-tested offline; live test pending. **Gap:** website and page copy in a site repository (drafts reach only `hq/` today), and the outbox's Temporal workflow (D-112).
@@ -194,7 +199,7 @@ Then, once the owner has an issue (D-132):
 7. The Engineer builds on the fork's `deftfolk/base`, the Reviewer checks it independently, and Product posts an explainer on the fork pull request. **#decisions**: "ready to propose upstream" with the exact command.
 8. The owner reads the explainer, makes sure the upstream issue is accepted and assigned to them, and runs `deftfolk contribute publish Deftfolk/<repo>#<pr>`. It shows exactly what it will do, then, as the owner, opens the upstream pull request with one signed-off commit authored by them, filled from the project's template.
 9. Maintainers review. The office opens a review round: Product writes a fix spec and drafted replies in the fork; the owner approves the spec; the crew builds and reviews the fix; **#decisions**: "run `deftfolk contribute push …` and `deftfolk contribute reply …`". The owner runs them. Reminders follow after 1 and 3 days while maintainers wait.
-10. On merge or close, #crew says so and the contribution ends. `deftfolk contribute status` shows every open contribution and what it waits on.
+10. On merge or close, #activity says so and the contribution ends. `deftfolk contribute status` shows every open contribution and what it waits on.
 
 Support: `conversation` (routing), `assess-upstream`, `scout-issues`, `write-spec`, `explain-change`, `review-to-fix-spec`, `upstream_facts.py`, `ContributionWorkflow`, `deftfolk contribute`, the outbox contract. Offline-tested; not yet run live.
 
@@ -228,7 +233,7 @@ Two things must change first:
 | J1 direction | Chief of staff (routes), Product | `conversation`, `set-direction`, outbox contract (`draft_path.py`) to `propose-draft`; merging approves it | Skills and contract exist (D-123); the outbox workflow waits on Temporal (D-112). The earlier Chief-drafted path was proven live (Deftfolk #29) |
 | J2 request to spec | Chief of staff, Product | `conversation`, `write-spec` | Exists |
 | J2 spec ready → owner | Chief of staff | the office workflow (spec-ready notice, D-124) | Exists (D-114) |
-| J2 build to merge | Chief of staff | the delivery workflow, `activity_feed.py` (progress to #crew) | Exists (D-114) |
+| J2 build to merge | Chief of staff | the delivery workflow, `activity_feed.py` (progress to #activity) | Exists (D-114) |
 | J2b owner issue to spec | Product | `write-spec` (from an issue, not only a card), via the feedback job's `IDEAS` | Exists (D-120); live test pending |
 | J3 status | Chief of staff | `conversation`, `needs-you-brief` | Exists |
 | J4 feedback | Product | `feedback-triage` | Exists; live test pending |

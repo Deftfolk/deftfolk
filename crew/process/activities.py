@@ -108,8 +108,9 @@ class Activities:
         # D-154: {"enabled", "channel" (the private case channel id), "owner" (the owner's Mattermost user id),
         # "available" (roles the board can run), "doubles" (labelled test doubles, offline only)}
         self.cases = cases or {"enabled": False}
-        # D-158: {"owner" (the owner's Mattermost user id), "channels" (team channel ids a request thread may be in)};
-        # without it nothing is posted in threads and delivery reports only to #decisions, as before
+        # D-158: {"owner" (the owner's Mattermost user id), "channels" (team channel ids a request thread may be in),
+        # "crew" (the crew bots' usernames, for D-159 hand-off roots)}; without it nothing is posted in threads and
+        # delivery reports only to #decisions, as before
         self.threads = threads or {}
         self.bound = {}  # "owner/repo#N": the thread root its spec card is bound to (only found bindings are kept)
 
@@ -222,15 +223,19 @@ class Activities:
         self.post(render(message), "decisions", message.get("key", ""))
         # D-158: a delivery decision also reaches the owner's request thread, once; #decisions keeps the full post.
         # Not a reminder (the thread is told once), not spec-ready (the PM says that in the thread as itself).
+        # D-159: spec-ready does reach a hand-off thread the Chief of staff opened, which the PM cannot verify (only the
+        # bot in a direct message can read it), so the PM posts nothing there.
         if message.get("repo") and message.get("issue") and not message.get("reminder") \
-                and message.get("situation") != "spec-ready":
+                and (message.get("situation") != "spec-ready"
+                     or (self.thread_for(message["repo"], message["issue"]) or {}).get("handoff")):
             self.thread_say(message["repo"], message["issue"], f"decision-{message['situation']}-{message.get('key', '')}",
                             render(message).splitlines()[0] + " The decision is also in #decisions.", budgeted=False)
 
     def thread_for(self, repo, issue):
         """D-158: the owner's request thread for an issue, checked now, or None. The binding is the `Thread:` line of
         the Spec (or Design) card whose result links the issue; the root must be a live root the owner wrote in a team
-        channel. A request from a direct message, or a card without the line, has none."""
+        channel, or a verified hand-off root (D-159, thread_binding.check). A request from a direct message, or a card
+        without the line, has none."""
         if not self.threads.get("owner"):
             return None
         key = f"{repo}#{issue}"
@@ -243,9 +248,10 @@ class Activities:
             post = self.chat.root_post(self.bound[key])
         except ThreadUnavailable:
             return None
-        if tb.refused(post, self.threads.get("channels") or (), self.threads["owner"]):
+        if tb.check(post, self.threads.get("channels") or (), self.threads["owner"], self.threads.get("crew") or (),
+                    self.chat.read):
             return None
-        return {"channel": post["channel_id"], "root": self.bound[key]}
+        return {"channel": post["channel_id"], "root": self.bound[key], "handoff": post.get("user_id") != self.threads["owner"]}
 
     def thread_say(self, repo, issue, what, text, budgeted=True):
         """One notice from the Chief of staff in the issue's request thread, once per `what`: the key is the issue and
@@ -271,9 +277,10 @@ class Activities:
 
     @activity.defn(name="tell_crew")
     def tell_crew(self, what: str, title: str) -> None:
-        """One line to the #crew activity feed (D-114), the title neutralised like every feed line."""
+        """One line to the #activity feed (D-114; #crew before D-159), the title neutralised like every feed line. The
+        activity keeps its name, which running workflows schedule."""
         self.running()
-        self.post(f"{what}: {activity_feed.shown(title)}", "crew", what)
+        self.post(f"{what}: {activity_feed.shown(title)}", "activity", what)
 
     def post(self, text, channel, key):
         """B-2 (F-3): every post carries a stable dedupe key from the workflow, the post's own key and its text, and
@@ -761,7 +768,7 @@ class ThreadUnavailable(Exception):
 
 
 class Mattermost:
-    """Posts as the Chief of staff bot: decisions to #decisions, activity to #crew (D-114).
+    """Posts as the Chief of staff bot: decisions to #decisions, the feed to #activity (D-114, D-159).
 
     Idempotent by key (B-2, F-3). Mattermost deduplicates a `pending_post_id` only for 30 seconds, in one server's
     memory, and does not store it (server `deduplicateCreatePost`, `pendingPostIDsCacheTTL`), which does not cover a
@@ -770,6 +777,7 @@ class Mattermost:
     the same key means an earlier attempt succeeded and only its response was lost. A failed read raises (retried),
     never "not posted"."""
     KEY = "deftfolk_key"
+    READ = {"post": "posts", "channel": "channels", "user": "users"}  # D-159: what thread_binding.check reads
     SKEW = 60  # seconds of clock difference allowed between the worker and Mattermost
 
     def __init__(self, url, token, channels):
@@ -817,6 +825,16 @@ class Mattermost:
                 raise ThreadUnavailable(f"thread root {root} is not readable ({e.code})") from None
             raise
 
+    def read(self, kind, oid):
+        """D-159: a "post", "channel" or "user" by id for thread_binding.check, or None when it cannot be read (403, 404:
+        a direct message this bot is not in). Other failures raise (retried)."""
+        try:
+            return self.call("GET", f"{self.READ[kind]}/{oid}")
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 404):
+                return None
+            raise
+
     def thread_keys(self, root):
         """D-158: the keys of this bot's posts in one thread (the whole thread, whatever its age)."""
         if self.me is None:
@@ -845,12 +863,25 @@ class Mattermost:
         return self.call("POST", "posts", body).get("id")
 
     def post(self, text, channel, key=None, since=None):
+        if channel == "activity" and not self.channels.get(channel):
+            return  # D-159: no #activity on this install yet: the feed posts nothing, and never anywhere else
         body = {"channel_id": self.channels[channel], "message": text}
         if key:
             if self.posted(body["channel_id"], key, since):
                 return  # an earlier attempt posted it; its response was lost
             body.update(pending_post_id=key, props={self.KEY: key})
         self.call("POST", "posts", body)
+
+
+def chat_channels(env):
+    """The worker's channels from the Chief of staff's profile (D-159): #decisions, the #activity feed and #team, where
+    request threads live. A profile configured before D-159 has no DEFTFOLK_TEAM_CHANNEL, and its DEFTFOLK_CREW_CHANNEL
+    still holds the id of #crew, which is now #team (renamed in place): the threads keep it and the feed is off until
+    `deftfolk configure` runs. The feed never posts into #team."""
+    team, feed = env.get("DEFTFOLK_TEAM_CHANNEL", ""), env.get("DEFTFOLK_CREW_CHANNEL", "")
+    if not team:
+        team, feed = feed, ""
+    return {"decisions": env.get("MATTERMOST_HOME_CHANNEL", ""), "activity": "" if feed == team else feed, "team": team}
 
 
 def profile_env(home):

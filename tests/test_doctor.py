@@ -183,10 +183,12 @@ class Doctor(unittest.TestCase):
                 mock.patch.object(configure, "run", lambda *a, **k: calls.append(a)):
             with self.assertRaises(SystemExit) as e:
                 configure.configure_hermes()
-        self.assertIn("#crew is not in", str(e.exception))
+        self.assertIn("#team is not in", str(e.exception))
         self.assertIn("deftfolk mattermost-setup", str(e.exception))
         self.assertEqual(calls, [], "nothing reaches Hermes before every bot has its home channel")
         self.assertEqual(configure.home_channel("x", {"mattermost_home_channel": "crew"}, {"MM_CHANNEL_CREW": "c1"}), "c1")
+        self.assertEqual(configure.home_channel("x", {"mattermost_home_channel": "team"}, {"MM_CHANNEL_CREW": "c1"}), "c1",
+                         "D-159: #team is #crew renamed in place, so an install not set up again keeps working")
         with self.assertRaises(SystemExit):
             configure.home_channel("x", {}, {"MM_CHANNEL_CREW": "c1"})
 

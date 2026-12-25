@@ -133,13 +133,25 @@ def web_extract(spec, environ, secrets):
     return backend, env
 
 
+def channel_id(mm, name):
+    """A channel's id from mattermost.env. D-159 renamed #crew to #team in place, keeping its id, so `crew` names the
+    same channel as `team`, and an install that has not run mattermost-setup since still finds it as MM_CHANNEL_CREW."""
+    name = "team" if name == "crew" else name
+    return mm.get(f"MM_CHANNEL_{name.upper()}") or (mm.get("MM_CHANNEL_CREW", "") if name == "team" else "")
+
+
+def crew_bots(pack):
+    """The usernames of the crew's Mattermost bots (D-157): every profile except those without chat identity."""
+    return [n for n, p in pack["profiles"].items() if p.get("bot") is not False]
+
+
 def home_channel(name, spec, mm):
     """The channel id of a bot's home channel. Every bot needs one, or Hermes answers its first direct message with a
     /sethome prompt (D-150)."""
     home = spec.get("mattermost_home_channel", "")
-    if home == "cases" and not mm.get("MM_CHANNEL_CASES"):  # D-157: a case worker lives in #crew until cases are on
-        home = "crew"
-    channel = mm.get(f"MM_CHANNEL_{home.upper()}", "") if home else ""
+    if home == "cases" and not mm.get("MM_CHANNEL_CASES"):  # D-157: a case worker lives in #team until cases are on
+        home = "team"
+    channel = channel_id(mm, home) if home else ""
     if not channel:
         sys.exit(f"deftfolk: {name} has no Mattermost home channel"
                  + (f": #{home} is not in {SECRETS}/mattermost.env; run 'deftfolk mattermost-setup' first" if home
@@ -231,7 +243,11 @@ def configure_hermes():
         if spec.get("jobs"):
             lines["DEFTFOLK_REPOS"] = os.environ.get("CONNECTED_REPOS", "").strip('"')
             lines["DEFTFOLK_OWNER"] = owner_login()
-            lines["DEFTFOLK_CREW_CHANNEL"] = mm.get("MM_CHANNEL_CREW", "")  # the Temporal worker's #crew lines (D-124)
+            # D-159: the Temporal worker's automatic feed lines (D-124) go to #activity, never to #team; an install
+            # that has not run mattermost-setup since has no #activity yet, and then the feed posts nothing
+            lines["DEFTFOLK_CREW_CHANNEL"] = mm.get("MM_CHANNEL_ACTIVITY", "")
+            lines["DEFTFOLK_TEAM_CHANNEL"] = channel_id(mm, "team")  # D-158 request threads, and D-159 hand-offs
+            lines["DEFTFOLK_CREW_BOTS"] = " ".join(crew_bots(pack))  # D-159: who may open a hand-off thread
             lines.update(case_env(mm))  # D-154: the worker's case switch and channel
             lines["DEFTFOLK_TIMEZONE"] = owner_timezone()  # D-128: spend windows are the owner's day and month
         env = {f"L_{i}": f"{k}={v}" for i, (k, v) in enumerate(lines.items())}
@@ -388,10 +404,10 @@ def delivery_target(deliver, mm):
     platform, _, channel = deliver.partition(":")
     if platform != "mattermost" or not channel:
         return deliver
-    channel_id = mm.get(f"MM_CHANNEL_{channel.upper()}")
-    if not channel_id:
+    found = channel_id(mm, channel)
+    if not found:
         raise SystemExit(f"deftfolk: unknown Mattermost channel '{channel}' in a job; run 'deftfolk mattermost-setup'")
-    return f"mattermost:{channel_id}"
+    return f"mattermost:{found}"
 
 
 def apply_job(profile, job, mm=None):
@@ -469,8 +485,67 @@ def cases_on():
 
 
 def team_channels():
-    """The private channels `configure mattermost` keeps: #decisions and #crew always, #cases when cases are on."""
-    return (("decisions", "Decisions"), ("crew", "Crew (agents)")) + ((("cases", "Cases"),) if cases_on() else ())
+    """The private channels `configure mattermost` keeps (D-159): #decisions, #team (where the owner asks and the team
+    discusses, in threads) and #activity (the muted automatic feed) always, #cases when cases are on."""
+    return (("decisions", "Decisions"), ("team", "Team"), ("activity", "Activity")) + ((("cases", "Cases"),) if cases_on() else ())
+
+
+# D-159: Mattermost's own assistant ("Agents", plugin id mattermost-ai; mattermost-plugin-ai before its 1.0) is a second
+# assistant identity beside the crew, so setup disables it; Playbooks stays disabled and Calls is left as it is. Threads
+# are always collapsed into the Threads view and the owner follows every thread they post in or are mentioned in.
+DISABLED_PLUGINS = ("mattermost-ai", "mattermost-plugin-ai", "playbooks")
+SERVER_SETTINGS = (("ServiceSettings.CollapsedThreads", "always_on"), ("ServiceSettings.ThreadAutoFollow", "true"))
+# D-159: muted for the owner when #activity is created: unread only on a mention, no desktop or push notification
+MUTED = {"mark_unread": "mention", "desktop": "none", "push": "none", "email": "false"}
+# D-159: the owner's sidebar. Categories are per user; setup only creates them and files a channel that is not yet in
+# any custom category, so the owner's own arrangement is never undone on a re-run.
+CATEGORIES = (("Team", ("team", "cases", "decisions")), ("Feeds", ("activity", "ops")))
+
+
+def rename_crew(team_id, token, port):
+    """D-159: #crew becomes #team in place, so its id, members, history and the stored MM_CHANNEL_* ids keep working.
+    Only when #team does not exist yet and #crew does; True when renamed."""
+    if api("GET", f"/teams/{team_id}/channels/name/team", token=token, port=port)[0] == 200:
+        return False
+    status, _, old = api("GET", f"/teams/{team_id}/channels/name/crew", token=token, port=port)
+    if status != 200:
+        return False
+    status, _, _ = api("PUT", f"/channels/{old['id']}/patch", {"name": "team", "display_name": "Team"}, token, port)
+    if status != 200:
+        sys.exit(f"deftfolk: could not rename #crew to #team ({status})")
+    print("deftfolk: renamed #crew to #team (same channel, same id)")
+    return True
+
+
+def feed_poster(spec):
+    """D-159: a bot that posts the automatic feed (a job delivering to #activity; the Chief of staff's, whose bot the
+    Temporal worker also posts as) is a member of #activity. No other bot is."""
+    return any(job.get("deliver") == "mattermost:activity" for job in spec.get("jobs", []))
+
+
+def mute_for(channel, user_id, token, port):
+    """The channel muted for one member (D-159)."""
+    return api("PUT", f"/channels/{channel}/members/{user_id}/notify_props",
+               {"channel_id": channel, "user_id": user_id, **MUTED}, token, port)[0] == 200
+
+
+def ensure_categories(user_id, team_id, channels, token, port):
+    """D-159: the owner's "Team" and "Feeds" sidebar categories. Skipped, with a note, where the server refuses."""
+    path = f"/users/{user_id}/teams/{team_id}/channels/categories"
+    status, _, data = api("GET", path, token=token, port=port)
+    if status != 200 or not isinstance(data, dict):
+        print(f"deftfolk: note: sidebar categories not set ({status}); arrange the channels by hand")
+        return
+    custom = [c for c in data.get("categories") or [] if c.get("type") == "custom"]
+    filed = {cid for c in custom for cid in c.get("channel_ids") or []}
+    for title, names in CATEGORIES:
+        ids = [channels[n] for n in names if channels.get(n) and channels[n] not in filed]
+        found = next((c for c in custom if c.get("display_name") == title), None)
+        if found and ids:
+            api("PUT", f"{path}/{found['id']}", {**found, "channel_ids": list(found.get("channel_ids") or []) + ids}, token, port)
+        elif not found:
+            api("POST", path, {"user_id": user_id, "team_id": team_id, "display_name": title, "type": "custom",
+                               "channel_ids": ids}, token, port)
 
 
 def case_env(mm):
@@ -485,11 +560,11 @@ def display_name(name, spec):
 
 
 def bot_channels(spec, channels):
-    """The channel ids a bot joins. D-157: an advisor or case worker joins #crew and #cases (when cases are on), never
-    #decisions; the earlier bots keep every team channel, as before."""
-    if spec.get("spec_persona", {}).get("mode") in ("advisor", "case-worker"):
-        return [cid for c, cid in channels.items() if c in ("crew", "cases")]
-    return list(channels.values())
+    """The channel ids a bot joins. D-157: an advisor or case worker joins #team and #cases (when cases are on), never
+    #decisions; the earlier bots keep #decisions, #team and #cases. D-159: only a feed poster joins #activity."""
+    roles = ("team", "cases") if spec.get("spec_persona", {}).get("mode") in ("advisor", "case-worker") \
+        else ("decisions", "team", "cases")
+    return [cid for c, cid in channels.items() if c in roles or (c == "activity" and feed_poster(spec))]
 
 
 def initials_svg(title):
@@ -542,15 +617,24 @@ def configure_mattermost():
     run(mmctl + ["user", "create", "--email", email, "--username", owner, "--password", mm["MM_OWNER_PASSWORD"], "--system-admin"], check=False)
     run(mmctl + ["team", "create", "--name", "deftfolk", "--display-name", "Deftfolk", "--private"], check=False)
     run(mmctl + ["team", "users", "add", "deftfolk", owner], check=False)
-    for channel, title in team_channels():
-        run(mmctl + ["channel", "create", "--team", "deftfolk", "--name", channel, "--display-name", title, "--private"], check=False)
-        run(mmctl + ["channel", "users", "add", f"deftfolk:{channel}", owner], check=False)
+    for plugin in DISABLED_PLUGINS:  # D-159: absent on some versions, so a refusal is not an error
+        run(mmctl + ["plugin", "disable", plugin], check=False)
+    for key, value in SERVER_SETTINGS:
+        run(mmctl + ["config", "set", key, value])
     status, headers, _ = api("POST", "/users/login", {"login_id": owner, "password": mm["MM_OWNER_PASSWORD"]}, port=port)
     token = headers.get("Token") or sys.exit(f"deftfolk: owner login failed ({status})")
     _, _, me = api("GET", "/users/me", token=token, port=port)
     _, _, team = api("GET", "/teams/name/deftfolk", token=token, port=port)
+    rename_crew(team["id"], token, port)  # before the channels are created, or a second #team would appear beside #crew
+    for channel, title in team_channels():
+        run(mmctl + ["channel", "create", "--team", "deftfolk", "--name", channel, "--display-name", title, "--private"], check=False)
+        run(mmctl + ["channel", "users", "add", f"deftfolk:{channel}", owner], check=False)
     channels = {c: api("GET", f"/teams/{team['id']}/channels/name/{c}", token=token, port=port)[2]["id"] for c, _ in team_channels()}
-    updates = {"MM_OWNER_ID": me["id"], **{f"MM_CHANNEL_{c.upper()}": cid for c, cid in channels.items()}}
+    if not mm.get("MM_CHANNEL_ACTIVITY") and not mute_for(channels["activity"], me["id"], token, port):
+        print("deftfolk: note: could not mute #activity for you; mute it from the channel menu")
+    # D-159: MM_CHANNEL_CREW stays, holding #team's id, for anything that still reads the name it had before
+    updates = {"MM_OWNER_ID": me["id"], **{f"MM_CHANNEL_{c.upper()}": cid for c, cid in channels.items()},
+               "MM_CHANNEL_CREW": channels["team"]}
     pack = json.loads((CREW / "hermes/profiles.json").read_text())
     for name, spec in pack["profiles"].items():
         if spec.get("bot") is False:  # sales and customer-success wait for account isolation; workers are GitHub identities
@@ -564,6 +648,8 @@ def configure_mattermost():
         if not mm.get(f"MM_TOKEN_{var}"):  # an existing token is never rotated
             updates[f"MM_TOKEN_{var}"] = api("POST", f"/users/{uid}/tokens", {"description": "deftfolk"}, token, port)[2]["token"]
         print(f"deftfolk: bot {name} ready")
+    ops = api("GET", f"/teams/{team['id']}/channels/name/ops", token=token, port=port)  # the SRE's #ops, when set up
+    ensure_categories(me["id"], team["id"], {**channels, **({"ops": ops[2]["id"]} if ops[0] == 200 else {})}, token, port)
     merged = {**mm, **updates}
     old = os.umask(0o077)
     path.write_text("".join(f"{k}={v}\n" for k, v in merged.items()))

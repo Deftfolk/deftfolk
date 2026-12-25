@@ -274,7 +274,7 @@ deploy/bin/deftfolk mattermost-setup
 deploy/bin/deftfolk configure
 ```
 
-`mattermost-setup` creates the private channels `#decisions` and `#crew` (and `#cases` with `DEFTFOLK_CASES=1`) and one bot per conversational persona (D-157): the Chief of staff, PM, Researcher, Marketing, Product Engineer, CTO and CMO in every channel, and the 21 advisors and 3 case workers, under their titles, in `#crew` and `#cases`. Their tokens go to `secrets/mattermost.env`. Running it again adds only missing bots and memberships; it never recreates a bot or replaces a token. All bots answer only when mentioned.
+`mattermost-setup` creates the private channels `#decisions`, `#team` and `#activity` (and `#cases` with `DEFTFOLK_CASES=1`) and one bot per conversational persona (D-157): the Chief of staff, PM, Researcher, Marketing, Product Engineer, CTO and CMO in `#decisions`, `#team` and `#cases`, and the 21 advisors and 3 case workers, under their titles, in `#team` and `#cases`. Only the Chief of staff, which posts the feed, is in `#activity`, which is muted for you when it is created (D-159). On an install from before D-159 it renames `#crew` to `#team` in place (same channel, members and history; `MM_CHANNEL_CREW` keeps its id), then run `deftfolk configure` so the feed moves to `#activity`. It also disables Mattermost's own AI plugin, keeps threads collapsed and files your sidebar into "Team" and "Feeds" (see the Mattermost layout in [experience.md](experience.md)). Their tokens go to `secrets/mattermost.env`. Running it again adds only missing bots and memberships; it never recreates a bot or replaces a token. All bots answer only when mentioned.
 
 Check that the whole stack is healthy:
 

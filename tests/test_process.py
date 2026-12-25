@@ -360,7 +360,7 @@ class IdempotentPosts(unittest.TestCase):
     """B-2 (F-3): the Mattermost backend reads back before posting; the key is stable per workflow, key and text."""
 
     def chat(self):
-        return acts.Mattermost("http://mm.test", "token", {"decisions": "D", "crew": "C"})
+        return acts.Mattermost("http://mm.test", "token", {"decisions": "D", "activity": "C"})
 
     def test_a_retry_after_a_lost_response_does_not_post_again(self):
         server, chat = FakeMattermost(lose=1), self.chat()
@@ -369,7 +369,7 @@ class IdempotentPosts(unittest.TestCase):
                 chat.post("hello", "decisions", key="k1")
             chat.post("hello", "decisions", key="k1")  # Temporal's retry
             chat.post("other", "decisions", key="k2")
-            chat.post("hello", "crew", key="k1")  # another channel is another post
+            chat.post("hello", "activity", key="k1")  # another channel is another post
         self.assertEqual([(p["channel_id"], p["message"]) for p in server.posts], [("D", "hello"), ("D", "other"), ("C", "hello")])
         self.assertTrue(all(p["pending_post_id"] == p["props"]["deftfolk_key"] for p in server.posts))
 
@@ -1250,7 +1250,7 @@ class Process(unittest.IsolatedAsyncioTestCase):
     async def test_a_lost_mattermost_response_posts_once(self):  # F-3
         server = FakeMattermost(lose=1)
         server.now = lambda: 4102444800  # 2100: the skipped workflow clock runs ahead of the wall clock; always recent
-        self.chat = acts.Mattermost("http://mm.test", "token", {"decisions": "D", "crew": "C"})
+        self.chat = acts.Mattermost("http://mm.test", "token", {"decisions": "D", "activity": "C"})
         self.world.issue["labels"] = []
         self.world.specs = [{"number": 3, "title": "A spec", "html_url": f"https://github.com/{REPO}/issues/3",
                              "labels": [{"name": "triage:done"}]}]
