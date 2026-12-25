@@ -317,9 +317,9 @@ class Hermes(unittest.TestCase):
             if p.get("bot") is False:  # D-156: a persona without chat identity has no home channel
                 self.assertNotIn("mattermost_home_channel", p, name)
                 continue
-            self.assertIn(p.get("mattermost_home_channel"), ("decisions", "crew", "cases"), name)
+            self.assertIn(p.get("mattermost_home_channel"), ("decisions", "team", "cases"), name)
         for name in ("researcher", "marketing"):  # #decisions holds only decisions (D-114)
-            self.assertEqual(self.profiles[name]["mattermost_home_channel"], "crew", name)
+            self.assertEqual(self.profiles[name]["mattermost_home_channel"], "team", name)
 
     def test_no_profile_can_rewrite_its_own_settings(self):  # D-150: config.yaml and .env stay owned by the runtime user
         writers = {"terminal", "file", "code_execution", "browser", "computer_use", "cronjob", "skills_hub"}
@@ -950,10 +950,10 @@ class TeammateConversation(unittest.TestCase):
     def test_cases_need_the_switch_and_the_channel(self):  # D-154
         c = self.configure()
         with unittest.mock.patch.dict("os.environ", {"DEFTFOLK_CASES": ""}):
-            self.assertEqual([n for n, _ in c.team_channels()], ["decisions", "crew"])
+            self.assertEqual([n for n, _ in c.team_channels()], ["decisions", "team", "activity"])
             self.assertEqual(c.case_env({"MM_CHANNEL_CASES": "x"}), {"DEFTFOLK_CASES": "0", "DEFTFOLK_CASE_CHANNEL": ""})
         with unittest.mock.patch.dict("os.environ", {"DEFTFOLK_CASES": "1"}):
-            self.assertEqual([n for n, _ in c.team_channels()], ["decisions", "crew", "cases"])
+            self.assertEqual([n for n, _ in c.team_channels()], ["decisions", "team", "activity", "cases"])
             self.assertEqual(c.case_env({}), {"DEFTFOLK_CASES": "0", "DEFTFOLK_CASE_CHANNEL": ""}, "no channel yet: off")
             self.assertEqual(c.case_env({"MM_CHANNEL_CASES": "x"}), {"DEFTFOLK_CASES": "1", "DEFTFOLK_CASE_CHANNEL": "x"})
 
@@ -961,8 +961,8 @@ class TeammateConversation(unittest.TestCase):
         c = self.configure()
         self.assertEqual(c.LOOP_GUARD, {"enabled": True, "max_hops": 4, "bot_replies_expect_reply": True})
         source = (ROOT / "deploy/bin/deftfolk_configure.py").read_text()
-        self.assertIn('hermes(*h, "gateway.bot_loop_guard", json.dumps(LOOP_GUARD))', source)
-        self.assertIn('hermes(*h, "agent.bot_mode_protocol", json.dumps(False))', source,
+        self.assertIn('out.append(("gateway.bot_loop_guard", json.dumps(LOOP_GUARD)))', source)  # D-160: rendered
+        self.assertIn('out.append(("agent.bot_mode_protocol", json.dumps(False)))', source,
                       "no private Bot Mode channel beside Mattermost: one visible path per turn")
 
     def test_every_persona_knows_its_teammates_and_that_they_grant_nothing(self):
@@ -1020,7 +1020,7 @@ class BotPerPersona(unittest.TestCase):
                     p = self.pack[name]
                     self.assertTrue(p["bot"])
                     self.assertEqual(p["mattermost_display_name"], record["title"])
-                    self.assertEqual(p["mattermost_home_channel"], "cases" if mode == "case-worker" else "crew")
+                    self.assertEqual(p["mattermost_home_channel"], "cases" if mode == "case-worker" else "team")
                 elif mode in ("case-bot", "worker", "incident-bridge"):  # account isolation first; GitHub identities; SRE
                     self.assertFalse(self.pack.get(name, {}).get("bot", False), name)
         for name in ("chief-of-staff", "pm", "researcher", "marketing", "product-engineer", "cto", "cmo"):
@@ -1028,7 +1028,7 @@ class BotPerPersona(unittest.TestCase):
 
     def test_creates_an_advisor_and_a_case_worker_with_role_memberships(self):
         api, calls = self.fake()
-        channels = {"decisions": "D", "crew": "C", "cases": "K"}
+        channels = {"decisions": "D", "team": "C", "activity": "A", "cases": "K"}
         with unittest.mock.patch.object(self.c, "api", api), unittest.mock.patch.object(self.c, "set_icon", return_value=True) as icon:
             for name in ("architect", "fde"):
                 uid = self.c.ensure_bot(name, self.pack[name], "t", "8065")
@@ -1037,12 +1037,13 @@ class BotPerPersona(unittest.TestCase):
         made = {b["username"]: b["display_name"] for m, p, b in calls if p == "/bots"}
         self.assertEqual(made, {"architect": "Solution Architect", "fde": "Forward Deployed Engineer"})
         for name in ("architect", "fde"):
-            self.assertEqual(self.c.bot_channels(self.pack[name], channels), ["C", "K"], "#crew and #cases, never #decisions")
-        self.assertEqual(self.c.bot_channels(self.pack["fde"], {"decisions": "D", "crew": "C"}), ["C"], "cases off")
-        for name in ("chief-of-staff", "pm", "researcher", "cto"):
+            self.assertEqual(self.c.bot_channels(self.pack[name], channels), ["C", "K"], "#team and #cases, never #decisions or #activity")
+        self.assertEqual(self.c.bot_channels(self.pack["fde"], {"decisions": "D", "team": "C"}), ["C"], "cases off")
+        for name in ("pm", "researcher", "cto"):
             self.assertEqual(self.c.bot_channels(self.pack[name], channels), ["D", "C", "K"], "unchanged")
-        self.assertEqual(self.c.home_channel("fde", self.pack["fde"], {"MM_CHANNEL_CREW": "C"}), "C", "#crew until cases are on")
-        self.assertEqual(self.c.home_channel("fde", self.pack["fde"], {"MM_CHANNEL_CREW": "C", "MM_CHANNEL_CASES": "K"}), "K")
+        self.assertEqual(self.c.bot_channels(self.pack["chief-of-staff"], channels), ["D", "C", "A", "K"], "posts the feed")
+        self.assertEqual(self.c.home_channel("fde", self.pack["fde"], {"MM_CHANNEL_TEAM": "C"}), "C", "#team until cases are on")
+        self.assertEqual(self.c.home_channel("fde", self.pack["fde"], {"MM_CHANNEL_TEAM": "C", "MM_CHANNEL_CASES": "K"}), "K")
         self.assertIn(b"FD", self.c.initials_svg("Forward Deployed Engineer"))
 
     def run_setup(self, tmp, existing, env_lines):

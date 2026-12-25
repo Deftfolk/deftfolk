@@ -3,7 +3,7 @@
 Pure: no I/O, no clock. The process layer (a Temporal workflow, D-112) reads completed cards, calls `route` for each,
 dispatches `propose-draft.yml` for every `Draft` with the Chief of staff's App in the HQ repository (the first
 connected repository, D-115), uses the card id as the idempotency key so nothing is proposed twice, and reports
-every `Rejected` in #crew. It never marks a card done; on a GitHub outage it reports unavailable and retries.
+every `Rejected` in #activity. It never marks a card done; on a GitHub outage it reports unavailable and retries.
 
 The path comes only from the card's assignee and title, never from its result. The result is content, nothing else.
 """

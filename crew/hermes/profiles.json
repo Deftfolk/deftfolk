@@ -85,7 +85,7 @@
           "skills": [],
           "script": "activity_feed.py",
           "no_agent": true,
-          "deliver": "mattermost:crew",
+          "deliver": "mattermost:activity",
           "catch_up": "off",
           "prompt": "Activity feed: post what the crew started, opened, merged and released."
         },
@@ -110,6 +110,16 @@
           "deliver": "mattermost",
           "catch_up": "off",
           "prompt": "Welcome the owner with the onboarding skill. The current facts follow."
+        },
+        {
+          "name": "team-handoff",
+          "schedule": "every 1m",
+          "skills": [],
+          "script": "team_handoff.py",
+          "no_agent": true,
+          "deliver": "mattermost:decisions",
+          "catch_up": "off",
+          "prompt": "Team hand-off (D-159): for each reply in a direct message with the owner where this persona asked teammates (a `Team thread:` line), open a thread in #team as this persona, mentioning them, and link it in the direct message. Prints nothing."
         }
       ],
       "scripts_dir": "crew/scripts/chief-of-staff",
@@ -153,7 +163,7 @@
         "get_file_contents",
         "search_code"
       ],
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "completion_contract_token": "read-only fine-grained token for job scripts (D-87, D-106)",
       "jobs": [
         {
@@ -219,6 +229,16 @@
           "deliver": "mattermost:decisions",
           "catch_up": "off",
           "prompt": "Thread results (D-158): post each Spec, Design or Research card Product finished for a request the owner made in a team thread, once, in that thread, as Product. Prints nothing."
+        },
+        {
+          "name": "team-handoff",
+          "schedule": "every 1m",
+          "skills": [],
+          "script": "team_handoff.py",
+          "no_agent": true,
+          "deliver": "mattermost:decisions",
+          "catch_up": "off",
+          "prompt": "Team hand-off (D-159): for each reply in a direct message with the owner where this persona asked teammates (a `Team thread:` line), open a thread in #team as this persona, mentioning them, and link it in the direct message. Prints nothing."
         }
       ],
       "scripts_dir": "crew/scripts/pm",
@@ -250,14 +270,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "config": {
         "web.search_backend": "searxng"
       },
       "env": {
         "SEARXNG_URL": "http://127.0.0.1:8888"
       },
-      "_comment": "Low-trust profile (D-116): reads the web, so it holds no GitHub, board or memory tools. It answers Product's research cards with the deep-research skill; the draft outbox (D-123) proposes each brief under hq/research/. Its home channel is #crew, so a first direct message gets no /sethome prompt (D-150)."
+      "_comment": "Low-trust profile (D-116): reads the web, so it holds no GitHub, board or memory tools. It answers Product's research cards with the deep-research skill; the draft outbox (D-123) proposes each brief under hq/research/. Its home channel is #team, so a first direct message gets no /sethome prompt (D-150)."
     },
     "marketing": {
       "persona": "crew/personas/marketing/SOUL.md",
@@ -287,8 +307,8 @@
         "get_release_by_tag",
         "list_releases"
       ],
-      "mattermost_home_channel": "crew",
-      "_comment": "Low-trust profile (D-121, D-123): drafts only. It reads its own sources (hq/goals.md, README.md, hq/marketing/, release notes) through read-only GitHub tools on the owner's read-only token, and holds no GitHub App, write tools, board, memory or web. It answers Marketing cards with the positioning, launch-plan and announce skills; the draft outbox proposes each result under hq/marketing/ through propose-draft, and the owner approves it by merging and publishes it. Its home channel is #crew, so a first direct message gets no /sethome prompt (D-150)."
+      "mattermost_home_channel": "team",
+      "_comment": "Low-trust profile (D-121, D-123): drafts only. It reads its own sources (hq/goals.md, README.md, hq/marketing/, release notes) through read-only GitHub tools on the owner's read-only token, and holds no GitHub App, write tools, board, memory or web. It answers Marketing cards with the positioning, launch-plan and announce skills; the draft outbox proposes each result under hq/marketing/ through propose-draft, and the owner approves it by merging and publishes it. Its home channel is #team, so a first direct message gets no /sethome prompt (D-150)."
     },
     "product-engineer": {
       "persona": "crew/personas/product-engineer/SOUL.md",
@@ -316,7 +336,7 @@
       ],
       "github_token": "read-only",
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "spec_persona": {
         "mode": "expert-bot",
         "boundary": "engineering"
@@ -379,7 +399,7 @@
       ],
       "github_token": "read-only",
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Solution Architect",
       "spec_persona": {
         "mode": "advisor",
@@ -409,7 +429,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "UX Designer",
       "spec_persona": {
         "mode": "advisor",
@@ -439,7 +459,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "User Researcher",
       "spec_persona": {
         "mode": "advisor",
@@ -469,7 +489,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Security Engineer",
       "spec_persona": {
         "mode": "advisor",
@@ -503,7 +523,7 @@
       ],
       "github_token": "read-only",
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Platform Engineer",
       "spec_persona": {
         "mode": "advisor",
@@ -533,7 +553,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Data and AI Engineer",
       "spec_persona": {
         "mode": "advisor",
@@ -563,7 +583,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Technical Writer",
       "spec_persona": {
         "mode": "advisor",
@@ -593,7 +613,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Product Analyst",
       "spec_persona": {
         "mode": "advisor",
@@ -653,7 +673,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "FinOps Analyst",
       "spec_persona": {
         "mode": "advisor",
@@ -687,7 +707,7 @@
       ],
       "github_token": "read-only",
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Open-source Maintainer",
       "spec_persona": {
         "mode": "advisor",
@@ -717,7 +737,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "spec_persona": {
         "mode": "expert-bot",
         "boundary": "leadership"
@@ -746,7 +766,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Chief Product Officer",
       "spec_persona": {
         "mode": "advisor",
@@ -776,7 +796,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "spec_persona": {
         "mode": "expert-bot",
         "boundary": "market"
@@ -805,7 +825,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Chief Revenue Officer",
       "spec_persona": {
         "mode": "advisor",
@@ -835,7 +855,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Chief Financial Officer",
       "spec_persona": {
         "mode": "advisor",
@@ -869,7 +889,7 @@
       ],
       "github_token": "read-only",
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Engineering Manager",
       "spec_persona": {
         "mode": "advisor",
@@ -899,7 +919,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Product Marketing Manager",
       "spec_persona": {
         "mode": "advisor",
@@ -959,7 +979,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Revenue Operations Analyst",
       "spec_persona": {
         "mode": "advisor",
@@ -989,7 +1009,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Growth Analyst",
       "spec_persona": {
         "mode": "advisor",
@@ -1019,7 +1039,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Partnerships Lead",
       "spec_persona": {
         "mode": "advisor",
@@ -1049,7 +1069,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Legal Operations Specialist",
       "spec_persona": {
         "mode": "advisor",
@@ -1079,7 +1099,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Privacy Specialist",
       "spec_persona": {
         "mode": "advisor",
@@ -1109,7 +1129,7 @@
       "github_app": null,
       "github_tools": [],
       "bot": true,
-      "mattermost_home_channel": "crew",
+      "mattermost_home_channel": "team",
       "mattermost_display_name": "Developer Relations Specialist",
       "spec_persona": {
         "mode": "advisor",

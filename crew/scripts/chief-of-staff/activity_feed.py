@@ -1,6 +1,6 @@
-"""The #crew activity feed (V2, D-114): what the crew started, opened, merged and released.
+"""The #activity feed (V2, D-114; #crew until D-159): what the crew started, opened, merged and released.
 
-Runs as a script-only scheduled job (no model): its output is posted to #crew as is, and empty output posts nothing.
+Runs as a script-only scheduled job (no model): its output is posted to #activity as is (never to #team, D-159), and empty output posts nothing.
 It remembers what it already announced in the profile's own home, and on its first run records the current state
 silently so a new install does not flood the channel. Read-only towards GitHub.
 """

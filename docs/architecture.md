@@ -54,7 +54,7 @@ Open-source Temporal runs in the pod. `temporal server start-dev` from the offic
 | `SupervisorWorkflow` (`supervise-<card>`) | the office | Re-queues a persona card Hermes gave up on for a transient reason, with backoff and within budget, then tells the owner once (D-129) |
 | `ContributionWorkflow` (`contribution-<owner>.<repo>-<n>`) | the office, from `config/contributions.json` | Watches one upstream pull request the owner opened with `deftfolk contribute publish`, read-only; maintainer feedback opens a `Review round:` card for Product; reminds the owner; ends on merge or close (D-132) |
 
-Activities do all I/O: the facts reads from `delivery_state.py`, GitHub writes with a short-lived token of the Chief of staff's App minted in the worker, the board through the Hermes CLI, and posts to #decisions and #crew. The worker sees only what it uses: the Chief of staff App's key and ids as single read-only files, the board's own folder of the Hermes data volume (`board/`, `HERMES_KANBAN_HOME`) read-write, and the profiles folder read-only for the Chief of staff's settings and the spend meter (D-150). Every dispatch re-reads the owner's approval and checks the stop flag first, so a workflow holds no authority. `process_status.py` gives the brief and operators a read-only view over the HTTP API. The brief, weekly review, feedback and activity feed stay Hermes cron jobs, and backup and refresh stay under launchd (D-124 says why).
+Activities do all I/O: the facts reads from `delivery_state.py`, GitHub writes with a short-lived token of the Chief of staff's App minted in the worker, the board through the Hermes CLI, and posts to #decisions, the #activity feed and request threads in #team (D-160). The worker sees only what it uses: the Chief of staff App's key and ids as single read-only files, the board's own folder of the Hermes data volume (`board/`, `HERMES_KANBAN_HOME`) read-write, and the profiles folder read-only for the spend meter (D-150), with the Chief of staff's rendered `.env` mounted over it from the profiles' Secret (D-160). Every dispatch re-reads the owner's approval and checks the stop flag first, so a workflow holds no authority. `process_status.py` gives the brief and operators a read-only view over the HTTP API. The brief, weekly review, feedback and activity feed stay Hermes cron jobs, and backup and refresh stay under launchd (D-124 says why).
 
 Temporal guarantees that things happen; it is not the record. GitHub and the board are the audit trail, and Temporal's history is kept 30 days for debugging (the worker sets the retention at start). Workflows are plain code, so coordination spends no model tokens; a model wakes only when a persona has work (D-129).
 
@@ -102,7 +102,7 @@ Bug fixes and routine changes skip discovery: the Chief of staff routes them as 
 1. Set `HERMES_IMAGE` to the new tag (`…-temporalio1.38.0`) in `config.env` and `deftfolk build`. Then check that the base image lets `python3 -m venv` run during the build, and the worker container's `hermes kanban` and `gh` against the shared volume.
 2. Run `deftfolk upgrade <ref>` (which recreates the pod with the `temporal` and `worker` containers and runs `configure`), and confirm that `configure` removed the old `delivery` cron job.
 3. Check the board CLI flags the worker uses against Hermes v1.0.8: `create --idempotency-key --completion-contract --json`, `block --kind`, `complete --summary --metadata`, `list --json` with `parents`, `show --json` with `result` and `assignee`, and `comment`.
-4. Run AT-05 to AT-09 on the sandbox repository and check the run's `triggering_actor` (the Chief of staff's App), the card's `pr_acceptance`, and the posts in #decisions and #crew.
+4. Run AT-05 to AT-09 on the sandbox repository and check the run's `triggering_actor` (the Chief of staff's App), the card's `pr_acceptance`, and the posts in #decisions, #activity and the request's #team thread.
 5. Run AT-15 (stop mid-task, resume), kill the worker mid-workflow, and restart the pod to confirm that the SQLite state survives. Then run `deftfolk backup` and a restore drill that includes the Temporal database.
 6. Exercise one outbox card per persona and one `Request:` card with two children.
 
@@ -272,7 +272,7 @@ Every message carries **correlation IDs**: issue number, card ID, workflow run I
 | Engineer App (safe outputs) | Open pull requests, apply handoff labels, dispatch the Reviewer | Merge (blocked by the push restriction, D-54), push to the default branch, change protected files (D-57) |
 | Reviewer App | Comment, request changes | Approve, push |
 | Release & Growth App | Draft releases; open pull requests to the site repository | Publish, merge |
-| Mattermost bots (one per conversational persona, D-157: the 7 coordinators and expert bots, the 21 advisors and 3 case workers, all logins in the one Hermes gateway; none for Sales, Customer Success or the workers) | Post in their channels (advisors and case workers in `#crew` and `#cases` only) | Authorise anything |
+| Mattermost bots (one per conversational persona, D-157: the 7 coordinators and expert bots, the 21 advisors and 3 case workers, all logins in the one Hermes gateway; none for Sales, Customer Success or the workers) | Post in their channels (advisors and case workers in `#team` and `#cases` only; only the Chief of staff in `#activity`) | Authorise anything |
 | Model credentials | One set per persona, with different vendors for builder and reviewer | — |
 
 Each workflow uses its own App through `safe-outputs.github-app` (A-14, confirmed). No App has admin rights, Administration permission or a bypass (D-54).
@@ -286,6 +286,10 @@ Each workflow uses its own App through `safe-outputs.github-app` (A-14, confirme
 | Owner's laptop | Orca, the owner's own agents, the `gh` and `gh aw` command-line tools |
 
 Start-up follows D-60: FileVault on, a LaunchAgent at login, `--restart=always`, and the owner unlocks the Mac after a power loss. Private repositories need the GitHub Team plan (D-53). Owner-only merge uses branch protection with a push restriction (D-54), and deployments start only from a release the owner publishes (D-55).
+
+### Profile settings (D-160)
+
+Every Hermes profile's `config.yaml` and `.env` are rendered on the Mac, never edited in the container. `deftfolk_configure.py render-kube` builds them deterministically from `crew/hermes/profiles.json`, `config/models.json`, `config.env` and `secrets/`, and `deftfolk up` appends them to the pod YAML as the ConfigMap `deftfolk-profiles` (settings, no secret values) and the Secret `deftfolk-profile-env` (one `.env` per profile). Each file is mounted read-only with `subPath` at `/opt/data/profiles/<profile>/`, so `podman kube play` and Kubernetes or OpenShift read the same objects. `deftfolk configure` renders, compares the digest with what `up` last played (`run/profiles.sha256`) and re-plays the pod only on a change (one restart), then does what is not static: the root profile's three board settings in one exec, and the scheduled jobs through the Hermes CLI. Profile state (memories, sessions, `state.db`, the board) stays in the data volume. Trade-off: on Podman a changed setting restarts the whole pod, Mattermost included, because a ConfigMap changes only through `kube play --replace`; an upgrade already re-plays the pod, so there the settings cost nothing extra. Host files mounted as single files would restart only Hermes but do not carry to Kubernetes.
 
 ## Quality bar
 

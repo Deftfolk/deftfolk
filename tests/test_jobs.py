@@ -320,7 +320,7 @@ class Wiring(unittest.TestCase):
         for name, spec in self.profiles.items():
             for job in spec.get("jobs", []):
                 target = job["deliver"]
-                self.assertTrue(target == "mattermost" or target in ("mattermost:decisions", "mattermost:crew"),
+                self.assertTrue(target == "mattermost" or target in ("mattermost:decisions", "mattermost:activity"),
                                 f"{name}/{job['name']}: unknown delivery target {target}")
         self.assertTrue(all(j["deliver"] == "mattermost:decisions" for j in self.profiles["pm"]["jobs"]),
                         "PM job results are for the owner, not agent chatter")
@@ -500,11 +500,11 @@ class FrontDoor(unittest.TestCase):  # V2, D-114
                 self.assertEqual(out.getvalue(), "")
                 self.assertFalse((Path(home) / "activity_seen.json").exists())
 
-    def test_activity_job_is_script_only_and_goes_to_crew(self):
+    def test_activity_job_is_script_only_and_goes_to_activity(self):  # D-159: never #team
         jobs = json.loads((ROOT / "crew/hermes/profiles.json").read_text())["profiles"]["chief-of-staff"]["jobs"]
         job = next(j for j in jobs if j["name"] == "activity")
         self.assertTrue(job["no_agent"])
-        self.assertEqual(job["deliver"], "mattermost:crew")
+        self.assertEqual(job["deliver"], "mattermost:activity")
         self.assertFalse((ROOT / "crew/skills/chief-of-staff/delivery-loop").exists(), "delivery runs on Temporal (D-124)")
         self.assertNotIn("delivery", {j["name"] for j in jobs}, "the delivery cron job is retired, not kept beside the workflows")
 

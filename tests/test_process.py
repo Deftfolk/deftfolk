@@ -360,7 +360,7 @@ class IdempotentPosts(unittest.TestCase):
     """B-2 (F-3): the Mattermost backend reads back before posting; the key is stable per workflow, key and text."""
 
     def chat(self):
-        return acts.Mattermost("http://mm.test", "token", {"decisions": "D", "crew": "C"})
+        return acts.Mattermost("http://mm.test", "token", {"decisions": "D", "activity": "C"})
 
     def test_a_retry_after_a_lost_response_does_not_post_again(self):
         server, chat = FakeMattermost(lose=1), self.chat()
@@ -369,7 +369,7 @@ class IdempotentPosts(unittest.TestCase):
                 chat.post("hello", "decisions", key="k1")
             chat.post("hello", "decisions", key="k1")  # Temporal's retry
             chat.post("other", "decisions", key="k2")
-            chat.post("hello", "crew", key="k1")  # another channel is another post
+            chat.post("hello", "activity", key="k1")  # another channel is another post
         self.assertEqual([(p["channel_id"], p["message"]) for p in server.posts], [("D", "hello"), ("D", "other"), ("C", "hello")])
         self.assertTrue(all(p["pending_post_id"] == p["props"]["deftfolk_key"] for p in server.posts))
 
@@ -1250,7 +1250,7 @@ class Process(unittest.IsolatedAsyncioTestCase):
     async def test_a_lost_mattermost_response_posts_once(self):  # F-3
         server = FakeMattermost(lose=1)
         server.now = lambda: 4102444800  # 2100: the skipped workflow clock runs ahead of the wall clock; always recent
-        self.chat = acts.Mattermost("http://mm.test", "token", {"decisions": "D", "crew": "C"})
+        self.chat = acts.Mattermost("http://mm.test", "token", {"decisions": "D", "activity": "C"})
         self.world.issue["labels"] = []
         self.world.specs = [{"number": 3, "title": "A spec", "html_url": f"https://github.com/{REPO}/issues/3",
                              "labels": [{"name": "triage:done"}]}]
@@ -2169,8 +2169,10 @@ class Platform(unittest.TestCase):
             block.split("volumeMounts:")[1])]
         volumes = {}
         for v in re.finditer(r"\n    - name: ([\w-]+)\n      (hostPath: \{path: ([^,]+), type: (\w+)\}|persistentVolumeClaim: "
-                             r"\{claimName: ([\w-]+)\})", self.pod.split("\n  volumes:")[1]):
-            volumes[v[1]] = ("hostPath", v[3], v[4]) if v[3] else ("claim", v[5], None)
+                             r"\{claimName: ([\w-]+)\}|secret: \{secretName: ([\w-]+)|configMap: \{name: ([\w-]+))",
+                             self.pod.split("\n  volumes:")[1]):  # D-160: the profiles' Secret and ConfigMap
+            volumes[v[1]] = (("hostPath", v[3], v[4]) if v[3] else ("claim", v[5], None) if v[5] else
+                             ("secret", v[6], None) if v[6] else ("configMap", v[7], None))
         return mounts, volumes
 
     def test_worker_sees_only_the_chief_of_staff_key(self):  # D-150 P0: live, the worker read every App's .pem
@@ -2190,6 +2192,16 @@ class Platform(unittest.TestCase):
         self.assertIn('"chief-of-staff.json"', (ROOT / "crew/process/worker.py").read_text())
         up = self.cli.split("cmd_up()")[1].split("\ncmd_down()")[0]
         self.assertIn('[ -f "$APP_IDS_DIR/chief-of-staff.json" ] || die', up, "a missing File mount fails clearly, first")
+
+    def test_worker_mounts_every_crew_file_it_reads_at_start(self):  # live 2026-12-25: worker.py read hermes/profiles.json, unmounted, and crash-looped
+        mounts, volumes = self.mounts("worker")
+        by_path = {path: (name, ro) for name, path, sub, ro in mounts}
+        self.assertIn("/opt/deftfolk/hermes/profiles.json", by_path, "worker.py reads the crew pack's profile list")
+        name, ro = by_path["/opt/deftfolk/hermes/profiles.json"]
+        self.assertTrue(ro, name)
+        self.assertEqual(volumes[name], ("hostPath", "${CREW_DIR}/hermes/profiles.json", "File"))
+        worker = (ROOT / "crew/process/worker.py").read_text()
+        self.assertIn('"hermes/profiles.json"', worker)
 
     def test_worker_mounts_two_folders_of_the_hermes_volume(self):  # D-150: not the root .env, nothing it can rewrite
         mounts, volumes = self.mounts("worker")

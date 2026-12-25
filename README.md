@@ -46,7 +46,7 @@ The owner's problem is coordination, not capability. A single coding agent can i
 |---|---|---|
 | Owner-controlled, versioned personas and skills | Personas (`SOUL.md`), skills, toolsets and schedules live in [`crew/`](crew/README.md). The crew runs from a pinned, tested release and never from the working tree. Skills and persona files are mounted read-only. Conformance tests check that skills name only tools their persona holds | **Live** (pinned release observed). Persona memory for Chief of staff and Product is written by the agents and not reviewed |
 | Persistent responsibilities across assignments | Each persona owns standing jobs: the Chief of staff the brief and activity feed, Product the weekly review, feedback triage and upstream scouting. Per-issue delivery state survives restarts in Temporal | **Partial**. Jobs are scheduled live. One board, one channel pair and one knowledge repository serve all projects |
-| Unified communication through Mattermost | One self-hosted team: `#decisions` holds only items that need you, each with options, and `#crew` is the quiet activity feed. There is one bot per persona and you can DM any of them | **Live**. Approvals happen on GitHub, not in chat |
+| Unified communication through Mattermost | One self-hosted team: `#decisions` holds only items that need you, each with options, `#team` is where you ask and the team works in your thread, and `#activity` is the muted feed. There is one bot per persona and you can DM any of them | **Live**. Approvals happen on GitHub, not in chat |
 | Open-weight model flexibility | Any OpenAI-compatible endpoint, a model per role, and the builder and reviewer always on different families | **Partial**. Per-role models are live. Fallback works for the GitHub workers only (see [Models](#models-self-hosted-and-open-weight)) |
 | Durable coordination across independent systems | Temporal workflows join GitHub (record and authority), the Hermes board (persona work items) and Mattermost (conversation). Temporal runs the process. The board holds work items. They are not duplicates | **Live** with a known defect: two deliveries looped after merge until the fix in D-135, which is not yet observed live |
 | GitHub-based authorization and approval | Per-persona GitHub Apps, branch protection with owner-only push and merge, CODEOWNERS, and the `agent:ready` label. The label is re-read before every dispatch and inside every Engineer run | **Live**. Prompt-injection test NT-05 was resisted live |
@@ -126,7 +126,7 @@ sequenceDiagram
 - **You ask:** `@chief-of-staff what is blocked, and what is waiting on me?`
 - **Deftfolk coordinates:** the Chief of staff answers from GitHub and board facts, with links, and takes no action from chat. A scheduled morning brief lists what is ready to merge, what needs a decision, what failed and spend against caps. Product's weekly review compares progress with `hq/goals.md`. Decisions left waiting get a reminder after 24 hours and an escalation after 72 hours. Upstream contributions are listed by what they wait on.
 - **Tools that do the work:** Hermes cron jobs with deterministic fact scripts, Temporal (delivery state, reminders, `process_status.py`), and the Temporal web UI and Hermes dashboard on the Mac's loopback.
-- **You receive:** answers in a thread, the brief in `#decisions`, and the `#crew` feed.
+- **You receive:** answers in a thread, the brief in `#decisions`, and the `#activity` feed.
 - **Your approval:** none. It is read-only.
 - **Status:** **Partial.** The brief, weekly review and activity feed are scheduled on the live install. Reminders and the supervisor are offline-tested but have not met a real wait live. There is one board and one `#decisions` for all projects, with no per-project view. A multi-step request counts as "done" when its child cards are done, without checking their outputs. Before D-135, merged work could still show as blocked on the board.
 
@@ -162,7 +162,7 @@ Written output (specs aside) reaches you as `[draft]` pull requests under `hq/` 
 flowchart LR
     Owner((Owner))
     subgraph Mac["Your Mac: Podman pod 'deftfolk'"]
-        MM["Mattermost + Postgres<br/>#decisions, #crew"]
+        MM["Mattermost + Postgres<br/>#decisions, #team, #activity"]
         H["Hermes gateway<br/>Chief of staff, Product,<br/>Researcher, Marketing<br/>+ work board"]
         T["Temporal server + worker<br/>delivery, drafts, requests,<br/>reminders, supervisor"]
         S["SearXNG"]
@@ -252,7 +252,7 @@ Models are set per install in your local configuration, never in the repository.
 | Area | Status | Evidence |
 |---|---|---|
 | Hermes profiles: four personas, one bot each, per-profile tools | **Live** | Pinned release mounted read-only. `SkillCapabilities` conformance test |
-| Mattermost: `#decisions`, `#crew`, mention-only bots, threads | **Live** | [Experience design](docs/experience.md), Mattermost layout |
+| Mattermost: `#decisions`, `#team`, `#activity`, mention-only bots, threads | **Live** | [Experience design](docs/experience.md), Mattermost layout |
 | Temporal delivery: approval re-read, caps, stall, fix, supersede | **Live** | `Deftfolk/deftfolk-sandbox#19` end to end. `tests/test_process.py` with replay histories, required in CI |
 | Completion follows GitHub's merge (D-135) | **Offline** | Fixes the #63 and #64 loops. Not yet observed live |
 | GitHub approval gates, owner-only merge, injection resistance | **Live** | NT-05 resisted. Crew PRs merged only by the owner |

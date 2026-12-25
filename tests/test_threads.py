@@ -1,4 +1,4 @@
-"""D-158: the thread-first team. The owner posts once in #crew; the persona's result and the delivery updates come back
+"""D-158: the thread-first team. The owner posts once in #team (#crew before D-159); the persona's result and the delivery updates come back
 as replies in that thread, each from the right identity, and #decisions keeps its decisions. Fake Mattermost and board.
 """
 import io
@@ -40,7 +40,7 @@ def card_body(root=ROOT_ID):
 
 
 class Chat:
-    """Mattermost as the worker sees it: #decisions and #crew posts, thread roots, replies with keys and authors."""
+    """Mattermost as the worker sees it: #decisions and #activity posts, thread roots, replies with keys and authors."""
 
     def __init__(self):
         self.posts, self.crew, self.down = [], [], False
@@ -61,6 +61,9 @@ class Chat:
 
     def thread_keys(self, root):
         return [r["key"] for r in self.replies if r["root"] == root and r["author"] == "chief-of-staff"]
+
+    def read(self, kind, oid):  # D-159: hand-off evidence; none of these roots is a hand-off
+        return None
 
     def reply(self, text, channel, root, key, since=None):
         if self.down:
@@ -234,6 +237,9 @@ class FakePMChat:
             import urllib.error
             raise urllib.error.HTTPError(path, 404, "not found", {}, None)
         return self.roots[root]
+
+    def read(self, kind, oid):  # D-159: hand-off evidence; none of these roots is a hand-off
+        return None
 
     def post_once(self, channel, root, key, text):
         if not any(r["key"] == key for r in self.replies):

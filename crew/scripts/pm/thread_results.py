@@ -7,7 +7,8 @@ routed the owner's request from a team channel, it posts one reply in that threa
 spec, that it needs the owner's `agent:ready` (thread_binding.result_post). The result's own words are untrusted: shown
 escaped, with mentions broken, so the post wakes no teammate.
 
-The binding is checked before posting: the root must be a live root in the PM's team channel, written by the owner.
+The binding is checked before posting: the root must be a live root in the PM's team channel, written by the owner, or
+a hand-off root the PM opened from its own direct message with the owner (D-159, thread_binding.check).
 A card without the line (a request from a direct message) or with a refused binding is skipped: today's behaviour.
 Each card is posted once: the posted ids are kept in $HERMES_HOME/thread_results.json, and the thread is read back for
 an earlier post with the same key before posting (a lost response). The first run records what is already done and
@@ -30,6 +31,7 @@ STATE = "thread_results.json"
 MAX_AGE = 2 * 24 * 3600  # older finished cards are never posted (an upgrade must not replay history)
 MAX_POSTS = 5  # per run
 KEY = "deftfolk_key"
+READ = {"post": "posts", "channel": "channels", "user": "users"}  # D-159: what thread_binding.check reads
 
 
 def profile_env():
@@ -60,6 +62,15 @@ class Chat:
             data = r.read()
         return json.loads(data) if data else {}
 
+    def read(self, kind, oid):
+        """D-159: a "post", "channel" or "user" for thread_binding.check, or None when it cannot be read (403, 404)."""
+        try:
+            return self.call("GET", f"{READ[kind]}/{oid}")
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 404):
+                return None
+            raise
+
     def post_once(self, channel, root, key, text):
         if self.me is None:
             self.me = self.call("GET", "users/me")["id"]
@@ -81,6 +92,7 @@ def main(now=None, chat=None):
     now = now or datetime.now(timezone.utc)
     env = profile_env()
     owner, channel = env.get("MATTERMOST_ALLOWED_USERS", "").split(",")[0].strip(), env.get("MATTERMOST_HOME_CHANNEL", "")
+    crew = env.get("DEFTFOLK_CREW_BOTS", "").split()  # D-159: who may open a hand-off thread
     if not (env.get("MATTERMOST_TOKEN") and owner and channel):
         return  # no bot for this profile: nothing to say in threads
     chat = chat or Chat(env.get("MATTERMOST_URL", "http://127.0.0.1:8065"), env["MATTERMOST_TOKEN"])
@@ -104,7 +116,7 @@ def main(now=None, chat=None):
                 root = tb.root_of(task.get("body") or "")
                 if root:
                     post = chat.call("GET", f"posts/{root}")
-                    if not tb.refused(post, [channel], owner):
+                    if not tb.check(post, [channel], owner, crew, chat.read):  # D-159: or the PM's own hand-off
                         result = task.get("result") or task.get("summary") or card.get("result") or ""
                         chat.post_once(channel, root, f"result-{card['id']}", tb.result_post(str(card["title"]), result))
             except urllib.error.HTTPError as e:

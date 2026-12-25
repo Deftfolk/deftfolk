@@ -1,0 +1,3689 @@
+{
+ "_comment": "D-160: what Hermes v1.0.8 held after the previous `configure` (origin/main d692d96, the `hermes config set` calls and .env writes) on a fake instance, read from a throwaway container: models.json from crew/models.example.json, fake App ids, tokens and keys, CONNECTED_REPOS=o/r, DEFTFOLK_PEER_CHAT=1, DEFTFOLK_TIMEZONE=UTC, owner 'owner'. `pack` is crew/hermes/profiles.json at that commit, so the comparison holds as the pack grows; tests/test_profile_config.py builds the same instance from it. No real value.",
+ "pack": {
+  "_comment": "Hermes profile settings applied with `hermes -p <profile> config set`. Validated in the Phase 2 spikes (#5, #6, #7). Values in {{...}} are filled at install time.",
+  "image": "localhost/deftfolk-hermes:v1.0.8-gh2.108.0-mcp2.4.2",
+  "kanban": {
+   "auto_decompose": false,
+   "auto_subscribe_on_create": false,
+   "review_dispatch": false
+  },
+  "disabled_toolsets": [
+   "terminal",
+   "file",
+   "code_execution",
+   "browser",
+   "computer_use",
+   "delegation",
+   "cronjob",
+   "connections",
+   "web",
+   "search",
+   "image_gen",
+   "vision",
+   "tts",
+   "skills_hub"
+  ],
+  "profiles": {
+   "chief-of-staff": {
+    "persona": "crew/personas/chief-of-staff/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo",
+     "memory",
+     "kanban",
+     "mcp-github"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": "chief-of-staff",
+    "github_tools": [
+     "actions_run_trigger",
+     "actions_get",
+     "actions_list",
+     "get_job_logs",
+     "issue_read",
+     "list_issues",
+     "search_issues",
+     "add_issue_comment",
+     "pull_request_read",
+     "list_pull_requests",
+     "search_pull_requests",
+     "get_commit",
+     "list_commits",
+     "get_label",
+     "get_file_contents",
+     "get_latest_release",
+     "get_release_by_tag"
+    ],
+    "completion_contract_token": "read-only fine-grained token (D-87)",
+    "mattermost_home_channel": "decisions",
+    "jobs": [
+     {
+      "name": "brief",
+      "schedule": "0 8 * * *",
+      "skills": [
+       "needs-you-brief"
+      ],
+      "script": "brief_state.py",
+      "deliver": "mattermost",
+      "catch_up": "on",
+      "prompt": "Write today's needs-you brief with the needs-you-brief skill. The facts follow."
+     },
+     {
+      "name": "activity",
+      "schedule": "every 5m",
+      "skills": [],
+      "script": "activity_feed.py",
+      "no_agent": true,
+      "deliver": "mattermost:crew",
+      "catch_up": "off",
+      "prompt": "Activity feed: post what the crew started, opened, merged and released."
+     },
+     {
+      "name": "spend",
+      "schedule": "every 15m",
+      "skills": [],
+      "script": "spend_alert.py",
+      "no_agent": true,
+      "deliver": "mattermost",
+      "catch_up": "off",
+      "prompt": "Spend alerts: post when a persona nears, passes or comes back under its spend cap."
+     },
+     {
+      "name": "welcome",
+      "schedule": "2m",
+      "repeat": 1,
+      "skills": [
+       "onboarding"
+      ],
+      "script": "brief_state.py",
+      "deliver": "mattermost",
+      "catch_up": "off",
+      "prompt": "Welcome the owner with the onboarding skill. The current facts follow."
+     }
+    ],
+    "scripts_dir": "crew/scripts/chief-of-staff",
+    "config": {
+     "cron.preflight": false
+    }
+   },
+   "pm": {
+    "persona": "crew/personas/pm/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo",
+     "memory",
+     "kanban",
+     "mcp-github"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": "pm",
+    "github_tools": [
+     "issue_read",
+     "list_issues",
+     "search_issues",
+     "add_issue_comment",
+     "issue_write",
+     "get_label",
+     "list_issue_types",
+     "pull_request_read",
+     "list_pull_requests",
+     "get_file_contents",
+     "search_code"
+    ],
+    "mattermost_home_channel": "crew",
+    "completion_contract_token": "read-only fine-grained token for job scripts (D-87, D-106)",
+    "jobs": [
+     {
+      "name": "weekly",
+      "schedule": "30 8 * * 1",
+      "skills": [
+       "weekly-review"
+      ],
+      "script": "weekly_state.py",
+      "deliver": "mattermost:decisions",
+      "catch_up": "on",
+      "prompt": "Write this week's plan and review with the weekly-review skill. The facts follow."
+     },
+     {
+      "name": "feedback",
+      "schedule": "every 30m",
+      "skills": [
+       "feedback-triage",
+       "write-spec"
+      ],
+      "script": "feedback_state.py",
+      "deliver": "mattermost:decisions",
+      "catch_up": "off",
+      "prompt": "Triage new user feedback with the feedback-triage skill, and turn the owner's own new issues (IDEAS) into specs with the write-spec skill. The lists follow."
+     },
+     {
+      "name": "upstream-assess",
+      "schedule": "every 5m",
+      "skills": [],
+      "script": "upstream_assess.py",
+      "no_agent": true,
+      "deliver": "mattermost:decisions",
+      "catch_up": "off",
+      "prompt": "Upstream hand-over: give each Upstream and Scout card waiting in triage to Product as an ordinary card with the facts read from GitHub, and say when one cannot be handed over."
+     },
+     {
+      "name": "upstream-scout",
+      "schedule": "0 9 * * 1",
+      "skills": [
+       "scout-issues"
+      ],
+      "script": "upstream_facts.py",
+      "deliver": "mattermost:decisions",
+      "catch_up": "on",
+      "prompt": "Pick this week's upstream issues for the owner with the scout-issues skill. Upstream projects are read-only. The facts follow."
+     },
+     {
+      "name": "answers",
+      "schedule": "every 5m",
+      "skills": [],
+      "script": "answers.py",
+      "no_agent": true,
+      "deliver": "mattermost:decisions",
+      "catch_up": "off",
+      "prompt": "Answers: post Product's finished answers the owner asked for (research briefs with GitHub facts for the projects named, contribution profiles, upstream issue shortlists), each once, with its pull request."
+     }
+    ],
+    "scripts_dir": "crew/scripts/pm",
+    "config": {
+     "cron.preflight": false
+    }
+   },
+   "researcher": {
+    "persona": "crew/personas/researcher/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "{{research_reasoning_effort}}"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo",
+     "web",
+     "search",
+     "delegation"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "mattermost_home_channel": "crew",
+    "config": {
+     "web.search_backend": "searxng"
+    },
+    "env": {
+     "SEARXNG_URL": "http://127.0.0.1:8888"
+    },
+    "_comment": "Low-trust profile (D-116): reads the web, so it holds no GitHub, board or memory tools. It answers Product's research cards with the deep-research skill; the draft outbox (D-123) proposes each brief under hq/research/. Its home channel is #crew, so a first direct message gets no /sethome prompt (D-150)."
+   },
+   "marketing": {
+    "persona": "crew/personas/marketing/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo",
+     "mcp-github"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_token": "read-only",
+    "github_tools": [
+     "get_file_contents",
+     "get_latest_release",
+     "get_release_by_tag",
+     "list_releases"
+    ],
+    "mattermost_home_channel": "crew",
+    "_comment": "Low-trust profile (D-121, D-123): drafts only. It reads its own sources (hq/goals.md, README.md, hq/marketing/, release notes) through read-only GitHub tools on the owner's read-only token, and holds no GitHub App, write tools, board, memory or web. It answers Marketing cards with the positioning, launch-plan and announce skills; the draft outbox proposes each result under hq/marketing/ through propose-draft, and the owner approves it by merging and publishes it. Its home channel is #crew, so a first direct message gets no /sethome prompt (D-150)."
+   },
+   "product-engineer": {
+    "persona": "crew/personas/product-engineer/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo",
+     "mcp-github"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [
+     "get_file_contents"
+    ],
+    "github_token": "read-only",
+    "bot": true,
+    "mattermost_home_channel": "crew",
+    "spec_persona": {
+     "mode": "expert-bot",
+     "boundary": "engineering"
+    },
+    "_comment": "From Deftfolk/skills personas.json (expert-bot, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. Its own Mattermost bot, addressed by mention."
+   },
+   "fde": {
+    "persona": "crew/personas/fde/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "case-worker",
+     "boundary": "account"
+    },
+    "_comment": "From Deftfolk/skills personas.json (case-worker, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "architect": {
+    "persona": "crew/personas/architect/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo",
+     "mcp-github"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [
+     "get_file_contents"
+    ],
+    "github_token": "read-only",
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "engineering"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "ux-designer": {
+    "persona": "crew/personas/ux-designer/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "product"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "user-researcher": {
+    "persona": "crew/personas/user-researcher/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "product"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "security": {
+    "persona": "crew/personas/security/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "restricted"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "platform": {
+    "persona": "crew/personas/platform/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo",
+     "mcp-github"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [
+     "get_file_contents"
+    ],
+    "github_token": "read-only",
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "engineering"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "data-ai": {
+    "persona": "crew/personas/data-ai/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "restricted"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "technical-writer": {
+    "persona": "crew/personas/technical-writer/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "product"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "product-analyst": {
+    "persona": "crew/personas/product-analyst/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "product"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "support": {
+    "persona": "crew/personas/support/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "case-worker",
+     "boundary": "account"
+    },
+    "_comment": "From Deftfolk/skills personas.json (case-worker, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "finops": {
+    "persona": "crew/personas/finops/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "restricted"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "upstream-maintainer": {
+    "persona": "crew/personas/upstream-maintainer/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo",
+     "mcp-github"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [
+     "get_file_contents"
+    ],
+    "github_token": "read-only",
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "engineering"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "cto": {
+    "persona": "crew/personas/cto/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": true,
+    "mattermost_home_channel": "crew",
+    "spec_persona": {
+     "mode": "expert-bot",
+     "boundary": "leadership"
+    },
+    "_comment": "From Deftfolk/skills personas.json (expert-bot, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention."
+   },
+   "cpo": {
+    "persona": "crew/personas/cpo/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "leadership"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "cmo": {
+    "persona": "crew/personas/cmo/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": true,
+    "mattermost_home_channel": "crew",
+    "spec_persona": {
+     "mode": "expert-bot",
+     "boundary": "market"
+    },
+    "_comment": "From Deftfolk/skills personas.json (expert-bot, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention."
+   },
+   "cro": {
+    "persona": "crew/personas/cro/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "restricted"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "cfo": {
+    "persona": "crew/personas/cfo/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "restricted"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "engineering-manager": {
+    "persona": "crew/personas/engineering-manager/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo",
+     "mcp-github"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [
+     "get_file_contents"
+    ],
+    "github_token": "read-only",
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "engineering"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "product-marketing": {
+    "persona": "crew/personas/product-marketing/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "market"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "solutions-engineer": {
+    "persona": "crew/personas/solutions-engineer/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "case-worker",
+     "boundary": "account"
+    },
+    "_comment": "From Deftfolk/skills personas.json (case-worker, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "revops": {
+    "persona": "crew/personas/revops/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "restricted"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "growth": {
+    "persona": "crew/personas/growth/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "market"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "partnerships": {
+    "persona": "crew/personas/partnerships/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "restricted"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "legal": {
+    "persona": "crew/personas/legal/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "restricted"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "privacy": {
+    "persona": "crew/personas/privacy/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "restricted"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   },
+   "devrel": {
+    "persona": "crew/personas/devrel/SOUL.md",
+    "model": {
+     "provider": "custom",
+     "base_url": "{{model_base_url}}",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "{{coordinator_model}}",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     },
+     "fallback": "{{coordinator_fallback_model}}"
+    },
+    "toolsets": [
+     "skills",
+     "todo"
+    ],
+    "plugins": [],
+    "skills_writable": false,
+    "github_app": null,
+    "github_tools": [],
+    "bot": false,
+    "spec_persona": {
+     "mode": "advisor",
+     "boundary": "product"
+    },
+    "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+   }
+  },
+  "_comment_config": "profiles.<name>.config: extra `hermes config set` keys. cron.preflight is off for the Chief of staff because the shared gateway's preflight reads the default profile's Mattermost connection, not the job profile's (D-100); deftfolk configure checks the model key and skills instead."
+ },
+ "profiles": {
+  "chief-of-staff": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo",
+      "memory",
+      "kanban",
+      "mcp-github"
+     ],
+     "mattermost": [
+      "skills",
+      "todo",
+      "memory",
+      "kanban",
+      "mcp-github"
+     ],
+     "cron": [
+      "skills",
+      "todo",
+      "kanban",
+      "mcp-github"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "cron": {
+     "preflight": false
+    },
+    "mcp_servers": {
+     "github": {
+      "command": "github-mcp-server",
+      "args": [
+       "stdio"
+      ],
+      "prompts": false,
+      "resources": false,
+      "tools": {
+       "include": [
+        "actions_run_trigger",
+        "actions_get",
+        "actions_list",
+        "get_job_logs",
+        "issue_read",
+        "list_issues",
+        "search_issues",
+        "add_issue_comment",
+        "pull_request_read",
+        "list_pull_requests",
+        "search_pull_requests",
+        "get_commit",
+        "list_commits",
+        "get_label",
+        "get_file_contents",
+        "get_latest_release",
+        "get_release_by_tag"
+       ]
+      },
+      "env": {
+       "GITHUB_APP_ID": "Iv1.fakechief-of-staff",
+       "GITHUB_APP_INSTALLATION_ID": "123",
+       "GITHUB_APP_PRIVATE_KEY_PATH": "/run/deftfolk/chief-of-staff.pem",
+       "GITHUB_TOOLSETS": "actions,issues,pull_requests,repos"
+      }
+     }
+    },
+    "platforms": {
+     "mattermost": {
+      "enabled": true,
+      "gateway_restart_notification": false
+     }
+    },
+    "display": {
+     "platforms": {
+      "mattermost": {
+       "tool_progress": false,
+       "interim_assistant_messages": false
+      }
+     }
+    },
+    "gateway": {
+     "bot_loop_guard": {
+      "enabled": true,
+      "max_hops": 4,
+      "bot_replies_expect_reply": true
+     }
+    }
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key",
+    "MATTERMOST_URL=http://127.0.0.1:8065",
+    "MATTERMOST_TOKEN=tok-chief-of-staff",
+    "MATTERMOST_ALLOWED_USERS=owner123",
+    "MATTERMOST_REQUIRE_MENTION=true",
+    "MATTERMOST_REPLY_MODE=thread",
+    "MATTERMOST_ALLOW_BOTS=mentions",
+    "MATTERMOST_HOME_CHANNEL=chandec",
+    "GH_TOKEN=fake-ro-token",
+    "DEFTFOLK_REPOS=o/r",
+    "DEFTFOLK_OWNER=owner",
+    "DEFTFOLK_CREW_CHANNEL=chancrew",
+    "DEFTFOLK_CASES=0",
+    "DEFTFOLK_CASE_CHANNEL=",
+    "DEFTFOLK_TIMEZONE=UTC"
+   ]
+  },
+  "pm": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "model": {
+     "context_length": 131072,
+     "default": "your-provider/glm-53-flash",
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo",
+      "memory",
+      "kanban",
+      "mcp-github"
+     ],
+     "mattermost": [
+      "skills",
+      "todo",
+      "memory",
+      "kanban",
+      "mcp-github"
+     ],
+     "cron": [
+      "skills",
+      "todo",
+      "kanban",
+      "mcp-github"
+     ]
+    },
+    "cron": {
+     "preflight": false
+    },
+    "mcp_servers": {
+     "github": {
+      "command": "github-mcp-server",
+      "args": [
+       "stdio"
+      ],
+      "prompts": false,
+      "env": {
+       "GITHUB_APP_ID": "Iv1.fakepm",
+       "GITHUB_APP_INSTALLATION_ID": "123",
+       "GITHUB_APP_PRIVATE_KEY_PATH": "/run/deftfolk/pm.pem",
+       "GITHUB_TOOLSETS": "actions,issues,pull_requests,repos"
+      },
+      "resources": false,
+      "tools": {
+       "include": [
+        "issue_read",
+        "list_issues",
+        "search_issues",
+        "add_issue_comment",
+        "issue_write",
+        "get_label",
+        "list_issue_types",
+        "pull_request_read",
+        "list_pull_requests",
+        "get_file_contents",
+        "search_code"
+       ]
+      }
+     }
+    },
+    "gateway": {
+     "bot_loop_guard": {
+      "enabled": true,
+      "max_hops": 4,
+      "bot_replies_expect_reply": true
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "platforms": {
+     "mattermost": {
+      "enabled": true,
+      "gateway_restart_notification": false
+     }
+    },
+    "display": {
+     "platforms": {
+      "mattermost": {
+       "tool_progress": false,
+       "interim_assistant_messages": false
+      }
+     }
+    }
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key",
+    "MATTERMOST_URL=http://127.0.0.1:8065",
+    "MATTERMOST_TOKEN=tok-pm",
+    "MATTERMOST_ALLOWED_USERS=owner123",
+    "MATTERMOST_REQUIRE_MENTION=true",
+    "MATTERMOST_REPLY_MODE=thread",
+    "MATTERMOST_ALLOW_BOTS=mentions",
+    "MATTERMOST_HOME_CHANNEL=chancrew",
+    "GH_TOKEN=fake-ro-token",
+    "DEFTFOLK_REPOS=o/r",
+    "DEFTFOLK_OWNER=owner",
+    "DEFTFOLK_CREW_CHANNEL=chancrew",
+    "DEFTFOLK_CASES=0",
+    "DEFTFOLK_CASE_CHANNEL=",
+    "DEFTFOLK_TIMEZONE=UTC"
+   ]
+  },
+  "researcher": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "medium"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "cronjob",
+      "connections",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo",
+      "web",
+      "search",
+      "delegation"
+     ],
+     "mattermost": [
+      "skills",
+      "todo",
+      "web",
+      "search",
+      "delegation"
+     ],
+     "cron": [
+      "skills",
+      "todo",
+      "web",
+      "search",
+      "delegation"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "web": {
+     "extract_backend": "",
+     "search_backend": "searxng"
+    },
+    "mcp_servers": {},
+    "platforms": {
+     "mattermost": {
+      "enabled": true,
+      "gateway_restart_notification": false
+     }
+    },
+    "display": {
+     "platforms": {
+      "mattermost": {
+       "tool_progress": false,
+       "interim_assistant_messages": false
+      }
+     }
+    },
+    "gateway": {
+     "bot_loop_guard": {
+      "enabled": true,
+      "max_hops": 4,
+      "bot_replies_expect_reply": true
+     }
+    }
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key",
+    "MATTERMOST_URL=http://127.0.0.1:8065",
+    "MATTERMOST_TOKEN=tok-researcher",
+    "MATTERMOST_ALLOWED_USERS=owner123",
+    "MATTERMOST_REQUIRE_MENTION=true",
+    "MATTERMOST_REPLY_MODE=thread",
+    "MATTERMOST_ALLOW_BOTS=mentions",
+    "MATTERMOST_HOME_CHANNEL=chancrew",
+    "SEARXNG_URL=http://127.0.0.1:8888"
+   ]
+  },
+  "marketing": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ],
+     "mattermost": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ],
+     "cron": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {
+     "github": {
+      "command": "github-mcp-server",
+      "args": [
+       "stdio",
+       "--read-only"
+      ],
+      "prompts": false,
+      "resources": false,
+      "tools": {
+       "include": [
+        "get_file_contents",
+        "get_latest_release",
+        "get_release_by_tag",
+        "list_releases"
+       ]
+      },
+      "env": {
+       "GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}",
+       "GITHUB_TOOLSETS": "repos"
+      }
+     }
+    },
+    "platforms": {
+     "mattermost": {
+      "enabled": true,
+      "gateway_restart_notification": false
+     }
+    },
+    "display": {
+     "platforms": {
+      "mattermost": {
+       "tool_progress": false,
+       "interim_assistant_messages": false
+      }
+     }
+    },
+    "gateway": {
+     "bot_loop_guard": {
+      "enabled": true,
+      "max_hops": 4,
+      "bot_replies_expect_reply": true
+     }
+    }
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key",
+    "MATTERMOST_URL=http://127.0.0.1:8065",
+    "MATTERMOST_TOKEN=tok-marketing",
+    "MATTERMOST_ALLOWED_USERS=owner123",
+    "MATTERMOST_REQUIRE_MENTION=true",
+    "MATTERMOST_REPLY_MODE=thread",
+    "MATTERMOST_ALLOW_BOTS=mentions",
+    "MATTERMOST_HOME_CHANNEL=chancrew",
+    "GH_TOKEN=fake-ro-token"
+   ]
+  },
+  "product-engineer": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ],
+     "mattermost": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ],
+     "cron": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {
+     "github": {
+      "command": "github-mcp-server",
+      "args": [
+       "stdio",
+       "--read-only"
+      ],
+      "prompts": false,
+      "resources": false,
+      "tools": {
+       "include": [
+        "get_file_contents"
+       ]
+      },
+      "env": {
+       "GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}",
+       "GITHUB_TOOLSETS": "repos"
+      }
+     }
+    },
+    "platforms": {
+     "mattermost": {
+      "enabled": true,
+      "gateway_restart_notification": false
+     }
+    },
+    "display": {
+     "platforms": {
+      "mattermost": {
+       "tool_progress": false,
+       "interim_assistant_messages": false
+      }
+     }
+    },
+    "gateway": {
+     "bot_loop_guard": {
+      "enabled": true,
+      "max_hops": 4,
+      "bot_replies_expect_reply": true
+     }
+    }
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key",
+    "MATTERMOST_URL=http://127.0.0.1:8065",
+    "MATTERMOST_TOKEN=tok-product-engineer",
+    "MATTERMOST_ALLOWED_USERS=owner123",
+    "MATTERMOST_REQUIRE_MENTION=true",
+    "MATTERMOST_REPLY_MODE=thread",
+    "MATTERMOST_ALLOW_BOTS=mentions",
+    "MATTERMOST_HOME_CHANNEL=chancrew",
+    "GH_TOKEN=fake-ro-token"
+   ]
+  },
+  "fde": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "architect": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ],
+     "mattermost": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ],
+     "cron": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {
+     "github": {
+      "command": "github-mcp-server",
+      "args": [
+       "stdio",
+       "--read-only"
+      ],
+      "prompts": false,
+      "resources": false,
+      "tools": {
+       "include": [
+        "get_file_contents"
+       ]
+      },
+      "env": {
+       "GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}",
+       "GITHUB_TOOLSETS": "repos"
+      }
+     }
+    }
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key",
+    "GH_TOKEN=fake-ro-token"
+   ]
+  },
+  "ux-designer": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "user-researcher": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "security": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "platform": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ],
+     "mattermost": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ],
+     "cron": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {
+     "github": {
+      "command": "github-mcp-server",
+      "args": [
+       "stdio",
+       "--read-only"
+      ],
+      "prompts": false,
+      "resources": false,
+      "tools": {
+       "include": [
+        "get_file_contents"
+       ]
+      },
+      "env": {
+       "GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}",
+       "GITHUB_TOOLSETS": "repos"
+      }
+     }
+    }
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key",
+    "GH_TOKEN=fake-ro-token"
+   ]
+  },
+  "data-ai": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "technical-writer": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "product-analyst": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "support": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "finops": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "upstream-maintainer": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ],
+     "mattermost": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ],
+     "cron": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {
+     "github": {
+      "command": "github-mcp-server",
+      "args": [
+       "stdio",
+       "--read-only"
+      ],
+      "prompts": false,
+      "resources": false,
+      "tools": {
+       "include": [
+        "get_file_contents"
+       ]
+      },
+      "env": {
+       "GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}",
+       "GITHUB_TOOLSETS": "repos"
+      }
+     }
+    }
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key",
+    "GH_TOKEN=fake-ro-token"
+   ]
+  },
+  "cto": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {},
+    "platforms": {
+     "mattermost": {
+      "enabled": true,
+      "gateway_restart_notification": false
+     }
+    },
+    "display": {
+     "platforms": {
+      "mattermost": {
+       "tool_progress": false,
+       "interim_assistant_messages": false
+      }
+     }
+    },
+    "gateway": {
+     "bot_loop_guard": {
+      "enabled": true,
+      "max_hops": 4,
+      "bot_replies_expect_reply": true
+     }
+    }
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key",
+    "MATTERMOST_URL=http://127.0.0.1:8065",
+    "MATTERMOST_TOKEN=tok-cto",
+    "MATTERMOST_ALLOWED_USERS=owner123",
+    "MATTERMOST_REQUIRE_MENTION=true",
+    "MATTERMOST_REPLY_MODE=thread",
+    "MATTERMOST_ALLOW_BOTS=mentions",
+    "MATTERMOST_HOME_CHANNEL=chancrew"
+   ]
+  },
+  "cpo": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "cmo": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {},
+    "platforms": {
+     "mattermost": {
+      "enabled": true,
+      "gateway_restart_notification": false
+     }
+    },
+    "display": {
+     "platforms": {
+      "mattermost": {
+       "tool_progress": false,
+       "interim_assistant_messages": false
+      }
+     }
+    },
+    "gateway": {
+     "bot_loop_guard": {
+      "enabled": true,
+      "max_hops": 4,
+      "bot_replies_expect_reply": true
+     }
+    }
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key",
+    "MATTERMOST_URL=http://127.0.0.1:8065",
+    "MATTERMOST_TOKEN=tok-cmo",
+    "MATTERMOST_ALLOWED_USERS=owner123",
+    "MATTERMOST_REQUIRE_MENTION=true",
+    "MATTERMOST_REPLY_MODE=thread",
+    "MATTERMOST_ALLOW_BOTS=mentions",
+    "MATTERMOST_HOME_CHANNEL=chancrew"
+   ]
+  },
+  "cro": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "cfo": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "engineering-manager": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ],
+     "mattermost": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ],
+     "cron": [
+      "skills",
+      "todo",
+      "mcp-github"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {
+     "github": {
+      "command": "github-mcp-server",
+      "args": [
+       "stdio",
+       "--read-only"
+      ],
+      "prompts": false,
+      "resources": false,
+      "tools": {
+       "include": [
+        "get_file_contents"
+       ]
+      },
+      "env": {
+       "GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}",
+       "GITHUB_TOOLSETS": "repos"
+      }
+     }
+    }
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key",
+    "GH_TOKEN=fake-ro-token"
+   ]
+  },
+  "product-marketing": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "solutions-engineer": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "revops": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "growth": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "partnerships": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "legal": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "privacy": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  },
+  "devrel": {
+   "config": {
+    "_config_version": 60,
+    "plugins": {
+     "enabled": [],
+     "disabled": []
+    },
+    "_default_plugins_installed": [
+     "google",
+     "hermes-mobile-app-connector",
+     "qqbot",
+     "weixin"
+    ],
+    "kanban": {
+     "auto_decompose": false,
+     "auto_subscribe_on_create": false,
+     "review_dispatch": false
+    },
+    "model": {
+     "provider": "custom",
+     "base_url": "https://your-endpoint.example/v1",
+     "key_env": "DEFTFOLK_MODEL_API_KEY",
+     "default": "your-provider/glm-53-flash",
+     "context_length": 131072,
+     "extra_body": {
+      "reasoning_effort": "low"
+     }
+    },
+    "agent": {
+     "disabled_toolsets": [
+      "terminal",
+      "file",
+      "code_execution",
+      "browser",
+      "computer_use",
+      "delegation",
+      "cronjob",
+      "connections",
+      "web",
+      "search",
+      "image_gen",
+      "vision",
+      "tts",
+      "skills_hub"
+     ],
+     "bot_mode_protocol": false
+    },
+    "platform_toolsets": {
+     "cli": [
+      "skills",
+      "todo"
+     ],
+     "mattermost": [
+      "skills",
+      "todo"
+     ],
+     "cron": [
+      "skills",
+      "todo"
+     ]
+    },
+    "skills": {
+     "creation_nudge_interval": 0
+    },
+    "mcp_servers": {}
+   },
+   "env": [
+    "DEFTFOLK_MODEL_API_KEY=fake-model-key"
+   ]
+  }
+ }
+}
