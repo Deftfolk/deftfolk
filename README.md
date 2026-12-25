@@ -91,6 +91,22 @@ The Chief of staff and the PM keep their own memory and run scheduled jobs (the 
 
 A morning brief lists what is ready, what needs a decision and what failed. Everything else goes to the muted `#activity` feed.
 
+## Why Temporal?
+
+Temporal is Deftfolk's durable clock and memory for unattended work. It runs no model, and it does not save tokens on its own.
+
+The big token saving came from elsewhere: Deftfolk replaced an agentic delivery poller, which used about 2.4 million tokens in 28 hours, with deterministic code. That code could in principle run without Temporal. Temporal is what makes it safe to leave running for days.
+
+| | Without Temporal (plain scripts or cron) | With Temporal |
+|---|---|---|
+| **Delivery state** | Rebuilt from GitHub on every run, or lost on a crash | Saved per issue at every step |
+| **Dispatching a run** | A crash mid-step can start the Engineer twice or not at all | Crash-safe: each dispatch happens once |
+| **Reminders and timers** | Lost on restart or upgrade | Survive restarts and upgrades |
+| **Upgrading with work in flight** | Hope the new code understands the old state | Versioned code, with a replay test against recorded histories |
+| **"What is this waiting on?"** | Read the logs | The Temporal UI shows each delivery and what it waits on |
+
+Measured live: one delivery survived 13 code upgrades with no failures. The cost is about 100 MB of memory, plus discipline: every workflow change must be version-safe (see the [engineering guide](AGENTS.md)).
+
 ## Core features
 
 ### Delegated engineering with verification
