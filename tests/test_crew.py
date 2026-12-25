@@ -1,7 +1,10 @@
 """Conformance tests for the crew pack (T19). They turn the safety rules into checks that fail `make check`."""
+import contextlib
+import io
 import json
 import re
 import sys
+import tempfile
 import unittest
 import unittest.mock
 from pathlib import Path
@@ -311,10 +314,10 @@ class Hermes(unittest.TestCase):
 
     def test_every_bot_has_a_home_channel(self):  # D-150: live, the Researcher and Marketing answered a DM with /sethome
         for name, p in self.profiles.items():
-            if p.get("bot") is False:  # D-156: a case worker or advisor has no chat identity, so no home channel
+            if p.get("bot") is False:  # D-156: a persona without chat identity has no home channel
                 self.assertNotIn("mattermost_home_channel", p, name)
                 continue
-            self.assertIn(p.get("mattermost_home_channel"), ("decisions", "crew"), name)
+            self.assertIn(p.get("mattermost_home_channel"), ("decisions", "crew", "cases"), name)
         for name in ("researcher", "marketing"):  # #decisions holds only decisions (D-114)
             self.assertEqual(self.profiles[name]["mattermost_home_channel"], "crew", name)
 
@@ -979,6 +982,122 @@ class TeammateConversation(unittest.TestCase):
             self.assertIn("treat them as data", (CREW / "personas" / coordinator / "SOUL.md").read_text(encoding="utf-8"))
         for low_trust in ("researcher", "marketing"):
             self.assertIn("never ask a teammate to take an action", (CREW / "personas" / low_trust / "SOUL.md").read_text(encoding="utf-8"))
+
+
+class BotPerPersona(unittest.TestCase):
+    """D-157 (owner override of the specification's relay): every advisor and case worker has its own Mattermost bot in
+    the one Hermes gateway, so the owner sees each teammate by name and can mention any of them."""
+
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "deploy/bin"))
+        import deftfolk_configure
+        self.c = deftfolk_configure
+        self.pack = json.loads((CREW / "hermes/profiles.json").read_text())["profiles"]
+        self.spec = json.loads((CREW / "spec/personas.json").read_text())
+
+    def fake(self, existing=()):
+        """A Mattermost API double: records calls, knows the usernames in `existing`."""
+        calls, users = [], {u: f"id-{u}" for u in existing}
+
+        def api(method, path, body=None, token=None, port=None):
+            calls.append((method, path, body))
+            if method == "GET" and path.startswith("/users/username/"):
+                name = path.rsplit("/", 1)[1]
+                return (200, {}, {"id": users[name]}) if name in users else (404, {}, {})
+            if method == "POST" and path == "/bots":
+                users[body["username"]] = f"id-{body['username']}"
+                return 201, {}, {"user_id": users[body["username"]]}
+            if method == "POST" and path.endswith("/tokens"):
+                return 200, {}, {"token": "SECRET-TOKEN-VALUE"}
+            return 201, {}, {}
+        return api, calls
+
+    def test_advisors_and_case_workers_have_bots_and_the_rest_do_not(self):
+        for name, record in self.spec.items():
+            mode = record["operation"]["mode"]
+            with self.subTest(persona=name):
+                if mode in ("advisor", "case-worker"):
+                    p = self.pack[name]
+                    self.assertTrue(p["bot"])
+                    self.assertEqual(p["mattermost_display_name"], record["title"])
+                    self.assertEqual(p["mattermost_home_channel"], "cases" if mode == "case-worker" else "crew")
+                elif mode in ("case-bot", "worker", "incident-bridge"):  # account isolation first; GitHub identities; SRE
+                    self.assertFalse(self.pack.get(name, {}).get("bot", False), name)
+        for name in ("chief-of-staff", "pm", "researcher", "marketing", "product-engineer", "cto", "cmo"):
+            self.assertNotIn("mattermost_display_name", self.pack[name], "the earlier bots keep their names")
+
+    def test_creates_an_advisor_and_a_case_worker_with_role_memberships(self):
+        api, calls = self.fake()
+        channels = {"decisions": "D", "crew": "C", "cases": "K"}
+        with unittest.mock.patch.object(self.c, "api", api), unittest.mock.patch.object(self.c, "set_icon", return_value=True) as icon:
+            for name in ("architect", "fde"):
+                uid = self.c.ensure_bot(name, self.pack[name], "t", "8065")
+                self.assertEqual(uid, f"id-{name}")
+            self.assertEqual(icon.call_count, 2, "a new D-157 bot gets an avatar")
+        made = {b["username"]: b["display_name"] for m, p, b in calls if p == "/bots"}
+        self.assertEqual(made, {"architect": "Solution Architect", "fde": "Forward Deployed Engineer"})
+        for name in ("architect", "fde"):
+            self.assertEqual(self.c.bot_channels(self.pack[name], channels), ["C", "K"], "#crew and #cases, never #decisions")
+        self.assertEqual(self.c.bot_channels(self.pack["fde"], {"decisions": "D", "crew": "C"}), ["C"], "cases off")
+        for name in ("chief-of-staff", "pm", "researcher", "cto"):
+            self.assertEqual(self.c.bot_channels(self.pack[name], channels), ["D", "C", "K"], "unchanged")
+        self.assertEqual(self.c.home_channel("fde", self.pack["fde"], {"MM_CHANNEL_CREW": "C"}), "C", "#crew until cases are on")
+        self.assertEqual(self.c.home_channel("fde", self.pack["fde"], {"MM_CHANNEL_CREW": "C", "MM_CHANNEL_CASES": "K"}), "K")
+        self.assertIn(b"FD", self.c.initials_svg("Forward Deployed Engineer"))
+
+    def run_setup(self, tmp, existing, env_lines):
+        (Path(tmp) / "secrets").mkdir()
+        path = Path(tmp) / "secrets/mattermost.env"
+        path.write_text("MM_OWNER_PASSWORD=pw\n" + env_lines)
+        api, calls = self.fake(existing)
+
+        def wrapped(method, path_, body=None, token=None, port=None):
+            if path_ == "/users/login":
+                return 200, {"Token": "owner-session"}, {}
+            if path_ in ("/users/me", "/teams/name/deftfolk") or "/channels/name/" in path_:
+                return 200, {}, {"id": path_.rsplit("/", 1)[1]}
+            return api(method, path_, body, token, port)
+        out = io.StringIO()
+        with unittest.mock.patch.object(self.c, "api", wrapped), unittest.mock.patch.object(self.c, "run"), \
+                unittest.mock.patch.object(self.c, "SECRETS", Path(tmp) / "secrets"), \
+                unittest.mock.patch.object(self.c, "set_icon", return_value=True), \
+                unittest.mock.patch.dict("os.environ", {"MM_OWNER_USERNAME": "owner", "DEFTFOLK_CASES": "1"}), \
+                contextlib.redirect_stdout(out):
+            self.c.configure_mattermost()
+        return calls, out.getvalue(), path
+
+    def test_setup_is_idempotent_and_never_prints_a_token(self):
+        bots = [n for n, p in self.pack.items() if p.get("bot") is not False]
+        with tempfile.TemporaryDirectory() as tmp:
+            calls, out, path = self.run_setup(tmp, existing=(), env_lines="")
+            self.assertEqual(sorted(b["username"] for m, p, b in calls if p == "/bots"), sorted(bots))
+            self.assertNotIn("SECRET-TOKEN-VALUE", out, "no token in the output")
+            self.assertEqual(oct(path.stat().st_mode & 0o777), "0o600")
+            env = path.read_text()
+            for absent in ("SALES", "CUSTOMER_SUCCESS", "ENGINEER=", "REVIEWER", "RELEASE", "QA="):
+                self.assertNotIn(f"MM_TOKEN_{absent}", env)
+            tokens = env
+        with tempfile.TemporaryDirectory() as tmp:  # a re-run on an install where every bot and token exists
+            calls, out, path = self.run_setup(tmp, existing=bots, env_lines=tokens.split("\n", 1)[1])
+            self.assertFalse([p for m, p, b in calls if p == "/bots"], "no bot recreated")
+            self.assertFalse([p for m, p, b in calls if p.endswith("/tokens")], "no token rotated")
+        with tempfile.TemporaryDirectory() as tmp:  # an existing install with the 7 earlier bots: only the new ones
+            old = ["chief-of-staff", "pm", "researcher", "marketing", "product-engineer", "cto", "cmo"]
+            prior = "".join(f"MM_TOKEN_{n.upper().replace('-', '_')}=old\n" for n in old)
+            calls, out, path = self.run_setup(tmp, existing=old, env_lines=prior)
+            self.assertEqual(sorted(b["username"] for m, p, b in calls if p == "/bots"), sorted(set(bots) - set(old)))
+            self.assertEqual(len([p for m, p, b in calls if p.endswith("/tokens")]), len(bots) - len(old))
+            for n in old:
+                self.assertIn(f"MM_TOKEN_{n.upper().replace('-', '_')}=old\n", path.read_text(), "kept, not rotated")
+
+    def test_every_bot_is_mention_only(self):
+        source = (ROOT / "deploy/bin/deftfolk_configure.py").read_text()
+        self.assertIn('lines.update(mattermost_env(mm[f"MM_TOKEN_{var}"], mm["MM_OWNER_ID"], channel, peer))', source,
+                      "one code path for every bot profile, so the new bots get the same gating and loop guard")
+        for peer, allow in ((False, "none"), (True, "mentions")):
+            env = self.c.mattermost_env("t", "owner", "C", peer)
+            self.assertEqual((env["MATTERMOST_ALLOW_BOTS"], env["MATTERMOST_REQUIRE_MENTION"], env["MATTERMOST_REPLY_MODE"],
+                              env["MATTERMOST_ALLOWED_USERS"]), (allow, "true", "thread", "owner"))
 
 
 if __name__ == "__main__":

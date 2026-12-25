@@ -334,12 +334,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "cases",
+      "mattermost_display_name": "Forward Deployed Engineer",
       "spec_persona": {
         "mode": "case-worker",
         "boundary": "account"
       },
-      "_comment": "From Deftfolk/skills personas.json (case-worker, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (case-worker, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "architect": {
       "persona": "crew/personas/architect/SOUL.md",
@@ -366,12 +368,14 @@
         "get_file_contents"
       ],
       "github_token": "read-only",
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Solution Architect",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "engineering"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "ux-designer": {
       "persona": "crew/personas/ux-designer/SOUL.md",
@@ -394,12 +398,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "UX Designer",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "product"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "user-researcher": {
       "persona": "crew/personas/user-researcher/SOUL.md",
@@ -422,12 +428,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "User Researcher",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "product"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "security": {
       "persona": "crew/personas/security/SOUL.md",
@@ -450,12 +458,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Security Engineer",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "restricted"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "platform": {
       "persona": "crew/personas/platform/SOUL.md",
@@ -482,12 +492,14 @@
         "get_file_contents"
       ],
       "github_token": "read-only",
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Platform Engineer",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "engineering"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "data-ai": {
       "persona": "crew/personas/data-ai/SOUL.md",
@@ -510,12 +522,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Data and AI Engineer",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "restricted"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "technical-writer": {
       "persona": "crew/personas/technical-writer/SOUL.md",
@@ -538,12 +552,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Technical Writer",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "product"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "product-analyst": {
       "persona": "crew/personas/product-analyst/SOUL.md",
@@ -566,12 +582,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Product Analyst",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "product"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "support": {
       "persona": "crew/personas/support/SOUL.md",
@@ -594,12 +612,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "cases",
+      "mattermost_display_name": "Support Engineer",
       "spec_persona": {
         "mode": "case-worker",
         "boundary": "account"
       },
-      "_comment": "From Deftfolk/skills personas.json (case-worker, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (case-worker, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "finops": {
       "persona": "crew/personas/finops/SOUL.md",
@@ -622,12 +642,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "FinOps Analyst",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "restricted"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "upstream-maintainer": {
       "persona": "crew/personas/upstream-maintainer/SOUL.md",
@@ -654,12 +676,14 @@
         "get_file_contents"
       ],
       "github_token": "read-only",
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Open-source Maintainer",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "engineering"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "cto": {
       "persona": "crew/personas/cto/SOUL.md",
@@ -711,12 +735,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Chief Product Officer",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "leadership"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "cmo": {
       "persona": "crew/personas/cmo/SOUL.md",
@@ -768,12 +794,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Chief Revenue Officer",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "restricted"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "cfo": {
       "persona": "crew/personas/cfo/SOUL.md",
@@ -796,12 +824,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Chief Financial Officer",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "restricted"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "engineering-manager": {
       "persona": "crew/personas/engineering-manager/SOUL.md",
@@ -828,12 +858,14 @@
         "get_file_contents"
       ],
       "github_token": "read-only",
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Engineering Manager",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "engineering"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web; reads code through the read-only token. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "product-marketing": {
       "persona": "crew/personas/product-marketing/SOUL.md",
@@ -856,12 +888,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Product Marketing Manager",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "market"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "solutions-engineer": {
       "persona": "crew/personas/solutions-engineer/SOUL.md",
@@ -884,12 +918,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "cases",
+      "mattermost_display_name": "Solutions Engineer",
       "spec_persona": {
         "mode": "case-worker",
         "boundary": "account"
       },
-      "_comment": "From Deftfolk/skills personas.json (case-worker, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (case-worker, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "revops": {
       "persona": "crew/personas/revops/SOUL.md",
@@ -912,12 +948,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Revenue Operations Analyst",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "restricted"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "growth": {
       "persona": "crew/personas/growth/SOUL.md",
@@ -940,12 +978,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Growth Analyst",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "market"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "partnerships": {
       "persona": "crew/personas/partnerships/SOUL.md",
@@ -968,12 +1008,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Partnerships Lead",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "restricted"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "legal": {
       "persona": "crew/personas/legal/SOUL.md",
@@ -996,12 +1038,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Legal Operations Specialist",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "restricted"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "privacy": {
       "persona": "crew/personas/privacy/SOUL.md",
@@ -1024,12 +1068,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Privacy Specialist",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "restricted"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     },
     "devrel": {
       "persona": "crew/personas/devrel/SOUL.md",
@@ -1052,12 +1098,14 @@
       "skills_writable": false,
       "github_app": null,
       "github_tools": [],
-      "bot": false,
+      "bot": true,
+      "mattermost_home_channel": "crew",
+      "mattermost_display_name": "Developer Relations Specialist",
       "spec_persona": {
         "mode": "advisor",
         "boundary": "product"
       },
-      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. No chat identity: reached through board cards and spoken for by the team relay."
+      "_comment": "From Deftfolk/skills personas.json (advisor, D-156): low-trust, no GitHub App, board, memory or web. Its own Mattermost bot, addressed by mention (D-157)."
     }
   },
   "_comment_config": "profiles.<name>.config: extra `hermes config set` keys. cron.preflight is off for the Chief of staff because the shared gateway's preflight reads the default profile's Mattermost connection, not the job profile's (D-100); deftfolk configure checks the model key and skills instead."

@@ -137,6 +137,8 @@ def home_channel(name, spec, mm):
     """The channel id of a bot's home channel. Every bot needs one, or Hermes answers its first direct message with a
     /sethome prompt (D-150)."""
     home = spec.get("mattermost_home_channel", "")
+    if home == "cases" and not mm.get("MM_CHANNEL_CASES"):  # D-157: a case worker lives in #crew until cases are on
+        home = "crew"
     channel = mm.get(f"MM_CHANNEL_{home.upper()}", "") if home else ""
     if not channel:
         sys.exit(f"deftfolk: {name} has no Mattermost home channel"
@@ -477,6 +479,59 @@ def case_env(mm):
     return {"DEFTFOLK_CASES": "1" if on else "0", "DEFTFOLK_CASE_CHANNEL": mm.get("MM_CHANNEL_CASES", "") if on else ""}
 
 
+def display_name(name, spec):
+    """The specification's title for the D-157 bots; the earlier bots keep the names they were created with."""
+    return spec.get("mattermost_display_name") or {"pm": "PM", "cto": "CTO", "cmo": "CMO"}.get(name, name.replace("-", " ").capitalize())
+
+
+def bot_channels(spec, channels):
+    """The channel ids a bot joins. D-157: an advisor or case worker joins #crew and #cases (when cases are on), never
+    #decisions; the earlier bots keep every team channel, as before."""
+    if spec.get("spec_persona", {}).get("mode") in ("advisor", "case-worker"):
+        return [cid for c, cid in channels.items() if c in ("crew", "cases")]
+    return list(channels.values())
+
+
+def initials_svg(title):
+    """A small distinct avatar: the title's initials on a colour derived from the title (D-157)."""
+    words = [w for w in re.split(r"[^A-Za-z]+", title) if w and w.lower() not in ("and", "of")]
+    letters = "".join(w[0] for w in words[:2]).upper() or "?"
+    hue = sum(map(ord, title)) * 37 % 360
+    return (f'<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128"><rect width="128" height="128" rx="64" '
+            f'fill="hsl({hue},55%,42%)"/><text x="64" y="80" font-family="Helvetica,Arial,sans-serif" font-size="48" '
+            f'font-weight="bold" fill="#fff" text-anchor="middle">{letters}</text></svg>').encode()
+
+
+def set_icon(uid, svg, token, port):
+    """Upload a bot's profile image (multipart, field `image`); an avatar failure never stops the setup."""
+    boundary = "deftfolk" + os.urandom(8).hex()
+    body = (f"--{boundary}\r\nContent-Disposition: form-data; name=\"image\"; filename=\"icon.svg\"\r\n"
+            f"Content-Type: image/svg+xml\r\n\r\n").encode() + svg + f"\r\n--{boundary}--\r\n".encode()
+    req = urllib.request.Request(f"http://127.0.0.1:{port}/api/v4/bots/{uid}/icon", method="POST", data=body,
+                                 headers={"Content-Type": f"multipart/form-data; boundary={boundary}",
+                                          "Authorization": "Bearer " + token})
+    try:
+        with urllib.request.urlopen(req, timeout=30):
+            return True
+    except (urllib.error.URLError, OSError):
+        return False
+
+
+def ensure_bot(name, spec, token, port):
+    """The bot's user id. Creates the bot only when its username is free, so a re-run never recreates an existing bot;
+    a new D-157 bot also gets an initials avatar."""
+    status, _, user = api("GET", f"/users/username/{name}", token=token, port=port)
+    if status == 200:
+        return user["id"]
+    title = display_name(name, spec)
+    status, _, bot = api("POST", "/bots", {"username": name, "display_name": title, "description": f"Deftfolk {name}"}, token, port)
+    if status not in (200, 201):
+        sys.exit(f"deftfolk: could not create the Mattermost bot {name} ({status})")
+    if spec.get("mattermost_display_name"):
+        set_icon(bot["user_id"], initials_svg(title), token, port)
+    return bot["user_id"]
+
+
 def configure_mattermost():
     port = os.environ.get("MM_HOST_PORT", "8065")
     path = SECRETS / "mattermost.env"
@@ -498,22 +553,21 @@ def configure_mattermost():
     updates = {"MM_OWNER_ID": me["id"], **{f"MM_CHANNEL_{c.upper()}": cid for c, cid in channels.items()}}
     pack = json.loads((CREW / "hermes/profiles.json").read_text())
     for name, spec in pack["profiles"].items():
-        if spec.get("bot") is False:  # D-156: case workers and advisors have no chat identity
+        if spec.get("bot") is False:  # sales and customer-success wait for account isolation; workers are GitHub identities
             continue
         var = name.upper().replace("-", "_")
-        display = {"pm": "PM", "cto": "CTO", "cmo": "CMO"}.get(name, name.replace("-", " ").capitalize())
-        status, _, bot = api("POST", "/bots", {"username": name, "display_name": display, "description": f"Deftfolk {name}"}, token, port)
-        uid = bot["user_id"] if status in (200, 201) else api("GET", f"/users/username/{name}", token=token, port=port)[2]["id"]
+        uid = ensure_bot(name, spec, token, port)
         api("POST", f"/teams/{team['id']}/members", {"team_id": team["id"], "user_id": uid}, token, port)
-        for cid in channels.values():
+        for cid in bot_channels(spec, channels):  # adding a member twice is a no-op in Mattermost
             api("POST", f"/channels/{cid}/members", {"user_id": uid}, token, port)
         updates[f"MM_BOT_ID_{var}"] = uid
-        if not mm.get(f"MM_TOKEN_{var}"):
+        if not mm.get(f"MM_TOKEN_{var}"):  # an existing token is never rotated
             updates[f"MM_TOKEN_{var}"] = api("POST", f"/users/{uid}/tokens", {"description": "deftfolk"}, token, port)[2]["token"]
         print(f"deftfolk: bot {name} ready")
     merged = {**mm, **updates}
     old = os.umask(0o077)
     path.write_text("".join(f"{k}={v}\n" for k, v in merged.items()))
+    path.chmod(0o600)  # also when the file existed with a looser mode
     os.umask(old)
     print("deftfolk: Mattermost configured; run `deftfolk configure` to connect the bots")
 
