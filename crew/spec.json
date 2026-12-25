@@ -1,0 +1,26 @@
+{
+  "repo": "Deftfolk/skills",
+  "commit": "1594f53392a7ecc4088c3ce6b76b53e59844757a",
+  "journeys": {},
+  "local_skills": [
+    "chief-of-staff/conversation",
+    "chief-of-staff/needs-you-brief",
+    "chief-of-staff/onboarding",
+    "marketing/announce",
+    "marketing/launch-plan",
+    "marketing/positioning",
+    "pm/assess-upstream",
+    "pm/brainstorming",
+    "pm/design-discovery",
+    "pm/explain-change",
+    "pm/feedback-triage",
+    "pm/repo-practices",
+    "pm/research",
+    "pm/review-to-fix-spec",
+    "pm/scout-issues",
+    "pm/set-direction",
+    "pm/weekly-review",
+    "pm/write-spec",
+    "researcher/deep-research"
+  ]
+}

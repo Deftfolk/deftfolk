@@ -1,0 +1,124 @@
+"""Deftfolk runs from the behaviour specification in Deftfolk/skills, pinned in crew/spec.json (D-153).
+
+The pinned commit is read from a local checkout of Deftfolk/skills: DEFTFOLK_SKILLS, or `skills` beside this checkout.
+Every file is read at the pinned commit with `git show`, so the checkout's own branch does not matter. CI checks the
+pinned commit out and sets DEFTFOLK_REQUIRE_SPEC=1, so a missing specification fails there; locally it skips.
+
+- Drift: every runtime file the specification maps (its routes.json) must have the hash the specification reviewed.
+  A change to a mapped file lands together with a reviewed hash refresh in Deftfolk/skills and a new pin here.
+- Skills: a persona skill under crew/skills is the specification's file, byte for byte, unless it is listed in
+  `local_skills` (hand-written skills that no journey has replaced yet). The list may shrink; nothing new is added to it.
+- Journeys: each journey listed as implemented exists in the specification and has its acceptance test here.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PIN = json.loads((ROOT / "crew/spec.json").read_text())
+REQUIRE = os.environ.get("DEFTFOLK_REQUIRE_SPEC") == "1"  # set in CI only
+SKILLS = Path(os.environ.get("DEFTFOLK_SKILLS") or ROOT.parent / "skills")
+# The hand-written skills when the pin was introduced (D-153). New persona skills come from the specification.
+LOCAL_AT_PIN = 19
+
+
+def spec_file(path: str) -> bytes | None:
+    """One file of the specification at the pinned commit, or None when it does not exist there."""
+    r = subprocess.run(["git", "-C", str(SKILLS), "show", f"{PIN['commit']}:{path}"], capture_output=True)
+    return r.stdout if r.returncode == 0 else None
+
+
+def spec_missing() -> str | None:
+    if not (SKILLS / ".git").exists():
+        return f"no Deftfolk/skills checkout at {SKILLS} (set DEFTFOLK_SKILLS)"
+    r = subprocess.run(["git", "-C", str(SKILLS), "cat-file", "-e", PIN["commit"] + "^{commit}"], capture_output=True)
+    if r.returncode:
+        return f"the pinned commit {PIN['commit'][:12]} is not in {SKILLS} (git fetch there)"
+    return None
+
+
+def drifted(routes: dict, root: Path = ROOT) -> list:
+    """Mapped runtime files whose content differs from the hash the specification reviewed."""
+    out = []
+    for path, digest in sorted(routes["sha256"].items()):
+        f = root / path
+        if not f.is_file() or hashlib.sha256(f.read_bytes()).hexdigest() != digest:
+            out.append(path)
+    return out
+
+
+class Spec(unittest.TestCase):
+    def setUp(self):
+        missing = spec_missing()
+        if missing:
+            if REQUIRE:
+                self.fail(f"DEFTFOLK_REQUIRE_SPEC=1, but {missing}")
+            self.skipTest(missing)
+
+    def test_the_pin_is_a_full_commit_of_the_specification(self):
+        self.assertEqual(PIN["repo"], "Deftfolk/skills")
+        self.assertRegex(PIN["commit"], r"^[0-9a-f]{40}$")
+
+    def test_mapped_runtime_files_match_the_reviewed_specification(self):
+        routes = json.loads(spec_file("routes.json"))
+        stale = drifted(routes)
+        self.assertEqual(stale, [], f"these runtime files changed since Deftfolk/skills reviewed them at "
+                                    f"{routes['baseline'][:12]}: refresh their hashes in Deftfolk/skills after review, "
+                                    f"then pin that commit in crew/spec.json")
+
+    def test_persona_skills_are_the_specifications_own(self):
+        local = set(PIN["local_skills"])
+        found = set()
+        for f in sorted((ROOT / "crew/skills").glob("*/*/SKILL.md")):
+            key = f"{f.parent.parent.name}/{f.parent.name}"
+            found.add(key)
+            if key in local:
+                continue
+            with self.subTest(skill=key):
+                want = spec_file(f"skills/{key}/SKILL.md")
+                self.assertIsNotNone(want, f"{key} is not a skill in Deftfolk/skills at the pin")
+                self.assertEqual(f.read_bytes(), want, f"{key} differs from Deftfolk/skills at the pin")
+        self.assertEqual(local - found, set(), "local_skills names a skill that no longer exists: remove it")
+
+    def test_journeys_marked_implemented_have_acceptance_tests(self):
+        for journey, test in PIN["journeys"].items():
+            with self.subTest(journey=journey):
+                self.assertIsNotNone(spec_file(f"journeys/{journey}.md"), f"{journey} is not a journey at the pin")
+                self.assertIsNotNone(spec_file(f"workflows/{journey}.json"), f"{journey} has no workflow at the pin")
+                self.assertTrue((ROOT / "tests" / test).is_file(), f"{journey}: missing acceptance test {test}")
+
+
+class SpecRules(unittest.TestCase):
+    """The rules that need no specification checkout."""
+
+    def test_local_skills_only_shrink(self):
+        self.assertLessEqual(len(PIN["local_skills"]), LOCAL_AT_PIN, "new persona skills come from Deftfolk/skills")
+        self.assertEqual(PIN["local_skills"], sorted(set(PIN["local_skills"])))
+
+    def test_drift_is_detected(self):  # the check can fail
+        f = ROOT / "crew/spec.json"
+        good = {"sha256": {"crew/spec.json": hashlib.sha256(f.read_bytes()).hexdigest()}}
+        self.assertEqual(drifted(good), [])
+        self.assertEqual(drifted({"sha256": {"crew/spec.json": "0" * 64}}), ["crew/spec.json"])
+        self.assertEqual(drifted({"sha256": {"no/such/file": "0" * 64}}), ["no/such/file"])
+
+    def test_ci_checks_out_the_pinned_specification_and_requires_it(self):
+        ci = (ROOT / ".github/workflows/check.yml").read_text()
+        self.assertIn("repository: Deftfolk/skills", ci)
+        self.assertIn(f"ref: {PIN['commit']}", ci, "CI checks out exactly the pinned commit")
+        self.assertRegex(ci, r'DEFTFOLK_REQUIRE_SPEC: "1"')
+
+    def test_agents_md_states_the_rule(self):
+        text = (ROOT / "AGENTS.md").read_text()
+        self.assertIn("crew/spec.json", text)
+        self.assertTrue(re.search(r"names the journey", text))
+
+
+if __name__ == "__main__":
+    unittest.main()
