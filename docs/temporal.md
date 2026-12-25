@@ -1,6 +1,6 @@
-# Temporal on PostgreSQL (D-164)
+# Temporal on PostgreSQL (D-165)
 
-The process layer (D-112, D-124) runs on the official Temporal server backed by PostgreSQL. Until D-164 it ran on `temporal server start-dev` with SQLite, which Temporal documents as being for development and testing only. This page covers what runs on the Mac's Podman pod, how the schema is kept current, how an existing install moves off the dev server, what the move loses, and how backup and rollback work.
+The process layer (D-112, D-124) runs on the official Temporal server backed by PostgreSQL. Until D-165 it ran on `temporal server start-dev` with SQLite, which Temporal documents as being for development and testing only. This page covers what runs on the Mac's Podman pod, how the schema is kept current, how an existing install moves off the dev server, what the move loses, and how backup and rollback work.
 
 ## What runs in the pod
 
@@ -66,7 +66,7 @@ The `deftfolk-temporal-data` volume holding SQLite is kept but no longer mounted
 | Request and case ledgers | Rebuilt from the board on the first poll. A case re-issues its outbox under the same keys, and thread replies are found by key across the whole thread. | Thread keys (D-158). |
 | History of closed workflows (30 days) | It stays in the SQLite volume only, not in the new office view. | GitHub and the board are the record; Temporal's history was kept for debugging (D-129). |
 
-**Posts are not repeated.** Before D-164, an activity looked for its own earlier post only since that activity was first scheduled, which covers a lost response but not a fresh workflow repeating an old post. For the first 4 days after the cut-over, a post also looks back 7 days before it (`activities.dedupe_since`). The dedupe key is the workflow id (`office`, `delivery-<repo>-<n>`, `remind-…`), channel, key and text, so the same decision told again is found and skipped. A new decision, or one whose text changed, is still posted. Thread notices are keyed by issue across the whole thread and were never affected.
+**Posts are not repeated.** Before D-165, an activity looked for its own earlier post only since that activity was first scheduled, which covers a lost response but not a fresh workflow repeating an old post. For the first 4 days after the cut-over, a post also looks back 7 days before it (`activities.dedupe_since`). The dedupe key is the workflow id (`office`, `delivery-<repo>-<n>`, `remind-…`), channel, key and text, so the same decision told again is found and skipped. A new decision, or one whose text changed, is still posted. Thread notices are keyed by issue across the whole thread and were never affected.
 
 **No double dispatch.** Dispatch is checked against GitHub, not against Temporal state. The activity re-reads the approval, matches the outstanding run by id or by name and time, and the rules wait while any Engineer run for the issue is active. The cut-over stops the worker before anything else happens, so the two servers never run together.
 
@@ -76,7 +76,7 @@ The `deftfolk-temporal-data` volume holding SQLite is kept but no longer mounted
 
 ## Backup and restore
 
-`deftfolk backup` dumps both databases with `pg_dump --clean --if-exists` as part of the existing restic snapshot (`temporal-postgres/`). Each dump is one consistent snapshot, so the server does not pause. On a release before D-164, `backup` copies the paused SQLite file as before; the store is read from the live container, so one working copy backs up either. The history is backed up for audit, but it is not needed to recover: GitHub and the board rebuild the workflows.
+`deftfolk backup` dumps both databases with `pg_dump --clean --if-exists` as part of the existing restic snapshot (`temporal-postgres/`). Each dump is one consistent snapshot, so the server does not pause. On a release before D-165, `backup` copies the paused SQLite file as before; the store is read from the live container, so one working copy backs up either. The history is backed up for audit, but it is not needed to recover: GitHub and the board rebuild the workflows.
 
 `deftfolk restore` stops the worker and the server and replays each dump with `psql --single-transaction`, so a failure leaves that database as it was. It then starts the server. A snapshot from the other store (SQLite into PostgreSQL, or the reverse) is not restored: the office rebuilds from GitHub and the board, and `restore` says so.
 

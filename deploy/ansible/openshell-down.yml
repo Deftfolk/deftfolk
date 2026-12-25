@@ -1,4 +1,4 @@
-# Stop Deftfolk's OpenShell platform, or roll one agent back to its container (docs/SRE.md, D-138). Run only through
+# Stop Deftfolk's OpenShell platform, or roll one agent back to its container (docs/OPENSHELL.md, D-138). Run only through
 # `deftfolk openshell down` and `deftfolk openshell rollback AGENT` (-e rollback_agent=AGENT). Volumes are kept.
 - name: Deftfolk OpenShell (down)
   hosts: deftfolk

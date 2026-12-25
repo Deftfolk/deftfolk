@@ -1,0 +1,88 @@
+{
+ "actions": {
+  "restart_container": {
+   "kind": "ansible_playbook",
+   "summary": "restart one container of pod deftfolk (volumes and data untouched)",
+   "targets": {
+    "searxng": {
+     "level": "APPROVE",
+     "container": "deftfolk-searxng",
+     "alerts": {
+      "SearxngDown": {},
+      "ContainerRestarting": {
+       "container": "deftfolk-searxng"
+      }
+     }
+    },
+    "temporal-ui": {
+     "level": "APPROVE",
+     "container": "deftfolk-temporal-ui",
+     "alerts": {
+      "ContainerRestarting": {
+       "container": "deftfolk-temporal-ui"
+      }
+     }
+    },
+    "hermes": {
+     "level": "APPROVE",
+     "container": "deftfolk-hermes",
+     "alerts": {
+      "HermesDown": {},
+      "ContainerRestarting": {
+       "container": "deftfolk-hermes"
+      },
+      "SandboxNotReady": {
+       "sandbox": "hermes"
+      },
+      "SandboxRestarting": {
+       "sandbox": "hermes"
+      }
+     }
+    },
+    "worker": {
+     "level": "APPROVE",
+     "container": "deftfolk-worker",
+     "alerts": {
+      "WorkerDown": {},
+      "ContainerRestarting": {
+       "container": "deftfolk-worker"
+      }
+     }
+    },
+    "temporal": {
+     "level": "APPROVE",
+     "container": "deftfolk-temporal",
+     "alerts": {
+      "TemporalDown": {},
+      "ContainerRestarting": {
+       "container": "deftfolk-temporal"
+      }
+     }
+    },
+    "mattermost": {
+     "level": "APPROVE",
+     "container": "deftfolk-mattermost",
+     "alerts": {
+      "MattermostDown": {},
+      "ContainerRestarting": {
+       "container": "deftfolk-mattermost"
+      }
+     }
+    }
+   }
+  },
+  "restart_pod": {
+   "kind": "ansible_playbook",
+   "summary": "restart pod deftfolk (volumes and data untouched)",
+   "targets": {
+    "deftfolk": {
+     "level": "APPROVE",
+     "container": "deftfolk",
+     "alerts": {
+      "DeftfolkPodDown": {}
+     }
+    }
+   }
+  }
+ }
+}

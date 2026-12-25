@@ -52,7 +52,7 @@ def delivery_iso(t, seconds=0):
 
 BUDGET_PERSONA = {"product": "pm", "release-growth": "release"}  # draft-outbox and workflow names to spend personas
 
-# D-164: the move from the SQLite dev server to PostgreSQL starts every workflow afresh, so a decision the owner was told
+# D-165: the move from the SQLite dev server to PostgreSQL starts every workflow afresh, so a decision the owner was told
 # before the move is told again by a new activity, whose dedupe window (B-2) starts at its own schedule. For the first
 # CUTOVER_WINDOW after the move, a post also looks back CUTOVER_LOOKBACK before it: the same workflow id, channel, key
 # and text found there means the owner already has that post. Reminders' own 1- and 3-day posts fall inside the window.
@@ -128,7 +128,7 @@ CASE_LINE = re.compile(r"^(Channel|Root|Project|Revision):\s*(\S+)\s*$", re.M)
 class Activities:
     def __init__(self, github, board, chat, switch, owner, repos=list, config=None, cases=None, threads=None, cutover=None):
         self.github, self.board, self.chat, self.switch, self.owner = github, board, chat, switch, owner
-        self.cutover = cutover  # D-164: when Temporal moved to PostgreSQL (a datetime), or None
+        self.cutover = cutover  # D-165: when Temporal moved to PostgreSQL (a datetime), or None
         self.repos = repos  # read at each call, so a newly connected repository needs no restart
         self.config = Path(config) if config else config_dir()
         self.recent = []

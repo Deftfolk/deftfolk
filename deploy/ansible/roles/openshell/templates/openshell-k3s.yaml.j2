@@ -1,6 +1,6 @@
-{# Pod deftfolk-openshell: Deftfolk's own k3s for OpenShell sandboxes (docs/SRE.md). Rendered by the openshell role
+{# Pod deftfolk-openshell: Deftfolk's own k3s for OpenShell sandboxes (docs/OPENSHELL.md). Rendered by the openshell role
    (deploy/ansible/openshell.yml) and played on the deftfolk-sandboxes network. #}
-# Separate from pod deftfolk, from the SRE pod, and from any other project's k3s or gateway on this Mac (own pod,
+# Separate from pod deftfolk, from the SRE agent's own gateway, and from any other project's k3s or gateway on this Mac (own pod,
 # port, network and volume).
 # One node, privileged (k3s runs containerd and kube-router's NetworkPolicy enforcement inside it). Inside it,
 # the Agent Sandbox controller and the OpenShell gateway are installed by k3s's own auto-deploy from files
@@ -30,12 +30,9 @@ spec:
       volumeMounts:
         - {name: data, mountPath: /var/lib/rancher/k3s}
         - {name: manifests, mountPath: /var/lib/rancher/k3s/server/manifests/deftfolk, readOnly: true}
-        # Served to sandboxes as admitted volumes (deploy/openshell/volumes.yaml). Host directories under
-        # ~/.deftfolk/openshell, refreshed by the openshell role (a bind mount follows the inode).
-        - {name: holmes-config, mountPath: /var/lib/deftfolk/holmes-config, readOnly: true}
-        - {name: holmes-skills, mountPath: /var/lib/deftfolk/holmes-skills, readOnly: true}
 {% if os_where.hermes == 'sandbox' %}
-        # read-only; the board and profile homes stay on the deftfolk-hermes-data volume that the Temporal
+        # Served to the Hermes sandbox as admitted volumes (deploy/openshell/volumes-hermes.yaml). The crew pack is
+        # read-only (refreshed in place by the openshell role: a bind mount follows the inode); the board and profile homes stay on the deftfolk-hermes-data volume that the Temporal
         # worker in pod deftfolk also uses.
         - {name: hermes-crew, mountPath: /var/lib/deftfolk/hermes-crew, readOnly: true}
         - {name: hermes-app-keys, mountPath: /var/lib/deftfolk/hermes-app-keys, readOnly: true}
@@ -48,10 +45,6 @@ spec:
       persistentVolumeClaim: {claimName: deftfolk-openshell-data}
     - name: manifests
       hostPath: {path: "{{ openshell_home ~ '/manifests' }}", type: Directory}
-    - name: holmes-config
-      hostPath: {path: "{{ openshell_home }}/volumes/holmes-config", type: Directory}
-    - name: holmes-skills
-      hostPath: {path: "{{ openshell_home }}/volumes/holmes-skills", type: Directory}
 {% if os_where.hermes == 'sandbox' %}
     - name: hermes-crew
       hostPath: {path: "{{ openshell_home }}/volumes/hermes-crew", type: Directory}

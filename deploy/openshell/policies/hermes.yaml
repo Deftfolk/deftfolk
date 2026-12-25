@@ -1,4 +1,4 @@
-# Hermes sandbox, EXPERIMENTAL (docs/SRE.md, "Hermes in a sandbox"). Rendered by `deftfolk openshell up`.
+# Hermes sandbox, EXPERIMENTAL (docs/OPENSHELL.md, "Hermes in a sandbox"). Rendered by `deftfolk openshell up`.
 # The model endpoint comes from its provider (placeholder key). GitHub is reached only by the GitHub MCP server,
 # gh and Hermes' Python (App token minting), with the methods the personas' tools need. Mattermost: the bot
 # tokens are REAL values in the sandbox, because Hermes' adapter sends its token inside the first websocket text

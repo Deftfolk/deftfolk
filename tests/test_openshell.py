@@ -1,4 +1,4 @@
-"""Deftfolk's agents in OpenShell sandboxes (docs/SRE.md): pins, separation from other projects, deny-by-default
+"""Deftfolk's agents in OpenShell sandboxes (docs/OPENSHELL.md): pins, separation from other projects, deny-by-default
 policies, credentials never on argv, Hermes gated as experimental, rollback that keeps every volume."""
 import json
 import re
@@ -47,7 +47,7 @@ class Pins(unittest.TestCase):
         self.assertRegex(CFG["cli"]["darwin_arm64_sha256"], SHA256)
         self.assertRegex(CFG["cli"]["prover_darwin_arm64_sha256"], SHA256)
         self.assertEqual(CFG["cli"]["version"], "v" + CFG["chart"]["version"])
-        self.assertRegex(CFG["agents"]["holmes"]["image"], DIGEST)
+        self.assertEqual(set(CFG["agents"]), {"hermes"}, "HolmesGPT runs in sre-core's own gateway (D-164)")
         self.assertIn("release-publish", CFG["cosign_identity"]["certificate_identity_regexp"])
 
 
@@ -88,14 +88,9 @@ class Policies(unittest.TestCase):
                 self.assertNotIn("*", h, f"{p.name}: no wildcard hosts")
                 self.assertIn(h, {"host.openshell.internal", "api.github.com", "${LLM_HOST}"}, p.name)
 
-    def test_holmes_reads_only(self):
-        text = (OSD / "policies" / "holmes.yaml").read_text()
-        methods = re.findall(r"method: (\S+),", text)
-        self.assertTrue(set(methods) <= {"GET", "POST"})
-        self.assertEqual(sorted(re.findall(r'method: POST, path: "([^"]+)"', text)), ["/api/v1/query", "/api/v1/query_range"])
-        self.assertNotIn("${MM_HOST_PORT}", text, "HolmesGPT never reaches chat")
-        obs = (OSD / "profiles" / "deftfolk-observer-holmes.yaml").read_text()
-        self.assertEqual(re.findall(r"method: (\S+),", obs), ["GET"])
+    def test_no_holmes_sandbox_here(self):
+        self.assertEqual(sorted(p.name for p in (OSD / "policies").glob("*.yaml")), ["hermes.yaml"])
+        self.assertNotRegex(ROLE_TEXT + (ROLE / "templates" / "openshell-k3s.yaml.j2").read_text(), r"(?i)holmes")
 
     @unittest.skipUnless(yaml, "PyYAML not installed")
     def test_filesystem_policies(self):
@@ -111,7 +106,7 @@ class Policies(unittest.TestCase):
 
     def test_hermes_known_limit_is_documented_where_it_applies(self):
         self.assertIn("REAL values", (OSD / "policies" / "hermes.yaml").read_text())
-        self.assertIn("websocket", (ROOT / "docs" / "SRE.md").read_text())
+        self.assertIn("websocket", (ROOT / "docs" / "OPENSHELL.md").read_text())
 
 
 class Converge(unittest.TestCase):
@@ -140,7 +135,7 @@ class Converge(unittest.TestCase):
 
     def test_llm_profile_comes_from_the_local_endpoint(self):
         src = (OSD / "profiles" / "deftfolk-llm.yaml").read_text()
-        prof = filters.deftfolk_fill(src, {"PROFILE_ID": "deftfolk-llm-holmes", "LLM_ENV": "OPENAI_API_KEY", "LLM_HOST": "your-endpoint.example",
+        prof = filters.deftfolk_fill(src, {"PROFILE_ID": "deftfolk-llm-hermes", "LLM_ENV": "OPENAI_API_KEY", "LLM_HOST": "your-endpoint.example",
                                            "LLM_PORT": "8443", "LLM_PATH": "/v1", "LLM_BINARIES": '["/venv/bin/python*"]'}, "profile")
         self.assertIn("host: your-endpoint.example", prof)
         self.assertIn("port: 8443", prof)
@@ -159,9 +154,9 @@ class Converge(unittest.TestCase):
         env = jinja2.Environment(trim_blocks=True, undefined=jinja2.StrictUndefined)
         tpl = env.from_string((ROLE / "templates" / "openshell-k3s.yaml.j2").read_text())
         values = {"openshell": CFG, "openshell_home": "/d/openshell", "secrets_dir": "/d/secrets", "openshell_spec_sha": "0" * 64}
-        pod = tpl.render(os_where={"holmes": "sandbox", "hermes": "pod"}, **values)
+        pod = tpl.render(os_where={"hermes": "pod"}, **values)
         self.assertNotIn("hermes-data", pod)
-        pod = tpl.render(os_where={"holmes": "sandbox", "hermes": "sandbox"}, **values)
+        pod = tpl.render(os_where={"hermes": "sandbox"}, **values)
         self.assertIn("deftfolk-hermes-data", pod)
         self.assertIn(CFG["k3s_image"], pod)
         self.assertIn("volumes-hermes.yaml", ROLE_TEXT)
@@ -178,10 +173,6 @@ class Converge(unittest.TestCase):
     def test_isolation_probes_cover_refusals_and_allowed_paths(self):
         probe = (ROLE / "tasks" / "probe.yml").read_text()
         self.assertIn("https://example.com/", probe)
-        holmes = probe[probe.index("holmes: >-"):probe.index("hermes: >-")]
-        self.assertEqual(re.findall(r"'(\w+)': \[[^\]]*, 200\]", holmes), ["prometheus"])
-        for name in ("silence_write", "mattermost"):
-            self.assertIn(f"'{name}'", holmes)
         hermes = probe[probe.index("hermes: >-"):probe.index("openshell_probe_python")]
         self.assertEqual(re.findall(r"'(\w+)': \[[^\]]*, 200\]", hermes), ["mattermost"])
         self.assertIn("'observer'", hermes)

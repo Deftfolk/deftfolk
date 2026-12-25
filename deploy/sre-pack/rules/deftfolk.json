@@ -1,0 +1,154 @@
+{
+ "groups": [
+  {
+   "name": "deftfolk.meta",
+   "rules": [
+    {
+     "alert": "ScrapeTargetDown",
+     "expr": "up{job!~\"sre-observer|sre-bridge\"} == 0",
+     "for": "5m",
+     "labels": {
+      "severity": "warning",
+      "team": "deftfolk"
+     },
+     "annotations": {
+      "summary": "Prometheus cannot scrape {{ $labels.job }} ({{ $labels.instance }})",
+      "skill": "sre-self-health",
+      "description": "A monitoring target of the SRE pod does not answer."
+     }
+    }
+   ]
+  },
+  {
+   "name": "deftfolk.stack",
+   "rules": [
+    {
+     "alert": "DeftfolkPodDown",
+     "expr": "deftfolk_pod_running{pod=\"deftfolk\"} == 0",
+     "for": "5m",
+     "labels": {
+      "severity": "critical",
+      "team": "deftfolk"
+     },
+     "annotations": {
+      "summary": "The deftfolk pod is not running (no container of it runs)",
+      "skill": "stack-down",
+      "description": "Chat, the crew and the process layer are all down. `deftfolk down` was run, the Podman machine restarted, or `deftfolk up` failed."
+     }
+    },
+    {
+     "alert": "CrewReleaseNotPinned",
+     "expr": "deftfolk_crew_release_pinned == 0",
+     "for": "10m",
+     "labels": {
+      "severity": "warning",
+      "team": "deftfolk"
+     },
+     "annotations": {
+      "summary": "No crew release is pinned (~/.deftfolk/crew-current is missing)",
+      "skill": "stack-down",
+      "description": "`deftfolk up`, configure and heartbeat refuse without a pinned release (D-119)."
+     }
+    },
+    {
+     "alert": "PostgresDown",
+     "expr": "deftfolk_container_running{container=\"deftfolk-postgres\"} == 0 unless on() (deftfolk_pod_running{pod=\"deftfolk\"} == 0)",
+     "for": "3m",
+     "labels": {
+      "severity": "critical",
+      "team": "deftfolk"
+     },
+     "annotations": {
+      "summary": "Mattermost's Postgres (deftfolk-postgres) is not running (exit code {{ with query \"deftfolk_container_exit_code{container='deftfolk-postgres'}\" }}{{ . | first | value }}{{ end }})",
+      "skill": "postgres-down",
+      "description": "Mattermost cannot read or write without it: chat, #decisions and every bot post stop."
+     }
+    },
+    {
+     "alert": "MattermostDown",
+     "expr": "(probe_success{workload=\"mattermost\"} == 0 or deftfolk_container_running{container=\"deftfolk-mattermost\"} == 0) unless on() (deftfolk_pod_running{pod=\"deftfolk\"} == 0)",
+     "for": "5m",
+     "labels": {
+      "severity": "critical",
+      "team": "deftfolk"
+     },
+     "annotations": {
+      "summary": "Mattermost does not answer GET /api/v4/system/ping",
+      "skill": "mattermost-down",
+      "description": "The owner cannot talk to the crew; #decisions, the brief and these SRE posts are not delivered."
+     }
+    },
+    {
+     "alert": "SearxngDown",
+     "expr": "deftfolk_container_running{container=\"deftfolk-searxng\"} == 0 unless on() (deftfolk_pod_running{pod=\"deftfolk\"} == 0)",
+     "for": "5m",
+     "labels": {
+      "severity": "warning",
+      "team": "deftfolk"
+     },
+     "annotations": {
+      "summary": "SearXNG (deftfolk-searxng) is not running",
+      "skill": "searxng-down",
+      "description": "The Researcher cannot search the web; research briefs stall."
+     }
+    },
+    {
+     "alert": "HermesDown",
+     "expr": "(deftfolk_container_running{container=\"deftfolk-hermes\"} == 0 or probe_success{workload=\"hermes-dashboard\"} == 0) unless on() (deftfolk_stop_switch_on == 1 or deftfolk_agent_in_sandbox{agent=\"hermes\"} == 1 or deftfolk_pod_running{pod=\"deftfolk\"} == 0)",
+     "for": "5m",
+     "labels": {
+      "severity": "critical",
+      "team": "deftfolk"
+     },
+     "annotations": {
+      "summary": "Hermes (the crew gateway) is down while the stop switch is off",
+      "skill": "hermes-down",
+      "description": "The Chief of staff, PM, Researcher and Marketing do not answer; scheduled jobs (brief, feedback, weekly review) do not run."
+     }
+    },
+    {
+     "alert": "TemporalDown",
+     "expr": "(deftfolk_container_running{container=\"deftfolk-temporal\"} == 0 or probe_success{workload=\"temporal-ui\"} == 0) unless on() (deftfolk_pod_running{pod=\"deftfolk\"} == 0)",
+     "for": "5m",
+     "labels": {
+      "severity": "critical",
+      "team": "deftfolk"
+     },
+     "annotations": {
+      "summary": "Temporal (the process layer) is down",
+      "skill": "temporal-or-worker-down",
+      "description": "No delivery, draft, request, reminder or supervisor workflow advances (D-124)."
+     }
+    },
+    {
+     "alert": "WorkerDown",
+     "expr": "deftfolk_container_running{container=\"deftfolk-worker\"} == 0 unless on() (deftfolk_stop_switch_on == 1 or deftfolk_pod_running{pod=\"deftfolk\"} == 0)",
+     "for": "5m",
+     "labels": {
+      "severity": "critical",
+      "team": "deftfolk"
+     },
+     "annotations": {
+      "summary": "The Temporal worker (deftfolk-worker) is down while the stop switch is off",
+      "skill": "temporal-or-worker-down",
+      "description": "Workflows are recorded but no activity runs: nothing is dispatched or posted."
+     }
+    },
+    {
+     "alert": "StopSwitchOnLong",
+     "expr": "deftfolk_stop_switch_on == 1",
+     "for": "24h",
+     "labels": {
+      "severity": "info",
+      "team": "deftfolk"
+     },
+     "annotations": {
+      "summary": "The Deftfolk stop switch has been on for more than a day",
+      "skill": "stop-switch-on",
+      "description": "Explain only: the owner stopped the crew on purpose. Hermes and the worker are stopped and agent workflows disabled."
+     }
+    }
+   ]
+  }
+ ]
+}

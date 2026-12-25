@@ -15,8 +15,8 @@ STOP_DIR="$DEFTFOLK_DIR/switch"  # mounted read-only into the Temporal worker: i
 STOP_FILE="$STOP_DIR/stopped"
 VOLUMES="deftfolk-mm-db deftfolk-mm-data deftfolk-hermes-data deftfolk-temporal-data"
 stopped() { [ -f "$STOP_FILE" ]; }
-CUTOVER_DIR="$DEFTFOLK_DIR/temporal-cutover"  # D-164: the record of each move from the SQLite dev server to PostgreSQL
-# docs/SRE.md: an agent moved to Deftfolk's own OpenShell sandbox (`deftfolk openshell up --agent ...`). Hermes in a
+CUTOVER_DIR="$DEFTFOLK_DIR/temporal-cutover"  # D-165: the record of each move from the SQLite dev server to PostgreSQL
+# docs/OPENSHELL.md: an agent moved to Deftfolk's own OpenShell sandbox (`deftfolk openshell up --agent ...`). Hermes in a
 # sandbox is experimental: its container stays stopped, and the commands that exec into it refuse until rollback.
 hermes_sandboxed() { grep -q '"hermes": "sandbox"' "$DEFTFOLK_DIR/openshell/agents.json" 2>/dev/null; }
 need_hermes_container() { ! hermes_sandboxed || die "Hermes runs in an OpenShell sandbox (experimental); '$1' needs its container: run 'deftfolk openshell rollback hermes' first"; }
@@ -36,7 +36,7 @@ load() {
   grep -q '^HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=' "$SECRETS/dashboard.env" 2>/dev/null || { (umask 077; printf 'HERMES_DASHBOARD_BASIC_AUTH_USERNAME=owner\nHERMES_DASHBOARD_BASIC_AUTH_PASSWORD=%s\nHERMES_DASHBOARD_BASIC_AUTH_SECRET=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 32)" > "$SECRETS/dashboard.env"); }
   # D-161: the GitHub event bridge's webhook secret, one per install; used only when DEFTFOLK_GITHUB_EVENTS=1
   grep -q '^DEFTFOLK_GITHUB_EVENTS_SECRET=' "$SECRETS/github-events.env" 2>/dev/null || { (umask 077; printf 'DEFTFOLK_GITHUB_EVENTS_SECRET=%s\n' "$(openssl rand -hex 32)" > "$SECRETS/github-events.env"); }
-  # D-164: Temporal's own PostgreSQL role, generated once and never printed
+  # D-165: Temporal's own PostgreSQL role, generated once and never printed
   grep -q '^TEMPORAL_DB_PASSWORD=' "$SECRETS/temporal-db.env" 2>/dev/null || { (umask 077; printf 'TEMPORAL_DB_PASSWORD=%s\n' "$(openssl rand -hex 32)" > "$SECRETS/temporal-db.env"); }
   set -a; . "$CONFIG"; [ -f "$SECRETS/mattermost.env" ] && . "$SECRETS/mattermost.env"; . "$SECRETS/searxng.env"; . "$SECRETS/dashboard.env"; . "$SECRETS/github-events.env"; . "$SECRETS/temporal-db.env"; set +a
   : "${MM_HOST_PORT:=8065}" "${MM_SITE_URL:=http://127.0.0.1:$MM_HOST_PORT}" "${HERMES_IMAGE:?set HERMES_IMAGE in config.env}"
@@ -45,7 +45,7 @@ load() {
   export DEFTFOLK_GITHUB_EVENTS DEFTFOLK_EVENTS_PORT CONNECTED_REPOS
   if [ -f "$DEFTFOLK_DIR/stopped" ]; then mkdir -p "$STOP_DIR"; mv "$DEFTFOLK_DIR/stopped" "$STOP_FILE"; fi  # the old marker
   APP_KEYS_DIR="$SECRETS/hermes-apps"; APP_IDS_DIR="$SECRETS/apps"; CREW_DIR="$(crew_dir)"
-  TEMPORAL_CUTOVER_AT="$(cat "$CUTOVER_DIR/at" 2>/dev/null || true)"  # D-164: when Temporal last moved to PostgreSQL
+  TEMPORAL_CUTOVER_AT="$(cat "$CUTOVER_DIR/at" 2>/dev/null || true)"  # D-165: when Temporal last moved to PostgreSQL
   export MM_HOST_PORT MM_SITE_URL HERMES_IMAGE APP_KEYS_DIR APP_IDS_DIR CREW_DIR TEMPORAL_UI_PORT STOP_DIR HERMES_DASHBOARD_HOST_PORT TEMPORAL_CUTOVER_AT
   # D-128: the owner's prices and caps, and the gh-aw usage ledger, reach Hermes and the worker through read-only mounts
   DEFTFOLK_CONFIG_DIR="$DEFTFOLK_DIR/config"; DEFTFOLK_SPEND_DIR="$DEFTFOLK_DIR/spend"
@@ -87,7 +87,7 @@ cmd_build() {
   podman image exists "$HERMES_IMAGE" || podman build -t "$HERMES_IMAGE" "$REPO/deploy/hermes"
 }
 
-# D-164: Temporal runs on PostgreSQL in the pod's postgres container, in its own databases and role. The dev server's
+# D-165: Temporal runs on PostgreSQL in the pod's postgres container, in its own databases and role. The dev server's
 # SQLite workflow state cannot be imported (no supported path), and need not be: deliveries, approvals, drafts and
 # requests rebuild from GitHub and the board (docs/temporal.md lists what restarts). Live store: the image of the
 # temporal container tells the dev server (temporalio/temporal, the CLI image) from the server on PostgreSQL.
@@ -103,7 +103,7 @@ temporal_cutover() {
   [ "$(temporal_store)" = sqlite ] || return 0
   local at list drafts; at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   mkdir -p "$CUTOVER_DIR"; chmod 700 "$CUTOVER_DIR"; list="$CUTOVER_DIR/$at-running.json"
-  echo "deftfolk: moving Temporal from the SQLite dev server to PostgreSQL (D-164): stopping the worker"
+  echo "deftfolk: moving Temporal from the SQLite dev server to PostgreSQL (D-165): stopping the worker"
   podman stop "$POD-worker" >/dev/null 2>&1 || true
   podman start "$POD-temporal" >/dev/null 2>&1 || true
   if ! podman exec "$POD-temporal" temporal workflow list --address 127.0.0.1:7233 --namespace default \
@@ -152,7 +152,7 @@ cmd_up() {
   podman image exists docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956 \
     || podman pull --arch amd64 docker.io/mattermost/mattermost-team-edition@sha256:a622768eb335d90f323f1be9358f62eaa642b0483daf25012bf9a9c1e0c7d956
   mkdir -p "$STOP_DIR" "$APP_IDS_DIR"
-  temporal_cutover  # D-164: before anything stops; a refusal changes nothing
+  temporal_cutover  # D-165: before anything stops; a refusal changes nothing
   for v in $VOLUMES; do podman volume exists "$v" || podman volume create "$v" >/dev/null; done
   # Relabel the volumes to the pod's fixed SELinux level (D-96); idempotent.
   podman pod exists "$POD" && podman pod stop "$POD" >/dev/null 2>&1 || true
@@ -240,10 +240,12 @@ apply() {  # new mounts need a new pod; mattermost-setup covers new profiles; re
   DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" up && wait_mattermost && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" mattermost-setup \
     && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" configure && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" refresh
 }
-converge_addons() {  # D-138: the SRE agent and Deftfolk's OpenShell follow the pinned release, only where installed
+sre_root() {  # D-164: the SRE agent's state root, the pack's namespace.state_root (sre-core installs there)
+  python3 -c 'import json, os, sys; print(os.path.expanduser(json.load(open(sys.argv[1]))["namespace"]["state_root"]))' \
+    "$REPO/deploy/sre-pack/pack.json"; }
+converge_addons() {  # D-138, D-164: the SRE agent (sre-core) and Deftfolk's OpenShell follow the pinned release, only where installed
   local cli="$REPO/deploy/bin/deftfolk"
-  [ -f "$DEFTFOLK_DIR/sre/installed" ] || return 0  # not installed: the default path is unchanged
-  DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" sre up || return 1
+  if [ -d "$(sre_root)/sre/config" ]; then DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" sre up || return 1; fi  # not installed: unchanged
   if grep -q '"sandbox"' "$DEFTFOLK_DIR/openshell/agents.json" 2>/dev/null; then DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" openshell up || return 1; fi
 }
 redact() {  # token-shaped strings never reach the terminal
@@ -283,7 +285,7 @@ cmd_upgrade() {  # D-119: fetch a release, run the trusted conformance tests on 
   if apply; then
     echo "deftfolk: crew release is now $(pinned) (was $(basename "$prev"))"
     # The SRE agent watches the crew and never blocks it: its failure (for example the eval gate) leaves the crew upgraded
-    converge_addons || die "the SRE agent or OpenShell did not converge on $(pinned); the crew is upgraded. Fix it (an unevaluated skill change needs 'deftfolk sre eval'), then run 'deftfolk sre up'"
+    converge_addons || die "the SRE agent or OpenShell did not converge on $(pinned); the crew is upgraded. Fix it (a new sre-core pin or pack change needs 'deftfolk sre eval'), then run 'deftfolk sre up'"
     return
   fi
   ln -sfn "$prev" "$PIN"; apply || echo "deftfolk: re-applying $(pinned) also failed" >&2
@@ -361,7 +363,7 @@ cmd_backup() {  # F16: Hermes full backup + Mattermost database, encrypted with 
   podman exec -u 0 "$POD-hermes" rm -f /opt/data/backups/latest.zip
   podman exec "$POD-postgres" pg_dump -U mmuser -d mattermost --clean > "$stage/mattermost.sql"
   if [ "$(temporal_store)" = postgres ]; then
-    # D-164: Temporal's two databases, each dumped in one consistent snapshot while the server runs (pg_dump). The
+    # D-165: Temporal's two databases, each dumped in one consistent snapshot while the server runs (pg_dump). The
     # workflow history is the audit trail of what the process layer did, kept 30 days (D-129); GitHub and the board
     # stay the record, so a snapshot without it still restores a working office.
     mkdir -p "$stage/temporal-postgres"
@@ -371,7 +373,7 @@ cmd_backup() {  # F16: Hermes full backup + Mattermost database, encrypted with 
       grep -q 'CREATE TABLE' "$stage/temporal-postgres/$db.sql" || die "the $db database dump is empty"
     done
   else
-    # The Temporal database of a release before D-164 (D-124): paused for a consistent copy of the SQLite file and its journal.
+    # The Temporal database of a release before D-165 (D-124): paused for a consistent copy of the SQLite file and its journal.
     podman pause "$POD-temporal" >/dev/null && trap "podman unpause '$POD-temporal' >/dev/null 2>&1 || true; rm -rf '$stage' '$DEFTFOLK_DIR/.backup-stage'" EXIT  # unpausing a running container fails (125)
     # Copy the folder contents into an existing folder: copying /data itself from a paused container lands the
     # file beside the target (live 2026-12-24), so the backup found no database.
@@ -419,7 +421,7 @@ cmd_restore() {  # AT-16: restore the latest snapshot; Hermes restarts with mess
   podman exec -i "$POD-postgres" psql -q -v ON_ERROR_STOP=1 --single-transaction -U mmuser -d mattermost \
     < "$stage/stage/mattermost.sql" >/dev/null || die "Mattermost database restore failed; nothing was committed"
   # The workflow state goes back only into the store that wrote it; otherwise the office rebuilds it from GitHub and
-  # the board, as after the move to PostgreSQL (D-164). Older snapshots have none.
+  # the board, as after the move to PostgreSQL (D-165). Older snapshots have none.
   local store; store="$(temporal_store)"
   if [ "$store" = postgres ] && [ -s "$stage/stage/temporal-postgres/temporal.sql" ] && [ -s "$stage/stage/temporal-postgres/temporal_visibility.sql" ]; then
     podman stop "$POD-worker" "$POD-temporal" >/dev/null  # no server holds the tables while they are replaced
@@ -428,7 +430,7 @@ cmd_restore() {  # AT-16: restore the latest snapshot; Hermes restarts with mess
         < "$stage/stage/temporal-postgres/$db.sql" >/dev/null || { podman start "$POD-temporal" >/dev/null 2>&1 || true; die "Temporal $db database restore failed; that database was left as it was"; }
     done
     podman start "$POD-temporal" >/dev/null || die "Temporal did not start after the restore"
-  elif [ "$store" = sqlite ] && [ -s "$stage/stage/temporal/temporal.db" ]; then  # D-124: a release before D-164
+  elif [ "$store" = sqlite ] && [ -s "$stage/stage/temporal/temporal.db" ]; then  # D-124: a release before D-165
     podman stop "$POD-worker" "$POD-temporal" >/dev/null
     podman cp "$stage/stage/temporal/." "$POD-temporal":/data/ && podman start "$POD-temporal" >/dev/null || die "Temporal database restore failed"
   else
@@ -458,8 +460,8 @@ cmd_heartbeat() {  # off-machine health check: ping only when the stack is healt
   [ -f "$CREW_DIR/hermes/profiles.json" ] || { echo "deftfolk: $NO_PIN" >&2; ok=0; reasons="no crew release pinned"; }  # M3
   local want="postgres mattermost temporal temporal-ui hermes worker" pod_ok="Running"
   if stopped; then want="postgres mattermost temporal temporal-ui"; pod_ok="Degraded"; fi  # stopped on purpose (Hermes down) is not a failure
-  if hermes_sandboxed; then want="${want/hermes /}"; pod_ok="Degraded"; fi  # its container is stopped on purpose (docs/SRE.md)
-  ! podman container exists "$POD-temporal-admin" 2>/dev/null || want="$want temporal-admin"  # D-164: the schema job and CLI
+  if hermes_sandboxed; then want="${want/hermes /}"; pod_ok="Degraded"; fi  # its container is stopped on purpose (docs/OPENSHELL.md)
+  ! podman container exists "$POD-temporal-admin" 2>/dev/null || want="$want temporal-admin"  # D-165: the schema job and CLI
   [ "$(podman pod ps --filter "name=^$POD\$" --format '{{.Status}}')" = "$pod_ok" ] || { ok=0; reasons="$reasons${reasons:+; }the pod is not $pod_ok"; }
   for c in $want; do podman ps --filter "name=^$POD-$c\$" --format '{{.Names}}' | grep -q . || { ok=0; reasons="$reasons${reasons:+; }$c is not running"; }; done
   curl -sf -o /dev/null "http://127.0.0.1:$MM_HOST_PORT/api/v4/system/ping" || { ok=0; reasons="$reasons${reasons:+; }Mattermost does not answer"; }
@@ -535,13 +537,13 @@ usage: deftfolk <command>
                      D-161: relay the connected repositories' GitHub webhooks to the pod's event bridge with
                      'gh webhook forward' (your gh login; development use, polling covers outages). Needs
                      DEFTFOLK_GITHUB_EVENTS=1 in config.env; run by launchd (deploy/launchd/dev.deftfolk.events.plist)
-  sre CMD            the SRE agent (docs/SRE.md; deployed by deploy/ansible, D-138): plan | up [--skip-eval] | down |
-                     uninstall | test | status | ask "Q" | disable | enable | mattermost-setup | eval |
-                     propose ACTION TARGET --reason "Q" | actions [status | reset ACTION TARGET | disable | enable]
-                     (remediation: every action needs your approval on a signed card in #ops, D-144). Once installed,
-                     upgrade re-converges it (and OpenShell while an agent is sandboxed)
-  openshell CMD      agents in Deftfolk's own OpenShell sandboxes (docs/SRE.md): plan | up [--agent holmes|hermes] |
-                     status | probe | rollback AGENT | down
+  sre CMD            the SRE agent on sre-core (docs/SRE.md, D-164; Deftfolk's pack in deploy/sre-pack): plan |
+                     up [--skip-eval] | down | uninstall | test | status | ask "Q" | disable | enable |
+                     mattermost-setup | eval | actions [status] (every action needs your approval on its card in
+                     chat). Once installed, upgrade re-converges it
+  openshell CMD      Deftfolk's own OpenShell platform for a sandboxed Hermes, experimental (docs/OPENSHELL.md):
+                     plan | up [--agent hermes] | status | probe | rollback hermes | down. While Hermes is
+                     sandboxed, upgrade re-converges it
 Config: \$DEFTFOLK_DIR (default ~/.deftfolk) with config.env, secrets/ and releases/.
 Development only: DEFTFOLK_CREW_REF=worktree runs the crew from this working copy.
 EOF

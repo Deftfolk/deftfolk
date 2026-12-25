@@ -1,0 +1,142 @@
+{
+ "_doc": "Deftfolk's SRE product pack for github.com/Deftfolk/sre-core (journey: Deftfolk/skills journeys/incident.md). Product facts only; the engine, bridge, observer, actuator, generic skills and rules come from the pinned sre-core release (sre-core.json).",
+ "schema": "sre-pack/v2",
+ "id": "deftfolk-sre",
+ "namespace": {
+  "label_prefix": "dev.deftfolk.",
+  "state_root": "~/.deftfolk-sre",
+  "metric_prefix": "deftfolk"
+ },
+ "github": {
+  "incident_repo": "Deftfolk/deftfolk",
+  "incident_app": "deftfolk-sre"
+ },
+ "mattermost": {
+  "team": "deftfolk",
+  "channels": {
+   "critical": "ops",
+   "decisions": "ops",
+   "engineering": "ops",
+   "conversations": [
+    "ops"
+   ]
+  }
+ },
+ "routing": {
+  "severities": [
+   "critical",
+   "warning"
+  ],
+  "delegated_teams": [],
+  "never_investigate": [
+   "Watchdog",
+   "InfoInhibitor"
+  ],
+  "default_owner": "deftfolk",
+  "default_team": "deftfolk",
+  "owners_file": "owners.json"
+ },
+ "schedule": {
+  "timezone": "America/New_York",
+  "health_slots": {
+   "daily": [
+    9,
+    0
+   ]
+  }
+ },
+ "paging": {
+  "ack_prop": "deftfolk_page"
+ },
+ "observer": {
+  "pods": [
+   "deftfolk",
+   "deftfolk-sre"
+  ],
+  "redact": [
+   "sk-[A-Za-z0-9_-]{16,}"
+  ]
+ },
+ "install": {
+  "pod": "deftfolk-sre",
+  "volume": "deftfolk-sre-data",
+  "networks": [
+   "deftfolk-sre"
+  ],
+  "secret_prefix": "deftfolk-sre"
+ },
+ "integrations": {
+  "openshell": {"mode": "bundled", "gateway_port": 19706},
+  "prometheus": {
+   "mode": "bundled",
+   "url": "http://127.0.0.1:19702"
+  },
+  "alertmanager": {
+   "mode": "bundled",
+   "url": "http://127.0.0.1:19703"
+  },
+  "observer": {
+   "port": 19700
+  },
+  "bridge": {
+   "metrics_port": 19704,
+   "slash_port": 19705
+  },
+  "chat": {
+   "kind": "mattermost",
+   "url": "http://host.containers.internal:19665",
+   "host_url": "http://127.0.0.1:19665"
+  },
+  "github": {
+   "enabled": false
+  }
+ },
+ "holmes": {
+  "placement": "sandbox",
+  "model": "sre",
+  "tool_prefix": "deftfolk",
+  "toolsets": [
+   "toolsets/deftfolk.yaml"
+  ],
+  "model_list": "model_list.yaml"
+ },
+ "budgets": {
+  "daily_cap": 20,
+  "chat_daily_cap": 200
+ },
+ "chat": {
+  "bots": {
+   "sre": "sre",
+   "actuator": "sre-actuator"
+  },
+  "slash_trigger": "sre",
+  "proposal_prop": "deftfolk_sre_proposal_id",
+  "agent_label": "Deftfolk SRE agent"
+ },
+ "people": {
+  "owners": [
+   "rrbanda"
+  ],
+  "operators": [],
+  "viewers": [],
+  "approvers": [
+   "rrbanda"
+  ]
+ },
+ "actions": {
+  "catalog": "catalog.json",
+  "signer": "actuator",
+  "plugins": "plugins.py"
+ },
+ "eval": {
+  "min_pass_rate": 0.8,
+  "runs": 3,
+  "cases": "evals/cases"
+ },
+ "paths": {
+  "skills": "skills",
+  "rules": "rules",
+  "playbooks": "playbooks"
+ },
+ "flow": {"enabled": true, "port": 19707, "ui_port": 19708}
+}

@@ -1,4 +1,4 @@
-"""D-164: Temporal on PostgreSQL in the pod, the cut-over from the SQLite dev server, and the backup of its databases.
+"""D-165: Temporal on PostgreSQL in the pod, the cut-over from the SQLite dev server, and the backup of its databases.
 
 Offline: the pod YAML and the CLI are read as files; `deftfolk up` and `backup` run with podman, psql and restic as fakes
 on PATH, and the schema job's script runs against fake admin tools. Nothing touches the live stack. The throwaway-pod
@@ -376,7 +376,7 @@ class PostsAfterTheMove(unittest.TestCase):
         server.now = lambda: (cut - timedelta(days=2)).timestamp()
         self.post_once(server, None, cut - timedelta(days=2))
         server.now = lambda: (cut + timedelta(hours=1)).timestamp()
-        self.post_once(server, None, cut + timedelta(hours=1))  # no cut-over recorded: as before D-164
+        self.post_once(server, None, cut + timedelta(hours=1))  # no cut-over recorded: as before D-165
         self.assertEqual(len(server.posts), 2)
         later = cut + self.acts.CUTOVER_WINDOW + timedelta(hours=1)
         server.now = lambda: later.timestamp()

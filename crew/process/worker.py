@@ -1,5 +1,5 @@
 """The Deftfolk Temporal worker (D-124): runs the delivery, office and draft workflows against the pod's Temporal server
-(PostgreSQL since D-164; the SQLite dev server before).
+(PostgreSQL since D-165; the SQLite dev server before).
 
 Runs in the pod's `worker` container from the pinned crew release (D-119). It reads the Chief of staff profile's .env
 (read-only GitHub token, Mattermost bot token, connected repositories, owner) and the Chief of staff App's key and ids.
@@ -31,7 +31,7 @@ RETENTION = timedelta(days=30)  # D-129: history is for debugging; GitHub and th
 
 
 async def connect(address, attempts=90, wait=2.0):
-    """D-164: the server starts only once its schema job has run, and the schema job registers the default namespace
+    """D-165: the server starts only once its schema job has run, and the schema job registers the default namespace
     after that, so the worker waits for both (about three minutes) instead of crash-looping with the pod. Then it fails
     as before, and the pod restarts it."""
     for attempt in range(attempts):
@@ -46,7 +46,7 @@ async def connect(address, attempts=90, wait=2.0):
 
 
 async def ensure_retention(client, namespace="default"):
-    """Keep closed workflows 30 days (the dev server's default was 24 hours; the schema job registers 30 days, D-164).
+    """Keep closed workflows 30 days (the dev server's default was 24 hours; the schema job registers 30 days, D-165).
     Idempotent: updates only when different."""
     service = client.workflow_service
     config = (await service.describe_namespace(DescribeNamespaceRequest(namespace=namespace))).config
