@@ -274,6 +274,8 @@ deploy/bin/deftfolk mattermost-setup
 deploy/bin/deftfolk configure
 ```
 
+`mattermost-setup` creates the private channels `#decisions` and `#crew` (and `#cases` with `DEFTFOLK_CASES=1`) and one bot per conversational persona (D-157): the Chief of staff, PM, Researcher, Marketing, Product Engineer, CTO and CMO in every channel, and the 21 advisors and 3 case workers, under their titles, in `#crew` and `#cases`. Their tokens go to `secrets/mattermost.env`. Running it again adds only missing bots and memberships; it never recreates a bot or replaces a token. All bots answer only when mentioned.
+
 Check that the whole stack is healthy:
 
 ```console

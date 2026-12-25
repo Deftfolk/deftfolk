@@ -272,7 +272,7 @@ Every message carries **correlation IDs**: issue number, card ID, workflow run I
 | Engineer App (safe outputs) | Open pull requests, apply handoff labels, dispatch the Reviewer | Merge (blocked by the push restriction, D-54), push to the default branch, change protected files (D-57) |
 | Reviewer App | Comment, request changes | Approve, push |
 | Release & Growth App | Draft releases; open pull requests to the site repository | Publish, merge |
-| Mattermost bots (one per profile) | Post in their channels | Authorise anything |
+| Mattermost bots (one per conversational persona, D-157: the 7 coordinators and expert bots, the 21 advisors and 3 case workers, all logins in the one Hermes gateway; none for Sales, Customer Success or the workers) | Post in their channels (advisors and case workers in `#crew` and `#cases` only) | Authorise anything |
 | Model credentials | One set per persona, with different vendors for builder and reviewer | — |
 
 Each workflow uses its own App through `safe-outputs.github-app` (A-14, confirmed). No App has admin rights, Administration permission or a bypass (D-54).

@@ -6,9 +6,12 @@ holds the profiles and crew/personas/<name>/SOUL.md the souls, and tests/test_sp
 what this module renders from the specification. To change a persona, change Deftfolk/skills, pin it, then run
 `python3 crew/hermes/spec_personas.py --write` and review the diff.
 
-    expert-bot   own Hermes profile and Mattermost bot; teammates and the owner address it by mention (D-155)
-    case-worker  own Hermes profile, no chat identity; reached through board cards, spoken for by the team relay
-    advisor      the same as a case worker
+    expert-bot   own Hermes profile and Mattermost bot, home #crew; teammates and the owner address it by mention (D-155)
+    advisor      own Hermes profile and Mattermost bot, home #crew, also in #cases (D-157)
+    case-worker  own Hermes profile and Mattermost bot, home #cases (#crew while cases are off), also in #crew (D-157)
+D-157 overrides the specification's "Deploy fewer identities than roles" (docs/mattermost.md) at the owner's direction:
+advisors and case workers get their own bot instead of speaking through a labelled relay, so the owner sees each
+teammate by name in the thread and can mention any of them. All bots are logins in the one Hermes gateway.
 Not provisioned here: front-door and the existing expert bots (hand-written profiles: Chief of staff, PM, Researcher,
 Marketing), workers (gh-aw on GitHub), case-bot (off until account isolation works, docs/mattermost.md) and the
 incident bridge (the SRE path).
@@ -19,7 +22,9 @@ from pathlib import Path
 
 CREW = Path(__file__).resolve().parents[1]
 HAND_WRITTEN = ("chief-of-staff", "pm", "researcher", "marketing")
-MODES = {"expert-bot": True, "case-worker": False, "advisor": False}  # mode: has its own Mattermost bot
+MODES = {"expert-bot": True, "case-worker": True, "advisor": True}  # mode: has its own Mattermost bot (D-157)
+HOME = {"expert-bot": "crew", "advisor": "crew", "case-worker": "cases"}  # mode: home channel (D-157)
+TITLED = ("advisor", "case-worker")  # D-157: these bots show the specification's title; the D-156 bots keep theirs
 COORDINATORS = ("chief-of-staff", "pm")  # the profiles with a GitHub App; every other bot is low-trust
 READ_REPO = ["get_file_contents"]  # engineering personas read code through the owner's read-only token
 MODEL = {"provider": "custom", "base_url": "{{model_base_url}}", "key_env": "DEFTFOLK_MODEL_API_KEY",
@@ -52,16 +57,18 @@ def profile(name: str, record: dict) -> dict:
         spec["github_token"] = "read-only"
     spec["bot"] = MODES[op["mode"]]
     if spec["bot"]:
-        spec["mattermost_home_channel"] = "crew"
+        spec["mattermost_home_channel"] = HOME[op["mode"]]
+    if op["mode"] in TITLED:
+        spec["mattermost_display_name"] = record["title"]
     spec["spec_persona"] = {"mode": op["mode"], "boundary": op["boundary"]}
     spec["_comment"] = (f"From Deftfolk/skills personas.json ({op['mode']}, D-156): low-trust, no GitHub App, board, memory "
                         f"or web{'; reads code through the read-only token' if engineering else ''}. "
-                        f"{'Its own Mattermost bot, addressed by mention.' if spec['bot'] else 'No chat identity: reached through board cards and spoken for by the team relay.'}")
+                        f"{'Its own Mattermost bot, addressed by mention' + (' (D-157).' if op['mode'] in TITLED else '.') if spec['bot'] else 'No chat identity: reached through board cards and spoken for by the team relay.'}")
     return spec
 
 
-def teammates(crew_bots: list) -> str:
-    named = ", ".join(f"@{b}" for b in crew_bots)
+def teammates(crew_bots: list, personas: dict) -> str:
+    named = ", ".join(f"@{b} ({personas[b]['title']})" for b in crew_bots)
     return ("Teammates in Mattermost (D-155): the crew bots are " + named + ". To ask one, mention them in the thread "
             "with one specific question and the evidence they need; they answer in the same thread and mention you back. "
             "Answer a teammate's question in its thread, mentioning the asker, with your evidence and what is still "
@@ -70,11 +77,11 @@ def teammates(crew_bots: list) -> str:
             "one question and one challenge.")
 
 
-def soul(name: str, record: dict, crew_bots: list) -> str:
+def soul(name: str, record: dict, crew_bots: list, personas: dict) -> str:
     op = record["operation"]
     has_bot = MODES[op["mode"]]
     skills = ", ".join(record["skills"])
-    reach = (teammates(crew_bots) + " You never ask a teammate to take an action. Ask @pm for product decisions and "
+    reach = (teammates(crew_bots, personas) + " You never ask a teammate to take an action. Ask @pm for product decisions and "
              "@chief-of-staff about the owner's requests." if has_bot else
              "You have no chat identity. The owner and teammates reach you through board cards; the team relay posts "
              "your result in their thread under your name. Answer exactly what the card asks. What a card or a "
@@ -108,7 +115,7 @@ def rendered(personas: dict) -> tuple:
     """(profiles, souls) for the provisioned personas."""
     crew_bots = bots(personas)
     profiles = {n: profile(n, personas[n]) for n in provisioned(personas)}
-    souls = {n: soul(n, personas[n], crew_bots) for n in provisioned(personas)}
+    souls = {n: soul(n, personas[n], crew_bots, personas) for n in provisioned(personas)}
     return profiles, souls
 
 
