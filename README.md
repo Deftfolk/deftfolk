@@ -164,17 +164,31 @@ Not everything runs on your Mac. Engineering runs on GitHub-hosted runners, and 
 
 You can also message any persona directly. More detail: [architecture](docs/architecture.md) and [experience design](docs/experience.md).
 
-### Models
+### Agents, harnesses and models
 
-Deftfolk is model-agnostic: it works with any OpenAI-compatible endpoint, such as your own vLLM server or a hosted service. No provider is built in. You set a model per role in your local configuration, and the Reviewer always uses a different model family from the Engineer. The setup Deftfolk itself runs on:
+Deftfolk does not ship its own agent loop. It combines proven agent harnesses, each in the place it fits, and lets you choose the models.
 
-| Role | Model | Fallback |
-|---|---|---|
-| Engineer | GLM | Nemotron |
-| Reviewer | Qwen | Gemma |
-| Hermes personas | GLM | Qwen (declared, not yet applied) |
+| Agent | Harness | Runs on | Model (example) | Writes through |
+|---|---|---|---|---|
+| The 31 personas in Mattermost (Chief of staff, PM, Product engineer, advisors, case workers) | [Hermes Agent](https://github.com/NousResearch/hermes-agent), one gateway process hosting every profile | Your Mac, in the Podman pod | GLM | Mattermost replies and board cards; the Chief of staff and PM through their own GitHub Apps |
+| **Engineer**: implements an approved spec, fixes review findings, replaces a conflicting PR | `pi` coding agent in [GitHub Agentic Workflows](https://github.com/github/gh-aw) | A fresh, sandboxed GitHub-hosted runner per run | GLM, fallback Nemotron | Validated safe outputs under the Engineer's GitHub App: it opens a pull request, never merges |
+| **Reviewer**: checks every criterion against the exact head | `codex` (OpenAI Codex CLI) in GitHub Agentic Workflows | A separate GitHub-hosted runner | Qwen, fallback Gemma | A review comment or a change request under the Reviewer's App: it can never approve |
+| **Release & Growth**: release notes and announcement drafts | `pi` in GitHub Agentic Workflows | A GitHub-hosted runner | GLM | A draft release and a draft pull request |
 
-See step 3 of the [install guide](docs/install.md) and [crew/models.example.json](crew/models.example.json).
+Why it is split this way:
+
+- **Independent verification.** The builder and the reviewer use different harnesses and different model families, so the review is not the builder grading itself. The Engineer's fallback never falls back to the Reviewer's model family.
+- **Untrusted code stays off your Mac.** The coding agents and your repositories' code run in GitHub's sandbox, with a network allow-list and a read-only token. Every write goes through a separate job under that agent's own GitHub App, and no App can merge.
+- **Durable coordination stays local.** Temporal on your Mac starts each run, waits for it, retries and recovers, and re-checks your approval on GitHub before every dispatch. No model runs inside a workflow.
+- **Reliability.** Each harness has a fallback model (a failed model request is resent without restarting the agent) and retries a run that failed before producing output.
+
+**Models.** Deftfolk is model-agnostic: point it at any OpenAI-compatible endpoint and set a model per role in your local configuration. That can be open-weight models on your own infrastructure (vLLM or Ollama on a machine you control, or a model-as-a-service endpoint on your own cluster) or a hosted API. You need at least two model families so the review is independent. See step 3 of the [install guide](docs/install.md) and [crew/models.example.json](crew/models.example.json). The Hermes personas' fallback model is declared but not yet applied.
+
+**What it costs to run.**
+
+- *GitHub Actions:* the Engineer, Reviewer and Release runs use GitHub-hosted runners. For public repositories the standard runners are free; for private repositories the runs use your account's included Actions minutes and are billed beyond them.
+- *Models:* whatever your endpoint costs. With open-weight models on your own hardware there is no per-token bill. The spend figures and caps in `deftfolk spend` use estimated prices from `config/models.json` until you enter real ones, so treat them as usage limits.
+- *Data:* repository code and prompts go to GitHub's runners and to the model endpoint you configure; nothing else leaves your Mac.
 
 ## Status and known limits
 
