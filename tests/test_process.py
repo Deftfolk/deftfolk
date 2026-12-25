@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import unittest
+import urllib.error
 import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -330,6 +331,11 @@ class FakeMattermost:
         url, method = req.full_url, req.get_method()
         if method == "GET" and url.endswith("/users/me"):
             return io.BytesIO(json.dumps({"id": "bot"}).encode())
+        if method == "GET" and re.search(r"/api/v4/posts/\w+$", url):  # one post, for a thread root check
+            post = next((p for p in self.posts if p["id"] == url.rsplit("/", 1)[1]), None)
+            if post is None:
+                raise urllib.error.HTTPError(url, 404, "not found", {}, None)
+            return io.BytesIO(json.dumps(post).encode())
         if method == "GET" and "/posts?since=" in url:
             if self.read_fails:
                 raise OSError("read: connection reset")
@@ -338,12 +344,14 @@ class FakeMattermost:
             return io.BytesIO(json.dumps({"order": list(mine), "posts": mine}).encode())
         if method == "POST" and url.endswith("/posts"):
             body = json.loads(req.data)
-            self.posts.append({**body, "id": f"p{len(self.posts) + 1}", "user_id": "bot", "create_at": int(self.now() * 1000)})
+            post = {"root_id": "", "delete_at": 0, **body, "id": f"p{len(self.posts) + 1}", "user_id": "bot",
+                    "create_at": int(self.now() * 1000)}
+            self.posts.append(post)
             if self.lose:
                 self.lose -= 1
                 self.lost += 1
                 raise TimeoutError("the response was lost")
-            return io.BytesIO(b"{}")
+            return io.BytesIO(json.dumps(post).encode())
         raise AssertionError(f"unexpected {method} {url}")
 
 
@@ -389,6 +397,63 @@ class IdempotentPosts(unittest.TestCase):
             chat.post("hello", "decisions", key="k1")
         self.assertEqual([p["message"] for p in server.posts], ["forged", "hello"])
 
+    # --- threaded replies (df-mattermost-thread): one root per conversation, held when the root is gone ---
+
+    def root(self, server, channel="X", user="owner", deleted=False):
+        post = {"id": f"r{len(server.posts) + 1}", "channel_id": channel, "user_id": user, "message": "case",
+                "root_id": "", "delete_at": 1 if deleted else 0, "create_at": 10**12}
+        server.posts.append(post)
+        return post["id"]
+
+    def test_a_reply_lands_in_its_thread_and_returns_the_post_id(self):
+        server, chat = FakeMattermost(), self.chat()
+        with mock.patch.object(acts.urllib.request, "urlopen", server):
+            a, b = self.root(server), self.root(server)
+            pa = chat.reply("to a", "X", a, key="k1")
+            pb = chat.reply("to b", "X", b, key="k1")  # the same key in another thread is another post
+        replies = [p for p in server.posts if p.get("root_id")]
+        self.assertEqual([(p["root_id"], p["message"], p["id"]) for p in replies], [(a, "to a", pa), (b, "to b", pb)])
+        self.assertNotEqual(pa, pb)
+
+    def test_a_reply_after_a_lost_response_is_found_not_repeated(self):
+        server, chat = FakeMattermost(lose=1), self.chat()
+        with mock.patch.object(acts.urllib.request, "urlopen", server):
+            root = self.root(server)
+            with self.assertRaises(TimeoutError):
+                chat.reply("hello", "X", root, key="k1")
+            again = chat.reply("hello", "X", root, key="k1")  # Temporal's retry
+        replies = [p for p in server.posts if p.get("root_id")]
+        self.assertEqual(len(replies), 1)
+        self.assertEqual(again, replies[0]["id"], "the retry returns the post the lost attempt made")
+
+    def test_a_forged_reply_with_the_key_from_another_author_does_not_count(self):
+        server, chat = FakeMattermost(), self.chat()
+        with mock.patch.object(acts.urllib.request, "urlopen", server):
+            root = self.root(server)
+            server.posts.append({"id": "f", "channel_id": "X", "user_id": "mallory", "message": "forged", "root_id": root,
+                                 "delete_at": 0, "props": {"deftfolk_key": "k1"}, "create_at": 10**13})
+            mine = chat.reply("hello", "X", root, key="k1")
+        self.assertNotEqual(mine, "f")
+        self.assertEqual([p["message"] for p in server.posts if p.get("root_id")], ["forged", "hello"])
+
+    def test_a_deleted_missing_or_foreign_root_holds_the_reply(self):
+        server, chat = FakeMattermost(), self.chat()
+        with mock.patch.object(acts.urllib.request, "urlopen", server):
+            deleted, elsewhere = self.root(server, deleted=True), self.root(server, channel="Y")
+            reply = self.root(server)
+            server.posts[-1]["root_id"] = elsewhere  # a reply is not a thread root
+            for root in (deleted, elsewhere, reply, "missing"):
+                with self.subTest(root=root), self.assertRaises(acts.ThreadUnavailable):
+                    chat.reply("hello", "X", root, key="k1")
+        self.assertEqual([p["message"] for p in server.posts if p["user_id"] == "bot"], [], "never posted elsewhere")
+
+    def test_legacy_notifications_stay_unthreaded(self):
+        server, chat = FakeMattermost(), self.chat()
+        with mock.patch.object(acts.urllib.request, "urlopen", server):
+            chat.post("hello", "decisions", key="k1")
+        self.assertEqual(server.posts[0]["root_id"], "")
+        self.assertNotIn("root_id", json.dumps({k: v for k, v in server.posts[0].items() if k != "root_id"}))
+
     def test_dispatch_asks_github_for_the_run_id(self):  # B-3
         sent = []
         github = acts.LiveGitHub.__new__(acts.LiveGitHub)
@@ -429,7 +494,7 @@ class Process(unittest.IsolatedAsyncioTestCase):
     async def start_worker(self, github=None):
         activities = acts.Activities(github or self.github, self.board, self.chat, lambda: self.stopped, OWNER,
                                      config=self.config)
-        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts"))
+        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts", "cases"))
         self.pool = concurrent.futures.ThreadPoolExecutor(4)
         self.worker = Worker(self.env.client, task_queue=self.queue, workflows=delivery.WORKFLOWS,
                              activities=activities.all(), activity_executor=self.pool, workflow_runner=runner,
@@ -1691,7 +1756,7 @@ class StatusOverHTTP(unittest.IsolatedAsyncioTestCase):
         board.tasks = {"r1": {"title": "Request: x", "assignee": "chief-of-staff", "status": "ready", "result": ""},
                        "c1": {"title": "Research: y", "assignee": "researcher", "status": "running", "parents": ["r1"], "result": ""}}
         activities = acts.Activities(FakeGitHub(world), board, chat, lambda: False, OWNER)
-        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts"))
+        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts", "cases"))
         try:
             with mock.patch.object(subprocess, "run", world), mock.patch.object(process_status, "API", f"http://127.0.0.1:{port}"), \
                     concurrent.futures.ThreadPoolExecutor(4) as pool:
@@ -1724,7 +1789,7 @@ class Replay(unittest.IsolatedAsyncioTestCase):
     async def replay(self):
         from temporalio.client import WorkflowHistory
         from temporalio.worker import Replayer
-        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts"))
+        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts", "cases"))
         replayer = Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner)
         files = sorted((ROOT / "tests/histories").rglob("*.json"))
         # office, delivery, request and draft histories from five releases: D-129 (histories/), D-132 (histories/d132/)
@@ -1733,12 +1798,26 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         # and D-145 (histories/d145/, the release before D-147's dependency ordering, plus a delivery whose spec
         # declares Touches beside an overlapping open pull request)
         # and D-147 (histories/d147/, the release before D-151's situation notes, with a held delivery)
-        self.assertEqual(len(files), 26, "office, delivery, request and draft histories, six releases")
+        # and D-151 (histories/d151c/, the release before D-154's cases)
+        self.assertEqual(len(files), 31, "office, delivery, request and draft histories, seven releases")
         for f in files:
             await replayer.replay_workflow(WorkflowHistory.from_json(f.stem, f.read_text()))
 
     async def test_previous_release_histories_replay(self):
         await self.replay()
+
+    async def test_the_d154_change_needs_its_gate(self):  # the office of the previous release, replayed with cases ungated
+        from temporalio import workflow
+        from temporalio.client import WorkflowHistory
+        from temporalio.worker import Replayer
+        f = ROOT / "tests/histories/d151c/office.json"
+        history = WorkflowHistory.from_json(f.stem, f.read_text())
+        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts", "cases"))
+        await Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner).replay_workflow(history)
+        real = workflow.patched
+        with mock.patch.object(workflow, "patched", lambda patch_id: True if patch_id == delivery.D154 else real(patch_id)):
+            with self.assertRaises(workflow.NondeterminismError):
+                await Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner).replay_workflow(history)
 
     async def test_an_ungated_change_is_caught(self):  # the test can fail: without the patch gate, replay breaks
         from temporalio import workflow

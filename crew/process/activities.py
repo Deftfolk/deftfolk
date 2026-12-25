@@ -14,6 +14,7 @@ import threading
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import timedelta, timezone
 from pathlib import Path
@@ -29,6 +30,7 @@ import draft_path  # noqa: E402
 from posts import render  # noqa: E402
 import delivery_state as ds  # noqa: E402
 from rules import transient_block  # noqa: E402
+import cases  # noqa: E402
 
 WORKFLOW_FILE = {"implement": ds.WORKFLOW, "fix": ds.WORKFLOW, "supersede": ds.WORKFLOW, "review": ds.REVIEW_WORKFLOW}
 DRAFT_WORKFLOW = "propose-draft.yml"
@@ -87,12 +89,19 @@ def epoch_iso(value):
     return str(value or "")
 
 
+CREW = Path(__file__).resolve().parents[1]
+CASE_LINE = re.compile(r"^(Channel|Root|Project|Revision):\s*(\S+)\s*$", re.M)
+
+
 class Activities:
-    def __init__(self, github, board, chat, switch, owner, repos=list, config=None):
+    def __init__(self, github, board, chat, switch, owner, repos=list, config=None, cases=None):
         self.github, self.board, self.chat, self.switch, self.owner = github, board, chat, switch, owner
         self.repos = repos  # read at each call, so a newly connected repository needs no restart
         self.config = Path(config) if config else config_dir()
         self.recent = []
+        # D-154: {"enabled", "channel" (the private case channel id), "owner" (the owner's Mattermost user id),
+        # "available" (roles the board can run), "doubles" (labelled test doubles, offline only)}
+        self.cases = cases or {"enabled": False}
 
     def upstreams(self):
         """D-132: contribution forks and their upstream (config/upstreams.json, written by `deftfolk connect --upstream`)."""
@@ -251,6 +260,77 @@ class Activities:
             child["links"] = sorted(set(LINK.findall(child.pop("result", "") or "")))[:5]
         return request
 
+    # --- D-154: cases, a private case thread carried through a pinned journey graph (cases.py) ---
+
+    @activity.defn(name="case_intake")
+    def case_intake(self) -> list:
+        """D-154: the host's intake. Each root post the owner wrote in the configured case channel (the last day)
+        becomes one parked `Case:` card, idempotent by post id. Posts by anyone else, replies and bot posts are not
+        cases. The owner's words go in verbatim as the request, which every card quotes as untrusted data."""
+        if not self.cases.get("enabled") or not self.cases.get("channel"):
+            return []
+        self.running()
+        made = []
+        for post in self.chat.roots(self.cases["channel"]):
+            if post.get("user_id") != self.cases.get("owner") or not (post.get("message") or "").strip():
+                continue
+            first = " ".join(post["message"].split())[:60]
+            body = f"Channel: {self.cases['channel']}\nRoot: {post['id']}\nRevision: 1\nRequest: {post['message']}"
+            made.append(self.board.park(f"Case: {first}", body, f"case-root-{post['id']}"))
+        return made
+
+    @activity.defn(name="open_cases")
+    def open_cases(self) -> list:
+        """Open `Case:` parent cards; none while the switch (DEFTFOLK_CASES) is off."""
+        return self.board.open(("Case:",)) if self.cases.get("enabled") else []
+
+    @activity.defn(name="case_graph")
+    def case_graph(self, name: str) -> dict:
+        """A journey graph from the pinned specification in the crew release (crew/spec/workflows, D-153), validated
+        and with its digest. Read here, once, so the workflow pins it as an input and never reads files on replay."""
+        return cases.load_graph((CREW / "spec/workflows" / f"{name}.json").read_text())
+
+    @activity.defn(name="read_case")
+    def read_case(self, req: dict) -> dict:
+        """The case parent and the case's own cards, read fresh. The binding is checked here, never trusted from the
+        card: the channel must be the configured case channel and the root a live thread root the owner wrote."""
+        parent = self.board.task(req["card"])
+        fields = dict(CASE_LINE.findall(parent.get("body") or ""))
+        channel, root = fields.get("Channel", ""), fields.get("Root", "")
+        binding = ""
+        if not self.cases.get("channel") or channel != self.cases["channel"]:
+            binding = "the case is not in the configured case channel"
+        else:
+            try:
+                author = self.chat.thread_root(channel, root).get("user_id")
+                if author != self.cases.get("owner"):
+                    binding = "the thread was not started by the owner"
+            except ThreadUnavailable as e:
+                binding = str(e)
+        request = (parent.get("body") or "").split("Request:", 1)[-1].strip() if "Request:" in (parent.get("body") or "") else ""
+        revision = int(fields["Revision"]) if fields.get("Revision", "").isdigit() else 1
+        cards = {c: {k: v for k, v in self.board.task(c).items() if k in ("status", "result")} for c in req.get("cards", [])}
+        return {"status": parent.get("status", ""), "title": (parent.get("title") or "")[len("Case:"):].strip(),
+                "binding": binding, "channel": channel, "root": root, "revision": revision, "request": request,
+                "available": sorted(self.cases.get("available", ())), "cards": cards}
+
+    @activity.defn(name="open_case_card")
+    def open_case_card(self, card: dict) -> str:
+        """One stage or question card, idempotent by key: a retry or restart finds the same card."""
+        self.running()
+        return self.board.create(card["title"], card["role"], card["skill"], card["body"], card["key"])
+
+    @activity.defn(name="case_reply")
+    def case_reply(self, req: dict) -> str:
+        """One turn in the case thread, posted by the Chief of staff bot as an attributed relay (D-150: the worker
+        holds only that bot's token). Returns the post id, the turn's receipt. A test double says so."""
+        self.running()
+        who = req["speaker"] + (" (test double)" if req["speaker"] in self.cases.get("doubles", ()) else "")
+        text = f"**{who}** via team relay: {activity_feed.shown(req['text'], cases.SHOWN)[1:-1]}"
+        info = activity.info()
+        key = hashlib.sha256("\n".join((info.workflow_id, req["channel"], req["root"], req["key"])).encode()).hexdigest()[:26]
+        return self.chat.reply(text, req["channel"], req["root"], key, since=info.scheduled_time)
+
     @activity.defn(name="note_card")
     def note_card(self, card: str, rows: list) -> None:
         self.board.comment(card, "Ledger (written by the request workflow):\n" + "\n".join(
@@ -329,7 +409,8 @@ class Activities:
     def all(self):
         return [self.open_card, self.open_contributions, self.upstream_pr, self.draft_prs, self.stuck_cards, self.card_state, self.budget, self.unblock_card, self.issue_facts, self.labelled_issues, self.spec_ready, self.dispatch, self.tell_owner, self.tell_crew, self.remove_label,
                 self.ensure_card, self.finish_card, self.done_draft_cards, self.read_card, self.dispatch_draft, self.draft_status,
-                self.open_requests, self.read_request, self.note_card, self.note_delivery]
+                self.open_requests, self.read_request, self.note_card, self.note_delivery,
+                self.case_intake, self.open_cases, self.case_graph, self.read_case, self.open_case_card, self.case_reply]
 
 
 # --- Live backends. Not exercised offline; the live trial checks them (docs/decisions.md D-124). ---
@@ -481,6 +562,19 @@ class HermesBoard:
         shown = json.loads(self.hermes("show", card, "--json"))
         return shown.get("task", shown).get("status", "")
 
+    def park(self, title, body, key):
+        """D-154: a `Case:` parent, created blocked so no worker is spawned on it (like the Deliver cards, D-151), once
+        per idempotency key. Returns its id."""
+        out = json.loads(self.hermes("create", title, "--assignee", "chief-of-staff", "--idempotency-key", key,
+                                     "--initial-status", "blocked", "--json", "--body", body))
+        return str(out.get("id") or out.get("task", {}).get("id"))
+
+    def task(self, card):
+        """One card's title, status, body and result (D-154)."""
+        shown = json.loads(self.hermes("show", card, "--json"))
+        t = shown.get("task", shown)
+        return {k: t.get(k) or "" for k in ("title", "status", "body", "result")}
+
     def create(self, title, assignee, skill, body, key):
         """A persona card, once per idempotency key (D-132). Returns its id."""
         out = json.loads(self.hermes("create", title, "--assignee", assignee, "--skill", skill, "--idempotency-key", key,
@@ -564,6 +658,11 @@ class HermesBoard:
         return {"id": card, "title": task.get("title", ""), "assignee": task.get("assignee"), "result": task.get("result") or ""}
 
 
+class ThreadUnavailable(Exception):
+    """A threaded reply's root is deleted, missing, in another channel or not a thread root: hold the reply and never
+    post it anywhere wider (df-mattermost-thread)."""
+
+
 class Mattermost:
     """Posts as the Chief of staff bot: decisions to #decisions, activity to #crew (D-114).
 
@@ -588,14 +687,48 @@ class Mattermost:
             data = r.read()
         return json.loads(data) if data else {}
 
-    def posted(self, channel_id, key, since):
-        """Has this bot already posted `key` in the channel since `since` (a datetime, or None for the last day)?"""
+    def posted(self, channel_id, key, since, root=""):
+        """The id of this bot's post with `key` in the channel (and thread `root`, "" for none) since `since` (a
+        datetime, or None for the last day), or None."""
         if self.me is None:
             self.me = self.call("GET", "users/me")["id"]
         start = since.timestamp() if since else time.time() - 86400
         data = self.call("GET", f"channels/{channel_id}/posts?since={int((start - self.SKEW) * 1000)}")
-        return any(p.get("user_id") == self.me and (p.get("props") or {}).get(self.KEY) == key
-                   for p in (data.get("posts") or {}).values())
+        return next((p.get("id") or True for p in (data.get("posts") or {}).values()
+                     if p.get("user_id") == self.me and (p.get("props") or {}).get(self.KEY) == key
+                     and (p.get("root_id") or "") == root), None)
+
+    def thread_root(self, channel_id, root):
+        """The root post of a thread in this channel. Raises ThreadUnavailable when it is deleted, missing, in another
+        channel or itself a reply; other read failures raise as they are (retried, never "no thread")."""
+        try:
+            parent = self.call("GET", f"posts/{root}")
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 404):
+                raise ThreadUnavailable(f"thread root {root} is not readable ({e.code})") from None
+            raise
+        if parent.get("channel_id") != channel_id or parent.get("delete_at") or parent.get("root_id"):
+            raise ThreadUnavailable(f"post {root} is not a live thread root in this channel")
+        return parent
+
+    def roots(self, channel_id, since=None):
+        """Live thread roots in the channel since `since` (a datetime; the last day by default), oldest first."""
+        start = since.timestamp() if since else time.time() - 86400
+        data = self.call("GET", f"channels/{channel_id}/posts?since={int((start - self.SKEW) * 1000)}")
+        posts = [p for p in (data.get("posts") or {}).values()
+                 if not p.get("root_id") and not p.get("delete_at") and not p.get("type")]  # no system messages
+        return sorted(posts, key=lambda p: p.get("create_at", 0))
+
+    def reply(self, text, channel_id, root, key, since=None):
+        """A reply in one thread, as this bot; returns the server's post id (the receipt). The root is checked first:
+        a deleted, missing or foreign root raises ThreadUnavailable and nothing is posted. A retry after a lost
+        response finds the earlier post by key, author and root and returns its id instead of posting again."""
+        self.thread_root(channel_id, root)
+        found = self.posted(channel_id, key, since, root)
+        if found:
+            return found
+        body = {"channel_id": channel_id, "message": text, "root_id": root, "pending_post_id": key, "props": {self.KEY: key}}
+        return self.call("POST", "posts", body).get("id")
 
     def post(self, text, channel, key=None, since=None):
         body = {"channel_id": self.channels[channel], "message": text}

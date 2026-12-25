@@ -18,6 +18,7 @@ from temporalio.exceptions import ActivityError, ChildWorkflowError, WorkflowAlr
 with workflow.unsafe.imports_passed_through():
     from draft_path import Rejected, route
     from rules import BACKOFF, POLL, REMIND_AFTER, REMINDED, contribution_id, decide, delivery_id, fresh, iso, round_card, waited
+    import cases
 
 TASK_QUEUE = "deftfolk"
 # Version safety (D-129): an upgrade restarts the worker while workflows are mid-flight, so every change that adds,
@@ -31,6 +32,7 @@ D135 = "d135-review-outcomes"  # passed, changes requested, insufficient evidenc
 D140 = "d140-office-isolation"  # drafts beside the office, sections guarded and reported once, short office posts
 D147 = "d147-dependency-ordering"  # the spec's Depends on and Touches hold work; holds noted on the tracking card
 D151 = "d151-situation-on-the-card"  # every change of a delivery's situation noted on its tracking card
+D154 = "d154-cases"  # the office follows `Case:` parents through a pinned journey graph (cases.py)
 NOTES_A_DAY = 48  # D-151: situation notes a delivery writes on its card per UTC day, at most
 DAY = 288  # polls of 5 minutes: each long-lived run continues as new about once a day
 DRAFT_POLL = timedelta(seconds=30)  # D-133: how often the draft outbox looks at its propose-draft run
@@ -378,7 +380,9 @@ class RequestWorkflow:
         return self.rows
 
     @workflow.run
-    async def run(self, card_id: str) -> str:
+    async def run(self, card_id: str, graph: dict | None = None, state: dict | None = None) -> str:
+        if graph is not None:  # D-154: a `Case:` parent, started only by code that has the cases section
+            return await self.case(card_id, graph, state)
         told = False
         for _ in range(DAY if workflow.patched(D129) else 1000):
             try:
@@ -401,6 +405,38 @@ class RequestWorkflow:
                     told = await say("tell_crew", ["Request ready: every step is done", request["title"]])  # D-140
             await workflow.sleep(POLL)
         workflow.continue_as_new(card_id)
+
+
+    async def case(self, card: str, graph: dict, state: dict | None) -> str:
+        """D-154: one private case through its pinned journey graph. `cases.decide` chooses; this executes the cards
+        and posts it recorded, each kept until its receipt, so a restart re-issues them under the same keys."""
+        state = state or {**cases.fresh(graph), "digest": graph["digest"]}
+        for _ in range(DAY):
+            try:
+                facts = await workflow.execute_activity(
+                    "read_case", {"card": card, "cards": sorted(set(state["cards"].values()))}, **READ)
+            except ActivityError:
+                facts = None  # the board or chat is down: decided again next poll, never "nothing to do"
+            if facts:
+                if facts["status"] in ("done", "archived"):
+                    return "closed"
+                steps = cases.decide(card, state, graph, facts)
+                for kind, args in cases.pending(state):
+                    try:
+                        if kind == "open":
+                            cases.opened(state, args["key"], await workflow.execute_activity("open_case_card", args, **ACT))
+                        elif facts["binding"] == "":
+                            receipt = await workflow.execute_activity("case_reply", {
+                                **args, "channel": facts["channel"], "root": facts["root"]}, **ACT)
+                            cases.delivered(state, args["key"], receipt or "")
+                    except ActivityError:
+                        break  # stopped, or the board or chat is down: the rest waits, in order, for the next poll
+                self.rows = [{"step": t["kind"], "owner": t["speaker"], "state": state["stage"], "links": []}
+                             for t in state["turns"]]
+                if any(kind == "end" for kind, _ in steps) and not state["outbox"]:
+                    return f"ended {state['outcome']}"
+            await workflow.sleep(POLL)
+        workflow.continue_as_new(args=[card, graph, state])
 
 
 @workflow.defn
@@ -571,6 +607,8 @@ class OfficeWorkflow:
                 sections += [self.draft_prs, self.cards]
             if workflow.patched(D132):
                 sections += [self.contributions]
+            if workflow.patched(D154):
+                sections += [self.cases]
             if self.isolated:
                 await self.guarded(sections, repos, owner, memory)
             else:
@@ -691,6 +729,24 @@ class OfficeWorkflow:
                     pass
                 memory["requests"].append(card)
         memory["requests"] = [c for c in memory["requests"] if c in requests]
+
+    async def cases(self, repos, owner, memory):
+        """D-154: the host's intake turns the owner's new posts in the case channel into `Case:` parents, then each
+        open parent gets a case ledger; both activities do nothing while DEFTFOLK_CASES is off.
+        The field graph is read once here, by an activity, and pinned as the case's input."""
+        await workflow.execute_activity("case_intake", **OFFICE_ACT)
+        open_cases = await workflow.execute_activity("open_cases", **OFFICE_READ)
+        followed = memory.setdefault("cases", [])
+        for card in open_cases:
+            if card not in followed:
+                graph = await workflow.execute_activity("case_graph", "field", **OFFICE_READ)
+                try:
+                    await workflow.start_child_workflow(RequestWorkflow.run, args=[card, graph], id=f"case-{card}",
+                                                        parent_close_policy=workflow.ParentClosePolicy.ABANDON)
+                except WorkflowAlreadyStartedError:
+                    pass
+                followed.append(card)
+        memory["cases"] = [c for c in followed if c in open_cases]
 
     async def drafts(self, repos, owner, memory):
         cards = await workflow.execute_activity("done_draft_cards", **OFFICE_READ)

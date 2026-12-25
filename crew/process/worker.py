@@ -49,9 +49,13 @@ async def main():
     github = acts.LiveGitHub(app["client_id"], app["installation_id"], "/run/deftfolk/chief-of-staff.pem", repos)
     chat = acts.Mattermost("http://127.0.0.1:8065", env.get("MATTERMOST_TOKEN", ""),
                            {"decisions": env.get("MATTERMOST_HOME_CHANNEL", ""), "crew": env.get("DEFTFOLK_CREW_CHANNEL", "")})
+    profiles = set(json.loads((Path(__file__).resolve().parents[1] / "hermes/profiles.json").read_text())["profiles"])
+    cases = {"enabled": env.get("DEFTFOLK_CASES") == "1",  # D-154: off unless the owner turns it on
+             "channel": env.get("DEFTFOLK_CASE_CHANNEL", ""), "owner": env.get("MATTERMOST_ALLOWED_USERS", "").split(",")[0],
+             "available": profiles, "doubles": set()}  # live: only real profiles answer; doubles exist only in tests
     activities = acts.Activities(github, acts.HermesBoard(), chat,
                                  acts.stop_file(os.environ.get("DEFTFOLK_STOP_FILE", "/run/deftfolk-switch/stopped")), owner,
-                                 lambda: acts.profile_env(HOME).get("DEFTFOLK_REPOS", "").split())
+                                 lambda: acts.profile_env(HOME).get("DEFTFOLK_REPOS", "").split(), cases=cases)
     client = await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "127.0.0.1:7233"))
     await ensure_retention(client)
     if repos and owner:
