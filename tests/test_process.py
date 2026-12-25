@@ -1833,8 +1833,8 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         # declares Touches beside an overlapping open pull request)
         # and D-147 (histories/d147/, the release before D-151's situation notes, with a held delivery)
         # and D-151 (histories/d151c/, the release before D-154's cases)
-        # and D-160 (histories/d160/, release 3b55625, before the live end-to-end fixes; activity internals only)
-        self.assertEqual(len(files), 36, "office, delivery, request and draft histories, eight releases")
+        # and D-160 (histories/d160/, release 3b55625, before D-161's event pokes and the live end-to-end fixes, plus a delivery poked while it waits)
+        self.assertEqual(len(files), 37, "office, delivery, request and draft histories, eight releases")
         for f in files:
             await replayer.replay_workflow(WorkflowHistory.from_json(f.stem, f.read_text()))
 
@@ -1851,6 +1851,20 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         await Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner).replay_workflow(history)
         real = workflow.patched
         with mock.patch.object(workflow, "patched", lambda patch_id: True if patch_id == delivery.D154 else real(patch_id)):
+            with self.assertRaises(workflow.NondeterminismError):
+                await Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner).replay_workflow(history)
+
+    async def test_the_d161_change_needs_its_gate(self):  # a delivery the previous release poked, settled ungated
+        from temporalio import workflow
+        from temporalio.client import WorkflowHistory
+        from temporalio.worker import Replayer
+        f = ROOT / "tests/histories/d160/poked/delivery-Org.app-7.json"
+        self.assertEqual(f.read_text().count("EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED"), 3, "the history holds the pokes")
+        history = WorkflowHistory.from_json(f.stem, f.read_text())
+        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts", "cases"))
+        await Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner).replay_workflow(history)
+        real = workflow.patched
+        with mock.patch.object(workflow, "patched", lambda patch_id: True if patch_id == delivery.D161 else real(patch_id)):
             with self.assertRaises(workflow.NondeterminismError):
                 await Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner).replay_workflow(history)
 
@@ -2153,15 +2167,15 @@ class Platform(unittest.TestCase):
     pod = (ROOT / "deploy/kube/deftfolk.yaml").read_text()
     cli = (ROOT / "deploy/bin/deftfolk").read_text()
 
-    def test_temporal_is_the_pinned_open_source_dev_server_on_loopback(self):
-        self.assertIn("image: docker.io/temporalio/temporal@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00", self.pod)
+    def test_temporal_is_the_pinned_open_source_server_on_loopback(self):  # D-165 (the dev server before, D-124)
+        self.assertIn("image: docker.io/temporalio/server@sha256:2626fe0b9d50c6db7337f079442c9ac2ea2b141306d16ba4ed1645e73b8e2139", self.pod)
         # gRPC stays on the pod's loopback. The UI listens on the pod interface because Podman forwards a host port to
         # the pod address, not its loopback; the host side is still published on 127.0.0.1 only (checked below).
         temporal = self.pod.split("    - name: temporal\n")[1].split("    - name: ")[0]
-        for flag in ('"--ip", "127.0.0.1"', '"--headless"', '"--db-filename", "/data/temporal.db"'):
-            self.assertIn(flag, temporal)
+        self.assertIn("--config-file /etc/temporal/config/temporal.yaml", temporal)
+        self.assertIn("bindOnIP: 127.0.0.1, httpPort: 7243", self.pod, "the frontend's gRPC and HTTP on loopback")
         self.assertNotIn("hostPort", temporal, "the server publishes nothing; gRPC and HTTP stay on the pod's loopback")
-        self.assertIn("claimName: deftfolk-temporal-data", self.pod)
+        self.assertIn("name: deftfolk-temporal-db", self.pod)
         for port in re.findall(r"hostPort: [^\n]*", self.pod):
             self.assertIn("hostIP: 127.0.0.1", port, "every published port stays on the Mac's loopback")
 
@@ -2307,10 +2321,12 @@ class Platform(unittest.TestCase):
         up = self.cli.split("cmd_up()")[1].split("\ncmd_down()")[0]
         self.assertIn('podman stop "$POD-hermes" "$POD-worker"', up)
 
-    def test_backup_includes_the_temporal_database(self):
+    def test_backup_includes_the_temporal_database(self):  # D-165: both PostgreSQL databases; SQLite on older releases
         self.assertIn("deftfolk-temporal-data", self.cli.split("VOLUMES=")[1].split("\n")[0])
         backup = self.cli.split("cmd_backup()")[1].split("\ncmd_restore()")[0]
-        self.assertIn('podman pause "$POD-temporal"', backup)
+        self.assertIn('for db in temporal temporal_visibility', backup)
+        self.assertIn('pg_dump -U mmuser -d "$db" --clean --if-exists > "$stage/temporal-postgres/$db.sql"', backup)
+        self.assertIn('podman pause "$POD-temporal"', backup, "a release before D-165 is still backed up")
         self.assertIn('"$stage/temporal"', backup)
 
     def test_retired_delivery_job_is_removed_on_configure(self):  # prune_jobs removes jobs the pack no longer has

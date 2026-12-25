@@ -16,7 +16,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from datetime import timedelta, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from temporalio import activity
@@ -51,6 +51,32 @@ def delivery_iso(t, seconds=0):
 
 
 BUDGET_PERSONA = {"product": "pm", "release-growth": "release"}  # draft-outbox and workflow names to spend personas
+
+# D-165: the move from the SQLite dev server to PostgreSQL starts every workflow afresh, so a decision the owner was told
+# before the move is told again by a new activity, whose dedupe window (B-2) starts at its own schedule. For the first
+# CUTOVER_WINDOW after the move, a post also looks back CUTOVER_LOOKBACK before it: the same workflow id, channel, key
+# and text found there means the owner already has that post. Reminders' own 1- and 3-day posts fall inside the window.
+CUTOVER_LOOKBACK, CUTOVER_WINDOW = timedelta(days=7), timedelta(days=4)
+
+
+def cutover_time(value):
+    """The cut-over time from DEFTFOLK_TEMPORAL_CUTOVER (ISO 8601, UTC), or None when unset or unreadable."""
+    try:
+        return datetime.fromisoformat((value or "").strip().replace("Z", "+00:00")) if (value or "").strip() else None
+    except ValueError:
+        return None
+
+
+def dedupe_since(scheduled, cutover):
+    """Where a post's duplicate check starts: the activity's first schedule, or before the cut-over for a post first
+    scheduled within CUTOVER_WINDOW after it."""
+    if cutover is None or scheduled is None:
+        return scheduled
+    if scheduled.tzinfo is None:
+        scheduled = scheduled.replace(tzinfo=timezone.utc)
+    if cutover <= scheduled < cutover + CUTOVER_WINDOW:
+        return cutover - CUTOVER_LOOKBACK
+    return scheduled
 
 
 def check_budget(persona, now):
@@ -100,8 +126,9 @@ CASE_LINE = re.compile(r"^(Channel|Root|Project|Revision):\s*(\S+)\s*$", re.M)
 
 
 class Activities:
-    def __init__(self, github, board, chat, switch, owner, repos=list, config=None, cases=None, threads=None):
+    def __init__(self, github, board, chat, switch, owner, repos=list, config=None, cases=None, threads=None, cutover=None):
         self.github, self.board, self.chat, self.switch, self.owner = github, board, chat, switch, owner
+        self.cutover = cutover  # D-165: when Temporal moved to PostgreSQL (a datetime), or None
         self.repos = repos  # read at each call, so a newly connected repository needs no restart
         self.config = Path(config) if config else config_dir()
         self.recent = []
@@ -287,7 +314,7 @@ class Activities:
         the activity's first scheduled time, so a retry after a lost response finds the post instead of repeating it."""
         info = activity.info()
         dedupe = hashlib.sha256("\n".join((info.workflow_id, channel, str(key), text)).encode()).hexdigest()[:26]
-        self.chat.post(text, channel, key=dedupe, since=info.scheduled_time)
+        self.chat.post(text, channel, key=dedupe, since=dedupe_since(info.scheduled_time, self.cutover))
 
     @activity.defn(name="remove_label")
     def remove_label(self, repo: str, issue: int, label: str, approved_at: str) -> None:

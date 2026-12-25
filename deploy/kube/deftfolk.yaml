@@ -25,6 +25,116 @@ stringData:
   secret: ${HERMES_DASHBOARD_BASIC_AUTH_SECRET}
 ---
 apiVersion: v1
+kind: Secret
+metadata:
+  name: deftfolk-github-events
+stringData:
+  secret: ${DEFTFOLK_GITHUB_EVENTS_SECRET}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: deftfolk-temporal-db
+stringData:
+  password: ${TEMPORAL_DB_PASSWORD}
+---
+# D-165: the Temporal server's configuration and its schema job. No secret here: the server reads the database password
+# from the deftfolk-temporal-db Secret (POSTGRES_PWD), the schema job from the same Secret (SQL_PASSWORD).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: deftfolk-temporal
+data:
+  # Rendered by the server at start (sprig template, enabled by the first line; docs/temporal.md): PostgreSQL 12+ for
+  # both stores, 4 history shards (fixed for the life of the database), every service on the pod's loopback. No host
+  # path and no password in it, so another PostgreSQL changes only connectAddr and the Secret.
+  temporal.yaml: |
+    # enable-template
+    log:
+      stdout: true
+      level: warn
+    persistence:
+      defaultStore: default
+      visibilityStore: visibility
+      numHistoryShards: 4
+      datastores:
+        default:
+          sql:
+            pluginName: postgres12
+            databaseName: temporal
+            connectAddr: "127.0.0.1:5432"
+            connectProtocol: tcp
+            user: temporal
+            password: {{ env "POSTGRES_PWD" | quote }}
+            maxConns: 10
+            maxIdleConns: 5
+            maxConnLifetime: 1h
+        visibility:
+          sql:
+            pluginName: postgres12
+            databaseName: temporal_visibility
+            connectAddr: "127.0.0.1:5432"
+            connectProtocol: tcp
+            user: temporal
+            password: {{ env "POSTGRES_PWD" | quote }}
+            maxConns: 4
+            maxIdleConns: 2
+            maxConnLifetime: 1h
+    global:
+      membership:
+        maxJoinDuration: 30s
+        broadcastAddress: 127.0.0.1
+    services:
+      frontend:
+        rpc: {grpcPort: 7233, membershipPort: 6933, bindOnIP: 127.0.0.1, httpPort: 7243}
+      matching:
+        rpc: {grpcPort: 7235, membershipPort: 6935, bindOnIP: 127.0.0.1}
+      history:
+        rpc: {grpcPort: 7234, membershipPort: 6934, bindOnIP: 127.0.0.1}
+      worker:
+        rpc: {grpcPort: 7239, membershipPort: 6939, bindOnIP: 127.0.0.1}
+    clusterMetadata:
+      enableGlobalNamespace: false
+      failoverVersionIncrement: 10
+      masterClusterName: active
+      currentClusterName: active
+      clusterInformation:
+        active:
+          enabled: true
+          initialFailoverVersion: 1
+          rpcName: frontend
+          rpcAddress: "127.0.0.1:7233"
+          httpAddress: "127.0.0.1:7243"
+    dcRedirectionPolicy:
+      policy: noop
+  # The schema job, at every pod start: set up the versioning tables (a no-op
+  # once there), apply every versioned step this admin-tools release ships (none when current), then open the gate the
+  # server waits for, and register the default namespace (30-day retention, D-129) once the server answers.
+  # 'deftfolk up' creates the temporal role and the two databases; until then this waits.
+  temporal-schema.sh: |
+    set -eu
+    export SQL_PLUGIN=postgres12 SQL_HOST=127.0.0.1 SQL_PORT=5432 SQL_USER=temporal
+    schema=/etc/temporal/schema/postgresql/v12
+    step() { out="$(temporal-sql-tool --db "$1" "$2" "$3" "$4" 2>&1)" || { echo "$out" | tail -3; return 1; }; echo "temporal-schema: $1 $2 done"; }
+    n=0
+    until out="$(temporal-sql-tool --db temporal setup-schema -v 0.0 2>&1)"; do
+      n=$((n + 1)); [ $((n % 20)) -ne 1 ] || echo "temporal-schema: waiting for PostgreSQL and the temporal role: $(echo "$out" | tail -1)"
+      sleep 3
+    done
+    step temporal update-schema -d "$schema/temporal/versioned"
+    step temporal_visibility setup-schema -v 0.0
+    step temporal_visibility update-schema -d "$schema/visibility/versioned"
+    echo "temporal-schema: ready"
+    nc -lk -s 127.0.0.1 -p 7299 -e true &
+    until temporal operator cluster health >/dev/null 2>&1; do sleep 2; done
+    temporal operator namespace describe -n default >/dev/null 2>&1 \
+      || temporal operator namespace create -n default --retention 720h >/dev/null \
+      || temporal operator namespace describe -n default >/dev/null
+    echo "temporal-schema: namespace default ready"
+    trap exit INT HUP TERM
+    sleep infinity & wait
+---
+apiVersion: v1
 kind: Pod
 metadata:
   name: deftfolk
@@ -46,7 +156,8 @@ spec:
         - {name: POSTGRES_DB, value: mattermost}
         - name: POSTGRES_PASSWORD
           valueFrom: {secretKeyRef: {name: deftfolk-mm-db, key: password}}
-      resources: {limits: {memory: 512Mi}}
+      # D-165: Mattermost's database and Temporal's two (their own role); measured 57 MB with Temporal's connections.
+      resources: {limits: {memory: 768Mi}}
       volumeMounts:
         - {name: mm-db, mountPath: /var/lib/postgresql/data}
     - name: mattermost
@@ -242,17 +353,34 @@ spec:
         - {name: profile-config, mountPath: /opt/data/profiles/devrel/config.yaml, subPath: devrel.config.yaml, readOnly: true}
         - {name: profile-env, mountPath: /opt/data/profiles/devrel/.env, subPath: devrel.env, readOnly: true}
     - name: temporal
-      # Open-source Temporal (MIT, github.com/temporalio/temporal) through the official CLI image's dev server: one
-      # binary with SQLite persistence on a pod volume (D-124). gRPC and HTTP listen on 127.0.0.1 only. Headless: the
-      # built-in UI of CLI 1.10.2 cannot turn write actions off (no flag, and it ignores TEMPORAL_DISABLE_WRITE_ACTIONS),
-      # so the office view is the read-only temporal-ui container below (D-140, F-7).
-      image: docker.io/temporalio/temporal@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00
-      args: ["server", "start-dev", "--ip", "127.0.0.1", "--port", "7233", "--http-port", "7243", "--headless",
-             "--db-filename", "/data/temporal.db"]
+      # Open-source Temporal (MIT, github.com/temporalio/temporal): the official server image on PostgreSQL in the postgres
+      # container above, databases temporal and temporal_visibility, role temporal (D-165; the dev server on SQLite
+      # before, D-124). Every service listens on 127.0.0.1 only. It waits for the schema job's gate (temporal-admin),
+      # so it never starts against a missing or older schema. Headless: the office view is temporal-ui (D-140, F-7).
+      # --allow-no-auth says what was implicit: no authorizer, so only the pod's loopback reaches it and Temporal holds
+      # no authority (T13).
+      image: docker.io/temporalio/server@sha256:2626fe0b9d50c6db7337f079442c9ac2ea2b141306d16ba4ed1645e73b8e2139
+      command: ["sh", "-c", "until nc -z 127.0.0.1 7299; do sleep 2; done; exec temporal-server --config-file /etc/temporal/config/temporal.yaml --allow-no-auth start"]
+      env:
+        - name: POSTGRES_PWD
+          valueFrom: {secretKeyRef: {name: deftfolk-temporal-db, key: password}}
       securityContext: {runAsUser: 1000, runAsGroup: 1000}
       resources: {limits: {memory: 512Mi}}
       volumeMounts:
-        - {name: temporal-data, mountPath: /data}
+        - {name: temporal-config, mountPath: /etc/temporal/config/temporal.yaml, subPath: temporal.yaml, readOnly: true}
+    - name: temporal-admin
+      # D-165: the schema job (setup and upgrade between pinned versions, idempotent, at every pod start) and the CLI
+      # for operators and the SRE agent's read-only checks. admin-tools matches the server's version, digest by digest.
+      image: docker.io/temporalio/admin-tools@sha256:23566c9013ff7d89f9e6cb30c92361e2f34110ebb52d0236a56b75fe8bd4fc08
+      command: ["sh", "/etc/deftfolk/temporal-schema.sh"]
+      env:
+        - {name: TEMPORAL_ADDRESS, value: "127.0.0.1:7233"}
+        - name: SQL_PASSWORD
+          valueFrom: {secretKeyRef: {name: deftfolk-temporal-db, key: password}}
+      securityContext: {runAsUser: 1000, runAsGroup: 1000}
+      resources: {limits: {memory: 128Mi}}
+      volumeMounts:
+        - {name: temporal-config, mountPath: /etc/deftfolk/temporal-schema.sh, subPath: temporal-schema.sh, readOnly: true}
     - name: temporal-ui
       # The office view (D-124), read-only (D-140, F-7): the open-source Temporal UI 2.56.4 (the version CLI 1.10.2
       # bundles) with every write action off. Its server refuses them, not just the buttons: terminate, cancel, signal,
@@ -287,6 +415,7 @@ spec:
         - {name: HERMES_HOME, value: /opt/data}
         - {name: HERMES_KANBAN_HOME, value: /opt/data/board}  # D-150: the board folder, as in the hermes container
         - {name: TEMPORAL_ADDRESS, value: "127.0.0.1:7233"}
+        - {name: DEFTFOLK_TEMPORAL_CUTOVER, value: "${TEMPORAL_CUTOVER_AT}"}  # D-165: posts look back past the move
         - {name: DEFTFOLK_TIMEZONE, value: "${DEFTFOLK_TIMEZONE}"}  # D-128: spend windows are the owner's day and month
       securityContext: {runAsUser: 10000, runAsGroup: 10000}
       resources: {limits: {memory: 512Mi}}
@@ -312,6 +441,27 @@ spec:
         # cannot raise its own caps. The meter itself is crew/scripts/common, inside the crew-scripts mount.
         - {name: deftfolk-config, mountPath: /run/deftfolk-config, readOnly: true}
         - {name: deftfolk-spend, mountPath: /run/deftfolk-spend, readOnly: true}
+    - name: events
+      # D-161: the GitHub event bridge (crew/process/events.py). Verifies each webhook's X-Hub-Signature-256 with the
+      # install's secret and pokes the affected workflows; a poke only says "look now", the workflows re-read GitHub and
+      # re-check the approval as on every poll. Off unless DEFTFOLK_GITHUB_EVENTS=1 (then it idles with no socket).
+      # Holds the Temporal address, the webhook secret and the repository list only: no App key, token or board.
+      # On the host's loopback only, for `deftfolk events forward` (gh webhook forward); a public endpoint is future work.
+      image: ${HERMES_IMAGE}
+      command: ["/opt/deftfolk-worker/bin/python", "/opt/deftfolk/process/events.py"]
+      env:
+        - {name: TEMPORAL_ADDRESS, value: "127.0.0.1:7233"}
+        - {name: DEFTFOLK_GITHUB_EVENTS, value: "${DEFTFOLK_GITHUB_EVENTS}"}
+        - {name: DEFTFOLK_REPOS, value: "${CONNECTED_REPOS}"}
+        - name: DEFTFOLK_GITHUB_EVENTS_SECRET
+          valueFrom: {secretKeyRef: {name: deftfolk-github-events, key: secret}}
+      securityContext: {runAsUser: 10000, runAsGroup: 10000}
+      ports:
+        - {containerPort: 8790, hostPort: ${DEFTFOLK_EVENTS_PORT}, hostIP: 127.0.0.1}
+      resources: {limits: {memory: 128Mi}}
+      volumeMounts:
+        - {name: process, mountPath: /opt/deftfolk/process, readOnly: true}
+        - {name: crew-scripts, mountPath: /opt/deftfolk/scripts, readOnly: true}
   volumes:
     # D-160: from the ConfigMap and Secret that `deftfolk up` appends (deploy/bin/deftfolk_configure.py render-kube).
     # 0444: Podman ignores fsGroup and the mounts are root-owned, so uid 10000 reads them by mode; in Kubernetes use
@@ -320,8 +470,9 @@ spec:
       configMap: {name: deftfolk-profiles, defaultMode: 0444}
     - name: profile-env
       secret: {secretName: deftfolk-profile-env, defaultMode: 0444}
-    - name: temporal-data
-      persistentVolumeClaim: {claimName: deftfolk-temporal-data}
+    # D-165: the dev server's SQLite volume (deftfolk-temporal-data) is no longer mounted; 'up' keeps it for a rollback.
+    - name: temporal-config
+      configMap: {name: deftfolk-temporal, defaultMode: 0444}
     - name: stop-switch
       hostPath: {path: ${STOP_DIR}, type: Directory}
     - name: process
