@@ -1101,5 +1101,18 @@ class BotPerPersona(unittest.TestCase):
                               env["MATTERMOST_ALLOWED_USERS"]), (allow, "true", "thread", "owner"))
 
 
+
+class SkillsAreReviewed(unittest.TestCase):  # D-168
+    def test_every_persona_is_told_skills_change_only_through_a_reviewed_pull_request(self):
+        # Live 2026-12-25: the Open-source Maintainer and the Chief of staff called skill_manage on the read-only mount
+        # and told the owner "Skill store is read-only in this session". Skills are reviewed input (AGENTS.md).
+        sys.path.insert(0, str(CREW / "hermes"))
+        import spec_personas
+        pack = json.loads((CREW / "hermes/profiles.json").read_text())["profiles"]
+        for name, p in pack.items():
+            with self.subTest(persona=name):
+                self.assertFalse(p.get("skills_writable"), name)
+                self.assertIn(spec_personas.SKILLS_FIXED, (CREW / "personas" / name / "SOUL.md").read_text(encoding="utf-8"))
+
 if __name__ == "__main__":
     unittest.main()

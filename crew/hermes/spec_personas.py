@@ -92,6 +92,11 @@ DIRECT = ("In a direct message with the owner, no teammate can see the conversat
           "ask the owner to post it in #team mentioning you and them; you cannot post in #team from a direct message. "
           "The conversation then continues in that thread.")
 
+# D-168: skills are reviewed input (AGENTS.md: a change lands only through a reviewed pull request). The skills toolset
+# also offers skill_manage, which fails on the read-only mount; live 2026-12-25 two personas tried it and told the owner.
+SKILLS_FIXED = ("Your skills are reviewed files that change only through a pull request the owner merges: never create, "
+                "edit or save a skill or a lesson, and do not mention it; put what you learned in your answer.")
+
 # D-158: the thread-first team. How every bot persona works in the owner's request thread (Deftfolk/skills
 # docs/mattermost.md "Visible by default", docs/voice.md).
 CONSULT = ("In the owner's request thread (D-158): when the Chief of staff names you there, answer what it asked in that "
@@ -130,6 +135,7 @@ def soul(name: str, record: dict, crew_bots: list, personas: dict) -> str:
         "- Say what you checked, what is still uncertain and, if you need it, the one next question. Never invent facts, "
         "results or a teammate's answer.",
         f"- Work with your skills ({skills}) and end every result the way the skill says.",
+        "- " + SKILLS_FIXED,
         "",
         reach,
         "",
