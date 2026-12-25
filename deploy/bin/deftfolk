@@ -15,7 +15,7 @@ STOP_DIR="$DEFTFOLK_DIR/switch"  # mounted read-only into the Temporal worker: i
 STOP_FILE="$STOP_DIR/stopped"
 VOLUMES="deftfolk-mm-db deftfolk-mm-data deftfolk-hermes-data deftfolk-temporal-data"
 stopped() { [ -f "$STOP_FILE" ]; }
-# docs/SRE.md: an agent moved to Deftfolk's own OpenShell sandbox (`deftfolk openshell up --agent ...`). Hermes in a
+# docs/OPENSHELL.md: an agent moved to Deftfolk's own OpenShell sandbox (`deftfolk openshell up --agent ...`). Hermes in a
 # sandbox is experimental: its container stays stopped, and the commands that exec into it refuse until rollback.
 hermes_sandboxed() { grep -q '"hermes": "sandbox"' "$DEFTFOLK_DIR/openshell/agents.json" 2>/dev/null; }
 need_hermes_container() { ! hermes_sandboxed || die "Hermes runs in an OpenShell sandbox (experimental); '$1' needs its container: run 'deftfolk openshell rollback hermes' first"; }
@@ -181,10 +181,12 @@ apply() {  # new mounts need a new pod; mattermost-setup covers new profiles; re
   DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" up && wait_mattermost && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" mattermost-setup \
     && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" configure && DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" refresh
 }
-converge_addons() {  # D-138: the SRE agent and Deftfolk's OpenShell follow the pinned release, only where installed
+sre_root() {  # D-159: the SRE agent's state root, the pack's namespace.state_root (sre-core installs there)
+  python3 -c 'import json, os, sys; print(os.path.expanduser(json.load(open(sys.argv[1]))["namespace"]["state_root"]))' \
+    "$REPO/deploy/sre-pack/pack.json"; }
+converge_addons() {  # D-138, D-159: the SRE agent (sre-core) and Deftfolk's OpenShell follow the pinned release, only where installed
   local cli="$REPO/deploy/bin/deftfolk"
-  [ -f "$DEFTFOLK_DIR/sre/installed" ] || return 0  # not installed: the default path is unchanged
-  DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" sre up || return 1
+  if [ -d "$(sre_root)/sre/config" ]; then DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" sre up || return 1; fi  # not installed: unchanged
   if grep -q '"sandbox"' "$DEFTFOLK_DIR/openshell/agents.json" 2>/dev/null; then DEFTFOLK_DIR="$DEFTFOLK_DIR" "$cli" openshell up || return 1; fi
 }
 redact() {  # token-shaped strings never reach the terminal
@@ -224,7 +226,7 @@ cmd_upgrade() {  # D-119: fetch a release, run the trusted conformance tests on 
   if apply; then
     echo "deftfolk: crew release is now $(pinned) (was $(basename "$prev"))"
     # The SRE agent watches the crew and never blocks it: its failure (for example the eval gate) leaves the crew upgraded
-    converge_addons || die "the SRE agent or OpenShell did not converge on $(pinned); the crew is upgraded. Fix it (an unevaluated skill change needs 'deftfolk sre eval'), then run 'deftfolk sre up'"
+    converge_addons || die "the SRE agent or OpenShell did not converge on $(pinned); the crew is upgraded. Fix it (a new sre-core pin or pack change needs 'deftfolk sre eval'), then run 'deftfolk sre up'"
     return
   fi
   ln -sfn "$prev" "$PIN"; apply || echo "deftfolk: re-applying $(pinned) also failed" >&2
@@ -375,7 +377,7 @@ cmd_heartbeat() {  # off-machine health check: ping only when the stack is healt
   [ -f "$CREW_DIR/hermes/profiles.json" ] || { echo "deftfolk: $NO_PIN" >&2; ok=0; reasons="no crew release pinned"; }  # M3
   local want="postgres mattermost temporal temporal-ui hermes worker" pod_ok="Running"
   if stopped; then want="postgres mattermost temporal temporal-ui"; pod_ok="Degraded"; fi  # stopped on purpose (Hermes down) is not a failure
-  if hermes_sandboxed; then want="${want/hermes /}"; pod_ok="Degraded"; fi  # its container is stopped on purpose (docs/SRE.md)
+  if hermes_sandboxed; then want="${want/hermes /}"; pod_ok="Degraded"; fi  # its container is stopped on purpose (docs/OPENSHELL.md)
   [ "$(podman pod ps --filter "name=^$POD\$" --format '{{.Status}}')" = "$pod_ok" ] || { ok=0; reasons="$reasons${reasons:+; }the pod is not $pod_ok"; }
   for c in $want; do podman ps --filter "name=^$POD-$c\$" --format '{{.Names}}' | grep -q . || { ok=0; reasons="$reasons${reasons:+; }$c is not running"; }; done
   curl -sf -o /dev/null "http://127.0.0.1:$MM_HOST_PORT/api/v4/system/ping" || { ok=0; reasons="$reasons${reasons:+; }Mattermost does not answer"; }
@@ -441,13 +443,13 @@ usage: deftfolk <command>
                      propose reviewed fork work upstream as you, with your own gh login (D-132)
   refresh            re-apply the crew pack to every connected repository (weekly)
   check   OWNER/REPO readiness and conformance report for a repository (changes nothing)
-  sre CMD            the SRE agent (docs/SRE.md; deployed by deploy/ansible, D-138): plan | up [--skip-eval] | down |
-                     uninstall | test | status | ask "Q" | disable | enable | mattermost-setup | eval |
-                     propose ACTION TARGET --reason "Q" | actions [status | reset ACTION TARGET | disable | enable]
-                     (remediation: every action needs your approval on a signed card in #ops, D-144). Once installed,
-                     upgrade re-converges it (and OpenShell while an agent is sandboxed)
-  openshell CMD      agents in Deftfolk's own OpenShell sandboxes (docs/SRE.md): plan | up [--agent holmes|hermes] |
-                     status | probe | rollback AGENT | down
+  sre CMD            the SRE agent on sre-core (docs/SRE.md, D-159; Deftfolk's pack in deploy/sre-pack): plan |
+                     up [--skip-eval] | down | uninstall | test | status | ask "Q" | disable | enable |
+                     mattermost-setup | eval | actions [status] (every action needs your approval on its card in
+                     chat). Once installed, upgrade re-converges it
+  openshell CMD      Deftfolk's own OpenShell platform for a sandboxed Hermes, experimental (docs/OPENSHELL.md):
+                     plan | up [--agent hermes] | status | probe | rollback hermes | down. While Hermes is
+                     sandboxed, upgrade re-converges it
 Config: \$DEFTFOLK_DIR (default ~/.deftfolk) with config.env, secrets/ and releases/.
 Development only: DEFTFOLK_CREW_REF=worktree runs the crew from this working copy.
 EOF
