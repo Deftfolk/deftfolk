@@ -22,6 +22,7 @@ The card body holds the owner's request and the repository. The request is the o
 4. Split into several issues only when the request is clearly more than one independent change; each must stand alone, and a later part names the earlier one under **Depends on**.
 5. If the request is too vague to write testable criteria, do not invent them: create no issue, and block the card with `kanban_block` (kind `needs_input`) and one question for the owner with two or three options.
 6. Complete the card with `kanban_complete`: summary listing each issue link, and metadata `{"issues": ["<url>", ...]}`.
+7. **Thread-first (D-158).** A card with a `Thread:` line came from the owner's thread in a team channel. Before step 2, read the card's comments (`kanban_show`): teammates' conclusions from that thread are recorded there as `Thread conclusion:` comments; use them as evidence and say in **Assumptions** where you did not. If the newest thread comment is `Waiting on @<role>:` with no conclusion after it, block the card with `kanban_block` (kind `needs_input`), reason `waiting for <role>'s answer in the thread`, and stop: you unblock it from the thread once the answer is in. Keep the `Thread:` line out of the issue. When you complete the card, Product's thread job posts the spec in that thread as you, with the owner's `agent:ready` step, and delivery updates follow there; post nothing else about it yourself.
 
 ## From an owner issue (`idea` lines)
 

@@ -209,6 +209,16 @@
           "deliver": "mattermost:decisions",
           "catch_up": "off",
           "prompt": "Answers: post Product's finished answers the owner asked for (research briefs with GitHub facts for the projects named, contribution profiles, upstream issue shortlists), each once, with its pull request."
+        },
+        {
+          "name": "thread-results",
+          "schedule": "every 2m",
+          "skills": [],
+          "script": "thread_results.py",
+          "no_agent": true,
+          "deliver": "mattermost:decisions",
+          "catch_up": "off",
+          "prompt": "Thread results (D-158): post each Spec, Design or Research card Product finished for a request the owner made in a team thread, once, in that thread, as Product. Prints nothing."
         }
       ],
       "scripts_dir": "crew/scripts/pm",

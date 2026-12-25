@@ -55,7 +55,10 @@ async def main():
              "available": profiles, "doubles": set()}  # live: only real profiles answer; doubles exist only in tests
     activities = acts.Activities(github, acts.HermesBoard(), chat,
                                  acts.stop_file(os.environ.get("DEFTFOLK_STOP_FILE", "/run/deftfolk-switch/stopped")), owner,
-                                 lambda: acts.profile_env(HOME).get("DEFTFOLK_REPOS", "").split(), cases=cases)
+                                 lambda: acts.profile_env(HOME).get("DEFTFOLK_REPOS", "").split(), cases=cases,
+                                 # D-158: delivery notices in the owner's request thread, in #crew (and #cases when on)
+                                 threads={"owner": cases["owner"], "channels": [c for c in (
+                                     env.get("DEFTFOLK_CREW_CHANNEL", ""), cases["channel"] if cases["enabled"] else "") if c]})
     client = await Client.connect(os.environ.get("TEMPORAL_ADDRESS", "127.0.0.1:7233"))
     await ensure_retention(client)
     if repos and owner:

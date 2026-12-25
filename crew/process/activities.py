@@ -31,6 +31,7 @@ from posts import render  # noqa: E402
 import delivery_state as ds  # noqa: E402
 from rules import transient_block  # noqa: E402
 import cases  # noqa: E402
+import thread_binding as tb  # noqa: E402
 
 WORKFLOW_FILE = {"implement": ds.WORKFLOW, "fix": ds.WORKFLOW, "supersede": ds.WORKFLOW, "review": ds.REVIEW_WORKFLOW}
 DRAFT_WORKFLOW = "propose-draft.yml"
@@ -38,6 +39,11 @@ RELEASE = activity_feed.AUTHORS["[release] "]  # propose-draft opens `[draft]` p
 MAX_ENGINEERS = 2  # Engineer runs at once across all repositories; at most one per repository (as in D-100)
 LINK = re.compile(r"https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/(?:issues|pull)/\d+")
 DISPATCH_LOCK = threading.Lock()  # one worker process: check-then-dispatch is atomic across workflows
+DELIVER_TITLE = re.compile(r"^Deliver ([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#(\d+)$")
+# D-158: delivery situations that are news for the owner's thread, by the start of the situation the workflow notes.
+# Fixed wording only; everything else (waiting, retrying, holds) stays on the tracking card, so retries stay quiet.
+MILESTONES = (("dispatched implement", "started"), ("waiting for tests or the review", "pr"), ("dispatched review", "pr"),
+              ("reviewer running", "pr"), ("dispatched fix", "fix"), ("dispatched supersede", "fix"))
 DRAFT_PREFIXES = tuple(prefix.strip() for prefix, _, _ in draft_path.OUTBOX.values()) + (draft_path.UPSTREAM_PREFIX.strip(), draft_path.DESIGN_PREFIX.strip(), draft_path.PRACTICES_PREFIX.strip())
 
 def delivery_iso(t, seconds=0):
@@ -94,7 +100,7 @@ CASE_LINE = re.compile(r"^(Channel|Root|Project|Revision):\s*(\S+)\s*$", re.M)
 
 
 class Activities:
-    def __init__(self, github, board, chat, switch, owner, repos=list, config=None, cases=None):
+    def __init__(self, github, board, chat, switch, owner, repos=list, config=None, cases=None, threads=None):
         self.github, self.board, self.chat, self.switch, self.owner = github, board, chat, switch, owner
         self.repos = repos  # read at each call, so a newly connected repository needs no restart
         self.config = Path(config) if config else config_dir()
@@ -102,6 +108,10 @@ class Activities:
         # D-154: {"enabled", "channel" (the private case channel id), "owner" (the owner's Mattermost user id),
         # "available" (roles the board can run), "doubles" (labelled test doubles, offline only)}
         self.cases = cases or {"enabled": False}
+        # D-158: {"owner" (the owner's Mattermost user id), "channels" (team channel ids a request thread may be in)};
+        # without it nothing is posted in threads and delivery reports only to #decisions, as before
+        self.threads = threads or {}
+        self.bound = {}  # "owner/repo#N": the thread root its spec card is bound to (only found bindings are kept)
 
     def upstreams(self):
         """D-132: contribution forks and their upstream (config/upstreams.json, written by `deftfolk connect --upstream`)."""
@@ -210,6 +220,54 @@ class Activities:
     def tell_owner(self, message: dict) -> None:
         self.running()  # bots are silent while the office is stopped (AT-15)
         self.post(render(message), "decisions", message.get("key", ""))
+        # D-158: a delivery decision also reaches the owner's request thread, once; #decisions keeps the full post.
+        # Not a reminder (the thread is told once), not spec-ready (the PM says that in the thread as itself).
+        if message.get("repo") and message.get("issue") and not message.get("reminder") \
+                and message.get("situation") != "spec-ready":
+            self.thread_say(message["repo"], message["issue"], f"decision-{message['situation']}-{message.get('key', '')}",
+                            render(message).splitlines()[0] + " The decision is also in #decisions.", budgeted=False)
+
+    def thread_for(self, repo, issue):
+        """D-158: the owner's request thread for an issue, checked now, or None. The binding is the `Thread:` line of
+        the Spec (or Design) card whose result links the issue; the root must be a live root the owner wrote in a team
+        channel. A request from a direct message, or a card without the line, has none."""
+        if not self.threads.get("owner"):
+            return None
+        key = f"{repo}#{issue}"
+        if key not in self.bound:
+            root = self.board.spec_thread(f"https://github.com/{repo}/issues/{issue}")
+            if not root:
+                return None  # looked up again next time: the spec card may finish later
+            self.bound[key] = root
+        try:
+            post = self.chat.root_post(self.bound[key])
+        except ThreadUnavailable:
+            return None
+        if tb.refused(post, self.threads.get("channels") or (), self.threads["owner"]):
+            return None
+        return {"channel": post["channel_id"], "root": self.bound[key]}
+
+    def thread_say(self, repo, issue, what, text, budgeted=True):
+        """One notice from the Chief of staff in the issue's request thread, once per `what`: the key is the issue and
+        `what`, not the workflow, so a continued or restarted workflow finds its earlier post. Notices count against
+        the thread's budget (tb.BUDGET); the first one over it says so once, and later ones go only to the card and
+        #decisions. Fixed wording and refs only, so no notice mentions or wakes anyone."""
+        bound = self.thread_for(repo, issue)
+        if not bound:
+            return None
+        key = "thread-" + hashlib.sha256(f"{repo}#{issue}\n{what}".encode()).hexdigest()[:19]
+        mine = self.chat.thread_keys(bound["root"])
+        if key in mine:
+            return None
+        if budgeted and sum(k.startswith("thread-") for k in mine) >= tb.BUDGET:
+            key, text = "budget-" + key[7:7 + 19], ("This thread reached its update limit; further delivery updates "
+                                                    "are on the tracking card and in #decisions.")
+            if any(k.startswith("budget-") for k in mine):
+                return None
+        try:
+            return self.chat.reply(text, bound["channel"], bound["root"], key)
+        except ThreadUnavailable:
+            return None  # deleted since: nothing goes anywhere wider
 
     @activity.defn(name="tell_crew")
     def tell_crew(self, what: str, title: str) -> None:
@@ -248,6 +306,17 @@ class Activities:
             self.board.complete(card, url)
         else:
             self.board.close(card, reason)
+        ref = self.delivery_ref(card)
+        if ref:  # D-158: the end of the delivery, in the owner's request thread
+            self.thread_say(*ref, "finished", f"Shipped: the owner merged {url}." if url else
+                            f"Closed without a merge: {' '.join(reason.split())[:120]}.", budgeted=False)
+
+    def delivery_ref(self, card):
+        """(repo, issue) of a `Deliver owner/repo#N` tracking card, when threads are on and the title is exactly that."""
+        if not self.threads.get("owner"):
+            return None
+        m = DELIVER_TITLE.match(self.board.task(card).get("title") or "")
+        return (m.group(1), int(m.group(2))) if m else None
 
     @activity.defn(name="open_requests")
     def open_requests(self) -> list:
@@ -345,6 +414,24 @@ class Activities:
         if kind not in ("Order", "Situation"):
             raise refuse(f"unknown delivery note {kind!r}")
         self.board.comment(card, f"{kind} (written by the delivery workflow): " + " ".join(text.split())[:300])
+        milestone = next((m for start, m in MILESTONES if text.startswith(start)), None) if kind == "Situation" else None
+        ref = self.delivery_ref(card) if milestone else None
+        if ref:  # D-158: progress the owner wants to see in the request thread; the rest stays on the card
+            self.thread_milestone(*ref, milestone)
+
+    def thread_milestone(self, repo, issue, milestone):
+        if milestone == "started":
+            return self.thread_say(repo, issue, "started", "The Engineer started building this from the spec you approved.")
+        prs = self.github.open_agent_prs(repo, issue)
+        if not prs:
+            return None
+        n = max(prs)
+        url = f"https://github.com/{repo}/pull/{n}"
+        if milestone == "pr":
+            return self.thread_say(repo, issue, f"pr-{n}", f"The Engineer opened {url}. The tests and the independent "
+                                                            "Reviewer check it next.")
+        return self.thread_say(repo, issue, f"fix-{n}", f"The tests, a conflict or the Reviewer's verdict sent {url} "
+                                                        "back; the Engineer is updating it.")
 
     @activity.defn(name="done_draft_cards")
     def done_draft_cards(self) -> list:
@@ -569,6 +656,16 @@ class HermesBoard:
                                      "--initial-status", "blocked", "--json", "--body", body))
         return str(out.get("id") or out.get("task", {}).get("id"))
 
+    def spec_thread(self, issue_url):
+        """D-158: the `Thread:` root of the newest finished Spec or Design card whose result links `issue_url`, or ""."""
+        for t in sorted(json.loads(self.hermes("list", "--json")), key=lambda t: t.get("created_at") or 0, reverse=True):
+            if str(t.get("title", "")).startswith(("Spec:", "Design:")) and t.get("status") in ("done", "archived") \
+                    and issue_url in tb.ISSUE.findall(f"{t.get('result') or ''} {t.get('summary') or ''}"):
+                root = tb.root_of(self.task(str(t["id"]))["body"])
+                if root:
+                    return root
+        return ""
+
     def task(self, card):
         """One card's title, status, body and result (D-154)."""
         shown = json.loads(self.hermes("show", card, "--json"))
@@ -710,6 +807,23 @@ class Mattermost:
         if parent.get("channel_id") != channel_id or parent.get("delete_at") or parent.get("root_id"):
             raise ThreadUnavailable(f"post {root} is not a live thread root in this channel")
         return parent
+
+    def root_post(self, root):
+        """D-158: a post by id, for a thread binding the caller then checks. 403 and 404 raise ThreadUnavailable."""
+        try:
+            return self.call("GET", f"posts/{root}")
+        except urllib.error.HTTPError as e:
+            if e.code in (403, 404):
+                raise ThreadUnavailable(f"thread root {root} is not readable ({e.code})") from None
+            raise
+
+    def thread_keys(self, root):
+        """D-158: the keys of this bot's posts in one thread (the whole thread, whatever its age)."""
+        if self.me is None:
+            self.me = self.call("GET", "users/me")["id"]
+        data = self.call("GET", f"posts/{root}/thread")
+        return [(p.get("props") or {}).get(self.KEY) for p in (data.get("posts") or {}).values()
+                if p.get("user_id") == self.me and (p.get("props") or {}).get(self.KEY)]
 
     def roots(self, channel_id, since=None):
         """Live thread roots in the channel since `since` (a datetime; the last day by default), oldest first."""
