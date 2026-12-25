@@ -106,20 +106,6 @@ jobs:
                   limits.append("Every claim rests on search-result snippets: the Researcher could not read the pages themselves.")
               elif snip > read:
                   limits.append(f"Most claims ({snip} of {snip + read}) rest on search-result snippets or are unverified, not on pages read.")
-          elif folder == "upstreams":
-              project = path[len("hq/upstreams/"):-3]
-              kind = "A contribution profile for a public project Deftfolk does not own"
-              merge = (f"adds {path}: the record of how that project accepts contributions. It does not start contributing: to "
-                       "have the crew watch the project, also add its section to hq/upstreams.md with your fork and, in your own "
-                       "words, why you use it. Nothing is written to the upstream project, now or later, except by you.")
-              m = re.search(r"(?mi)^\**Recommendation:?\**:?\s*(.+)$", md)
-              if m:
-                  why = md[m.end():].strip().splitlines()
-                  summary.append("Recommendation: " + shown(m.group(1), 40) + (" - " + shown(why[0], 250) if why and why[0].strip() else ""))
-              for name in ("Project facts", "AI-usage policy", "Sign-off"):
-                  line = first(section(md, name))
-                  if line:
-                      summary.append(f"{name}: " + shown(line.lstrip("-* "), 250))
           elif folder == "designs":
               kind = "A design document from Product"
               merge = f"adds {path} and accepts the design as the record later work follows. It builds nothing; a spec comes only when you ask."

@@ -1,0 +1,56 @@
+{
+  "version": 1,
+  "lead": "upstream-maintainer",
+  "trigger": "An owner nominates an upstream project or maintainer request.",
+  "start": "assess",
+  "stages": {
+    "assess": {
+      "requires": [
+        "public-issue",
+        "contributing-guide",
+        "fork-scope"
+      ],
+      "on": {
+        "suitable": "spec",
+        "existing-patch": "review",
+        "unsuitable": "!declined"
+      },
+      "persona": "upstream-maintainer",
+      "skill": "df-prepare-upstream"
+    },
+    "spec": {
+      "requires": [
+        "fork",
+        "requirements"
+      ],
+      "on": {
+        "scoped": "review"
+      },
+      "persona": "pm",
+      "skill": "df-scope-change"
+    },
+    "review": {
+      "requires": [
+        "fork-head",
+        "independent-review",
+        "checks"
+      ],
+      "on": {
+        "verified": "submit",
+        "failed": "!reopen"
+      },
+      "gate": "fork-review"
+    },
+    "submit": {
+      "requires": [
+        "public-diff",
+        "approved-head"
+      ],
+      "on": {
+        "published": "!awaiting-maintainers",
+        "withheld": "!draft-only"
+      },
+      "gate": "owner-publication"
+    }
+  }
+}

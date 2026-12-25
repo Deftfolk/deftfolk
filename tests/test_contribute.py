@@ -161,13 +161,24 @@ class Contribute(unittest.TestCase):
 
     # --- preconditions and refusals ---
 
-    def test_refused_when_not_assigned(self):
+    def test_refused_when_not_assigned_only_if_the_fork_asks_for_it(self):
+        # D-167: no project's rule applies to another; an assignee is required only when this fork's entry says so
         self.gh.routes[f"repos/{UP}/issues/5"]["assignees"] = [{"login": "someone"}]
+        (self.dir / "config/upstreams.json").write_text(json.dumps({FORK: {"upstream": UP, "require_assignee": True}}))
         self.refused(contribute.publish, FORK, 3, True, match="not assigned to you")
 
-    def test_refused_when_not_accepted(self):
+    def test_refused_when_not_accepted_only_if_the_fork_names_a_label(self):
         self.gh.routes[f"repos/{UP}/issues/5"]["labels"] = [{"name": "state:triage"}]
+        (self.dir / "config/upstreams.json").write_text(json.dumps({FORK: {"upstream": UP, "accepted_label": "state:accepted"}}))
         self.refused(contribute.publish, FORK, 3, True, match="not accepted")
+
+    def test_no_label_or_assignee_rule_by_default(self):
+        prof = contribute.profile(FORK)
+        self.assertEqual(prof["accepted"], [])
+        self.assertFalse(prof.get("require_assignee"))
+        issue = {"state": "open", "labels": [{"name": "bug"}], "assignees": []}
+        self.gh.routes[f"repos/{UP}/issues/5"].update(issue)
+        self.assertEqual(contribute.check_upstream_issue(UP, 5, prof, "owner")["state"], "open")
 
     def test_profile_may_name_another_acceptance_label(self):
         (self.dir / "config/upstreams.json").write_text(json.dumps({FORK: {"upstream": UP, "accepted_label": ["help wanted"]}}))

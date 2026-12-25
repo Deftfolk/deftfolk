@@ -14,8 +14,8 @@ Usage (through `deploy/bin/deftfolk contribute`):
 No crew App ever writes upstream: every upstream write here runs with the owner's own `gh` credentials, after the
 exact plan is printed and the owner confirms (or passes --yes). Preconditions are checked before anything changes:
 the fork pull request passed the Reviewer on its current head, the upstream issue is accepted (the profile's
-`accepted_label`, default `state:accepted`) and assigned to the owner, and the change touches no path the profile
-forbids (default `.github/`). Untrusted text (titles, bodies, the replies) is shown before it is posted.
+`accepted_label`) and assigned to the owner (`require_assignee`), each only when the fork's entry sets it from that
+project's own rules (D-167), and the change touches no path the profile forbids (default `.github/`). Untrusted text (titles, bodies, the replies) is shown before it is posted.
 
 Local state: $DEFTFOLK_DIR/config/upstreams.json (written by `deftfolk connect --upstream`, owner-edited) and
 $DEFTFOLK_DIR/config/contributions.json (written here; the office reads it read-only and watches each upstream pull
@@ -104,7 +104,9 @@ def profile(fork):
     entry = config("upstreams.json", {}).get(fork)
     if not entry or not entry.get("upstream"):
         raise Refused(f"{fork} is not a contribution fork; connect it with: deftfolk connect {fork} --upstream owner/repo")
-    labels = entry.get("accepted_label", "state:accepted")
+    # D-167: no rule of one project applies to another. An acceptance label or an assignee is checked only when this
+    # fork's entry names it, from that project's own contributing rules; the spec's "Before publishing" line quotes them.
+    labels = entry.get("accepted_label") or []
     return {"base": "deftfolk/base", "forbidden_paths": [".github/"], "commit_types": DEFAULT_TYPES, **entry,
             "accepted": [labels] if isinstance(labels, str) else list(labels)}
 
@@ -248,9 +250,9 @@ def check_upstream_issue(upstream, issue, prof, login):
     labels = {l["name"] for l in data.get("labels", [])}
     if data.get("state") != "open":
         raise Refused(f"{upstream}#{issue} is not open")
-    if not labels & set(prof["accepted"]):
+    if prof["accepted"] and not labels & set(prof["accepted"]):
         raise Refused(f"{upstream}#{issue} is not accepted (needs {' or '.join(prof['accepted'])}); ask a maintainer first")
-    if login not in {a["login"] for a in data.get("assignees", [])}:
+    if prof.get("require_assignee") and login not in {a["login"] for a in data.get("assignees", [])}:
         raise Refused(f"{upstream}#{issue} is not assigned to you ({login}); ask a maintainer to assign it to you first")
     return data
 
