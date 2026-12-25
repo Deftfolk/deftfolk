@@ -216,6 +216,9 @@ def configure_hermes():
             lines.update(mattermost_env(mm[f"MM_TOKEN_{var}"], mm["MM_OWNER_ID"], channel, peer))
             # D-155: the loop guard always on; with teammate conversation, one challenge-response round
             hermes(*h, "gateway.bot_loop_guard", json.dumps(LOOP_GUARD))
+        # D-155: Hermes Bot Mode's private agent-to-agent channel (message_agent in Desktop/Webapp "Bot Chat") off, so
+        # teammates talk only where the owner sees them, in Mattermost, and each turn has one path
+        hermes(*h, "agent.bot_mode_protocol", json.dumps(False))
         lines.update(spec.get("env", {}))  # non-secret settings such as SEARXNG_URL
         if extract is not None:
             lines.update(extract[1])  # D-145: the extraction URL and the selected backend's key, this profile only

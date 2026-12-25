@@ -944,7 +944,10 @@ class TeammateConversation(unittest.TestCase):
     def test_the_loop_guard_allows_one_challenge_round_and_is_always_applied(self):
         c = self.configure()
         self.assertEqual(c.LOOP_GUARD, {"enabled": True, "max_hops": 4, "bot_replies_expect_reply": True})
-        self.assertIn('hermes(*h, "gateway.bot_loop_guard", json.dumps(LOOP_GUARD))', (ROOT / "deploy/bin/deftfolk_configure.py").read_text())
+        source = (ROOT / "deploy/bin/deftfolk_configure.py").read_text()
+        self.assertIn('hermes(*h, "gateway.bot_loop_guard", json.dumps(LOOP_GUARD))', source)
+        self.assertIn('hermes(*h, "agent.bot_mode_protocol", json.dumps(False))', source,
+                      "no private Bot Mode channel beside Mattermost: one visible path per turn")
 
     def test_every_persona_knows_its_teammates_and_that_they_grant_nothing(self):
         profiles = set(json.loads((CREW / "hermes/profiles.json").read_text())["profiles"])
