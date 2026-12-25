@@ -7,6 +7,7 @@ import contextlib
 import hashlib
 import io
 import json
+import os
 import re
 import sys
 import tempfile
@@ -92,6 +93,24 @@ class Provenance(Base):
         with mock.patch.object(ds.shutil, "which", return_value=None), self.assertRaises(SystemExit), \
                 contextlib.redirect_stderr(io.StringIO()):
             ds.verify_provenance(PIN["image"])
+
+    def test_gh_reads_podmans_registry_login_by_symlink(self):
+        """The image is private: gh sees podman's login through a symlinked DOCKER_CONFIG, never a copy of it."""
+        self.root.mkdir(parents=True, exist_ok=True)
+        auth = self.root / "auth.json"
+        auth.write_text('{"auths": {}}')
+        seen = {}
+
+        def run(argv, **kw):
+            cfg = Path(kw["env"]["DOCKER_CONFIG"]) / "config.json"
+            seen.update(link=cfg.is_symlink(), target=cfg.resolve())
+            return mock.Mock(returncode=0, stdout="", stderr="")
+        env = {k: v for k, v in os.environ.items() if k != "DOCKER_CONFIG"}
+        with mock.patch.dict(os.environ, {**env, "REGISTRY_AUTH_FILE": str(auth)}, clear=True), \
+                mock.patch.object(ds.shutil, "which", return_value="/usr/bin/gh"), \
+                mock.patch.object(ds, "run", side_effect=run), contextlib.redirect_stdout(io.StringIO()):
+            ds.verify_provenance(PIN["image"])
+        self.assertEqual(seen, {"link": True, "target": auth.resolve()})
 
     def test_nothing_is_extracted_without_provenance(self):
         self.gh(1)

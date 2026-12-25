@@ -109,12 +109,33 @@ def run(argv: list[str], **kw) -> subprocess.CompletedProcess:
     return subprocess.run(argv, capture_output=True, text=True, check=False, **kw)
 
 
+def podman_auth_file() -> Path | None:
+    """Podman's registry login (the image is private on GHCR), where `podman login` writes it."""
+    for c in (os.environ.get("REGISTRY_AUTH_FILE"),
+              os.environ.get("XDG_RUNTIME_DIR") and f"{os.environ['XDG_RUNTIME_DIR']}/containers/auth.json",
+              str(Path.home() / ".config/containers/auth.json")):
+        if c and Path(c).is_file():
+            return Path(c)
+    return None
+
+
+def registry_env(tmp: Path) -> dict | None:
+    """`gh attestation verify` reads only Docker's config; point it at podman's login by a symlink (no secret copied).
+    None (inherit) when there is no podman login or DOCKER_CONFIG is set explicitly."""
+    auth = podman_auth_file()
+    if auth is None or os.environ.get("DOCKER_CONFIG"):
+        return None
+    (tmp / "config.json").symlink_to(auth)
+    return {**os.environ, "DOCKER_CONFIG": str(tmp)}
+
+
 def verify_provenance(image: str) -> None:
     """Fail closed: the image must carry a build-provenance attestation from sre-core's main branch on a hosted runner."""
     if not shutil.which("gh"):
         die("gh is not installed: cannot verify the sre-core image's provenance (refusing)")
-    r = run(["gh", "attestation", "verify", f"oci://{image}", "--repo", CORE_REPO, "--deny-self-hosted-runners",
-             "--source-ref", "refs/heads/main"])
+    with tempfile.TemporaryDirectory() as tmp:
+        r = run(["gh", "attestation", "verify", f"oci://{image}", "--repo", CORE_REPO, "--deny-self-hosted-runners",
+                 "--source-ref", "refs/heads/main"], env=registry_env(Path(tmp)))
     if r.returncode != 0:
         die(f"provenance of {image} NOT verified (gh attestation verify exited {r.returncode}): "
             f"{(r.stderr or r.stdout).strip()[-400:]}")
