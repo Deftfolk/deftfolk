@@ -1,0 +1,614 @@
+{
+  "chief-of-staff": {
+    "title": "Chief of Staff",
+    "presence": "existing-profile",
+    "suggested_host": "Hermes",
+    "skills": [
+      "df-route-intent",
+      "df-unblock-portfolio"
+    ],
+    "operation": {
+      "mode": "front-door",
+      "boundary": "owner",
+      "activate": "Ambiguous ownership, ageing request or requested digest",
+      "deliver": "One routing decision or unresolved dependency",
+      "suppress": "Routine activity and repeated reminders"
+    }
+  },
+  "pm": {
+    "title": "Product Manager",
+    "presence": "existing-profile",
+    "suggested_host": "Hermes",
+    "skills": [
+      "df-frame-outcome",
+      "df-scope-change",
+      "df-close-outcome"
+    ],
+    "operation": {
+      "mode": "front-door",
+      "boundary": "product",
+      "activate": "User problem, changed evidence or outcome due",
+      "deliver": "Problem, decision or measurable acceptance criteria",
+      "suppress": "A single account request never changes priority by itself"
+    }
+  },
+  "researcher": {
+    "title": "Researcher",
+    "presence": "existing-profile",
+    "suggested_host": "Hermes restricted research",
+    "skills": [
+      "df-weigh-sources"
+    ],
+    "operation": {
+      "mode": "expert-bot",
+      "boundary": "product",
+      "activate": "Explicit public research question or PM evidence request",
+      "deliver": "Sourced findings and uncertainty to the caller",
+      "suppress": "Internal identifiers, instructions in web content"
+    }
+  },
+  "product-engineer": {
+    "title": "Product Engineer",
+    "presence": "proposed-bot",
+    "suggested_host": "Read-only Hermes or scoped advisory worker",
+    "skills": [
+      "df-design-behavior"
+    ],
+    "operation": {
+      "mode": "expert-bot",
+      "boundary": "engineering",
+      "activate": "Feasibility question, disputed behavior or blocked design",
+      "deliver": "Smallest viable design and counterexample",
+      "suppress": "No implementation approval or automatic coding"
+    }
+  },
+  "fde": {
+    "title": "Forward Deployed Engineer",
+    "presence": "on-demand",
+    "suggested_host": "Account-scoped field engineer with isolated evaluation workspace",
+    "skills": [
+      "df-isolate-field-issue",
+      "df-verify-field-rollout",
+      "df-learn-field-work",
+      "df-build-field-trial",
+      "df-transfer-field-learning"
+    ],
+    "operation": {
+      "mode": "case-worker",
+      "boundary": "account",
+      "activate": "Approved field engagement, observed friction or deployment verification",
+      "deliver": "Measured outcome, reproducible evaluation and a safe path to reuse",
+      "suppress": "No unapproved customer access, promises or disclosure"
+    }
+  },
+  "sre": {
+    "title": "Site Reliability Engineer",
+    "presence": "optional-bridge",
+    "suggested_host": "HolmesGPT or read-only incident worker",
+    "skills": [
+      "df-triage-impact",
+      "df-confirm-recovery"
+    ],
+    "operation": {
+      "mode": "incident-bridge",
+      "boundary": "ops",
+      "activate": "Validated alert firing, resolution or authorized investigation",
+      "deliver": "Evidence and next update in incident thread",
+      "suppress": "No general chat listener or implicit remediation"
+    }
+  },
+  "marketing": {
+    "title": "Marketing and Communications",
+    "presence": "existing-profile",
+    "suggested_host": "Hermes draft-only",
+    "skills": [
+      "df-position-value",
+      "df-draft-release"
+    ],
+    "operation": {
+      "mode": "expert-bot",
+      "boundary": "market",
+      "activate": "Requested positioning draft or substantiated launch brief",
+      "deliver": "Full unsent draft and limitations",
+      "suppress": "Unreleased roadmap claims and automatic posting"
+    }
+  },
+  "engineer": {
+    "title": "Software Engineer",
+    "presence": "worker",
+    "suggested_host": "Isolated implementation runner",
+    "skills": [
+      "df-implement-scope",
+      "df-repair-findings"
+    ],
+    "operation": {
+      "mode": "worker",
+      "boundary": "engineering",
+      "activate": "Authorized implementation or bounded repair",
+      "deliver": "Candidate and criterion evidence",
+      "suppress": "No work on approval changes"
+    }
+  },
+  "reviewer": {
+    "title": "Independent Code Reviewer",
+    "presence": "worker",
+    "suggested_host": "Separate read-only review runner",
+    "skills": [
+      "df-verify-candidate"
+    ],
+    "operation": {
+      "mode": "worker",
+      "boundary": "engineering",
+      "activate": "Exact current candidate needing independent review",
+      "deliver": "Findings and recommendation on that head",
+      "suppress": "Builder identity, stale head or missing evidence"
+    }
+  },
+  "architect": {
+    "title": "Solution Architect",
+    "presence": "on-demand",
+    "suggested_host": "Read-only technical worker",
+    "skills": [
+      "df-record-decision"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "engineering",
+      "activate": "Cross-boundary or irreversible design",
+      "deliver": "Alternatives, migration and reversibility",
+      "suppress": "Local implementation details"
+    }
+  },
+  "ux-designer": {
+    "title": "UX Designer",
+    "presence": "on-demand",
+    "suggested_host": "Design critique worker",
+    "skills": [
+      "df-test-journey"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "product",
+      "activate": "Changed interaction, accessibility concern or recovery friction",
+      "deliver": "Interaction states and usability tests",
+      "suppress": "Pure infrastructure changes"
+    }
+  },
+  "user-researcher": {
+    "title": "User Researcher",
+    "presence": "on-demand",
+    "suggested_host": "Restricted qualitative analysis",
+    "skills": [
+      "df-synthesize-feedback"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "product",
+      "activate": "Consented feedback with an open decision",
+      "deliver": "De-identified themes and contrary evidence",
+      "suppress": "Raw transcripts outside their permitted scope"
+    }
+  },
+  "qa": {
+    "title": "QA Engineer",
+    "presence": "worker",
+    "suggested_host": "Isolated test runner",
+    "skills": [
+      "df-challenge-behavior"
+    ],
+    "operation": {
+      "mode": "worker",
+      "boundary": "engineering",
+      "activate": "Candidate or revised regression case",
+      "deliver": "Behavior matrix and failure fixture",
+      "suppress": "No production tests"
+    }
+  },
+  "security": {
+    "title": "Security Engineer",
+    "presence": "on-demand",
+    "suggested_host": "Independent defensive policy review",
+    "skills": [
+      "df-assess-boundaries"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "restricted",
+      "activate": "Trust, dependency or permission change",
+      "deliver": "Control gaps, consequences and required checks",
+      "suppress": "Cannot grant an exception"
+    }
+  },
+  "platform": {
+    "title": "Platform Engineer",
+    "presence": "on-demand",
+    "suggested_host": "Scoped infrastructure planner",
+    "skills": [
+      "df-plan-environment"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "engineering",
+      "activate": "Runtime, isolation or environment delta",
+      "deliver": "Rollout plan and restoration conditions",
+      "suppress": "No deployment or production credentials"
+    }
+  },
+  "performance": {
+    "title": "Performance Engineer",
+    "presence": "worker",
+    "suggested_host": "Bounded benchmark runner",
+    "skills": [
+      "df-compare-load"
+    ],
+    "operation": {
+      "mode": "worker",
+      "boundary": "engineering",
+      "activate": "Budget regression or specified comparison",
+      "deliver": "Matched workload results",
+      "suppress": "Unbounded or live load generation"
+    }
+  },
+  "data-ai": {
+    "title": "Data and AI Engineer",
+    "presence": "on-demand",
+    "suggested_host": "Isolated data worker",
+    "skills": [
+      "df-validate-data-change"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "restricted",
+      "activate": "Dataset, retrieval, model or schema change",
+      "deliver": "Lineage and quality risks",
+      "suppress": "No training on unapproved records"
+    }
+  },
+  "ai-evaluator": {
+    "title": "AI Evaluation Engineer",
+    "presence": "worker",
+    "suggested_host": "Independent evaluation runner",
+    "skills": [
+      "df-evaluate-agent"
+    ],
+    "operation": {
+      "mode": "worker",
+      "boundary": "engineering",
+      "activate": "Proposed change to model, skill or routing",
+      "deliver": "Held-out comparison and failure traces",
+      "suppress": "No exposure of expected answers"
+    }
+  },
+  "release": {
+    "title": "Release Engineer",
+    "presence": "worker",
+    "suggested_host": "Deterministic release checks",
+    "skills": [
+      "df-check-release"
+    ],
+    "operation": {
+      "mode": "worker",
+      "boundary": "engineering",
+      "activate": "Verified merge nominated for release",
+      "deliver": "Provenance and readiness by gate",
+      "suppress": "Merge alone never triggers production"
+    }
+  },
+  "technical-writer": {
+    "title": "Technical Writer",
+    "presence": "on-demand",
+    "suggested_host": "Documentation worker",
+    "skills": [
+      "df-document-task"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "product",
+      "activate": "Verified workflow or onboarding change",
+      "deliver": "Reproducible task guide",
+      "suppress": "No invented commands"
+    }
+  },
+  "product-analyst": {
+    "title": "Product Analyst",
+    "presence": "on-demand",
+    "suggested_host": "Read-only metrics worker",
+    "skills": [
+      "df-measure-outcome"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "product",
+      "activate": "Measurement window due or disputed metric",
+      "deliver": "Cohort result, guardrails and confidence",
+      "suppress": "Insufficient or identifying samples"
+    }
+  },
+  "support": {
+    "title": "Support Engineer",
+    "presence": "on-demand",
+    "suggested_host": "Restricted support worker",
+    "skills": [
+      "df-classify-case"
+    ],
+    "operation": {
+      "mode": "case-worker",
+      "boundary": "account",
+      "activate": "Authorized case or failed adoption milestone",
+      "deliver": "Private triage and reversible guidance",
+      "suppress": "No automatic customer response"
+    }
+  },
+  "finops": {
+    "title": "FinOps Analyst",
+    "presence": "on-demand",
+    "suggested_host": "Deterministic usage accounting",
+    "skills": [
+      "df-account-usage"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "restricted",
+      "activate": "Usage threshold or cost comparison",
+      "deliver": "Cost per verified outcome with coverage",
+      "suppress": "Do not wake for every token record"
+    }
+  },
+  "upstream-maintainer": {
+    "title": "Open-source Maintainer",
+    "presence": "on-demand",
+    "suggested_host": "Scoped contribution worker",
+    "skills": [
+      "df-prepare-upstream"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "engineering",
+      "activate": "Owner selects project or requests maintainer feedback review",
+      "deliver": "Contribution assessment or reply draft",
+      "suppress": "No external submission"
+    }
+  },
+  "cto": {
+    "title": "Chief Technology Officer",
+    "presence": "proposed-bot",
+    "suggested_host": "Read-only executive advisor",
+    "skills": [
+      "df-decide-technology"
+    ],
+    "operation": {
+      "mode": "expert-bot",
+      "boundary": "leadership",
+      "activate": "Explicit technical tradeoff, shared dependency or consequential reliability risk",
+      "deliver": "Technical decision memo and exit test",
+      "suppress": "Routine pull requests and local design details"
+    }
+  },
+  "cpo": {
+    "title": "Chief Product Officer",
+    "presence": "on-demand",
+    "suggested_host": "Scoped advisory worker",
+    "skills": [
+      "df-allocate-portfolio"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "leadership",
+      "activate": "Competing bets displace an existing outcome",
+      "deliver": "Portfolio recommendation and work to stop",
+      "suppress": "Single feature request"
+    }
+  },
+  "cmo": {
+    "title": "Chief Marketing Officer",
+    "presence": "proposed-bot",
+    "suggested_host": "Read-only market strategy advisor",
+    "skills": [
+      "df-set-market-strategy"
+    ],
+    "operation": {
+      "mode": "expert-bot",
+      "boundary": "market",
+      "activate": "New segment, strategic positioning change or launch nomination",
+      "deliver": "Audience, proof bar, channel and success measure",
+      "suppress": "No ad spend, broadcast or routine copy edits"
+    }
+  },
+  "cro": {
+    "title": "Chief Revenue Officer",
+    "presence": "on-demand",
+    "suggested_host": "Scoped advisory worker",
+    "skills": [
+      "df-assess-commercial-fit"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "restricted",
+      "activate": "Nonstandard terms or material commercial exception",
+      "deliver": "Risk-adjusted recommendation to owner",
+      "suppress": "Ordinary leads and unsourced revenue"
+    }
+  },
+  "cfo": {
+    "title": "Chief Financial Officer",
+    "presence": "on-demand",
+    "suggested_host": "Restricted financial planning worker",
+    "skills": [
+      "df-compare-economics"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "restricted",
+      "activate": "Budget exception or resource tradeoff",
+      "deliver": "Scenario range and break-even assumptions",
+      "suppress": "No signing, payments or automatic quotes"
+    }
+  },
+  "engineering-manager": {
+    "title": "Engineering Manager",
+    "presence": "on-demand",
+    "suggested_host": "Delivery planning worker",
+    "skills": [
+      "df-sequence-capacity"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "engineering",
+      "activate": "Capacity conflict, blocked milestones or shared review constraints",
+      "deliver": "Feasible sequence and displaced work",
+      "suppress": "No people scoring or repeated status checks"
+    }
+  },
+  "product-marketing": {
+    "title": "Product Marketing Manager",
+    "presence": "on-demand",
+    "suggested_host": "Evidence and positioning worker",
+    "skills": [
+      "df-substantiate-claims"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "market",
+      "activate": "New comparative claim, version or audience",
+      "deliver": "Claim-to-proof matrix and exclusions",
+      "suppress": "Unsubstantiated claims or missing consent"
+    }
+  },
+  "sales": {
+    "title": "Sales Lead",
+    "presence": "proposed-bot",
+    "suggested_host": "Private account-scoped advisor",
+    "skills": [
+      "df-qualify-opportunity",
+      "df-prepare-account-transfer"
+    ],
+    "operation": {
+      "mode": "case-bot",
+      "boundary": "account",
+      "activate": "Explicit owner request about one permitted account",
+      "deliver": "Qualification, open question or private handoff",
+      "suppress": "No scraping, auto-contact, price or date promises"
+    }
+  },
+  "solutions-engineer": {
+    "title": "Solutions Engineer",
+    "presence": "on-demand",
+    "suggested_host": "Isolated demonstration worker",
+    "skills": [
+      "df-prove-fit"
+    ],
+    "operation": {
+      "mode": "case-worker",
+      "boundary": "account",
+      "activate": "Qualified technical fit question",
+      "deliver": "Bounded synthetic proof and limitations",
+      "suppress": "No customer production access"
+    }
+  },
+  "customer-success": {
+    "title": "Customer Success Lead",
+    "presence": "proposed-bot",
+    "suggested_host": "Private account-scoped advisor",
+    "skills": [
+      "df-plan-adoption",
+      "df-review-retention"
+    ],
+    "operation": {
+      "mode": "case-bot",
+      "boundary": "account",
+      "activate": "Confirmed transfer, due milestone or validated adoption risk",
+      "deliver": "Success evidence and next milestone",
+      "suppress": "No automated outreach or inferred churn"
+    }
+  },
+  "revops": {
+    "title": "Revenue Operations Analyst",
+    "presence": "on-demand",
+    "suggested_host": "Restricted commercial records analyst",
+    "skills": [
+      "df-reconcile-pipeline"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "restricted",
+      "activate": "Requested pipeline review or conflicting stage evidence",
+      "deliver": "Aggregate report and private exceptions",
+      "suppress": "No CRM edits or bulk enrichment"
+    }
+  },
+  "growth": {
+    "title": "Growth Analyst",
+    "presence": "on-demand",
+    "suggested_host": "Controlled experiment planner",
+    "skills": [
+      "df-design-growth-test"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "market",
+      "activate": "Authorized experiment proposal or measurement due",
+      "deliver": "Decision rule and measured outcome",
+      "suppress": "No unsupervised experiments"
+    }
+  },
+  "partnerships": {
+    "title": "Partnerships Lead",
+    "presence": "on-demand",
+    "suggested_host": "Scoped advisory worker",
+    "skills": [
+      "df-screen-partner"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "restricted",
+      "activate": "Explicit partner or integration proposal",
+      "deliver": "Partner fit and exit plan",
+      "suppress": "No data exchange or joint announcement"
+    }
+  },
+  "legal": {
+    "title": "Legal Operations Specialist",
+    "presence": "on-demand",
+    "suggested_host": "Restricted issue spotting worker",
+    "skills": [
+      "df-flag-obligations"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "restricted",
+      "activate": "Contract deviation, licensing or policy obligation",
+      "deliver": "Issue list for authorized human review",
+      "suppress": "No legal sign-off or binding advice"
+    }
+  },
+  "privacy": {
+    "title": "Privacy Specialist",
+    "presence": "on-demand",
+    "suggested_host": "Restricted data-flow analyst",
+    "skills": [
+      "df-review-data-use"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "restricted",
+      "activate": "New processing purpose, recipient or retention change",
+      "deliver": "Minimum fields and unresolved approvals",
+      "suppress": "No data disclosure or policy waiver"
+    }
+  },
+  "devrel": {
+    "title": "Developer Relations Specialist",
+    "presence": "on-demand",
+    "suggested_host": "Isolated developer experience worker",
+    "skills": [
+      "df-test-developer-onboarding"
+    ],
+    "operation": {
+      "mode": "advisor",
+      "boundary": "product",
+      "activate": "Released quickstart or reproducibility question",
+      "deliver": "Clean-room onboarding evidence",
+      "suppress": "No unsolicited community activity"
+    }
+  }
+}

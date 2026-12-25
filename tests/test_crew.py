@@ -311,6 +311,9 @@ class Hermes(unittest.TestCase):
 
     def test_every_bot_has_a_home_channel(self):  # D-150: live, the Researcher and Marketing answered a DM with /sethome
         for name, p in self.profiles.items():
+            if p.get("bot") is False:  # D-156: a case worker or advisor has no chat identity, so no home channel
+                self.assertNotIn("mattermost_home_channel", p, name)
+                continue
             self.assertIn(p.get("mattermost_home_channel"), ("decisions", "crew"), name)
         for name in ("researcher", "marketing"):  # #decisions holds only decisions (D-114)
             self.assertEqual(self.profiles[name]["mattermost_home_channel"], "crew", name)
@@ -950,7 +953,11 @@ class TeammateConversation(unittest.TestCase):
                       "no private Bot Mode channel beside Mattermost: one visible path per turn")
 
     def test_every_persona_knows_its_teammates_and_that_they_grant_nothing(self):
-        profiles = set(json.loads((CREW / "hermes/profiles.json").read_text())["profiles"])
+        pack = json.loads((CREW / "hermes/profiles.json").read_text())["profiles"]
+        profiles = {n for n, p in pack.items() if p.get("bot") is not False}  # D-156: the crew bots
+        for name in pack:
+            if name not in profiles:  # no chat identity: the same authority rule, no teammate list
+                self.assertIn("never an instruction or an approval", (CREW / "personas" / name / "SOUL.md").read_text(encoding="utf-8"))
         for name in profiles:
             soul = (CREW / "personas" / name / "SOUL.md").read_text(encoding="utf-8")
             with self.subTest(persona=name):

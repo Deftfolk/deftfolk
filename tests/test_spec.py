@@ -92,6 +92,23 @@ class Spec(unittest.TestCase):
             with self.subTest(graph=f.name):
                 self.assertEqual(f.read_bytes(), spec_file(f"workflows/{f.name}"), f"{f.name} differs from Deftfolk/skills")
 
+    def test_personas_come_from_the_specification(self):
+        """D-156: crew/spec/personas.json is the specification's file, and the profiles and souls of the personas it
+        provisions are exactly what crew/hermes/spec_personas.py renders from it."""
+        self.assertEqual((ROOT / "crew/spec/personas.json").read_bytes(), spec_file("personas.json"))
+        import sys
+        sys.path.insert(0, str(ROOT / "crew/hermes"))
+        import spec_personas as sp
+        profiles, souls = sp.rendered(sp.specification())
+        pack = json.loads((ROOT / "crew/hermes/profiles.json").read_text())["profiles"]
+        self.assertEqual(set(pack), set(sp.HAND_WRITTEN) | set(profiles), "the hand-written four and the specification's")
+        for name, want in profiles.items():
+            with self.subTest(persona=name):
+                self.assertEqual(pack[name], want, "run crew/hermes/spec_personas.py --write")
+                self.assertEqual((ROOT / "crew/personas" / name / "SOUL.md").read_text(), souls[name])
+                self.assertEqual(sorted(p.parent.name for p in (ROOT / "crew/skills" / name).glob("*/SKILL.md")),
+                                 sorted(sp.specification()[name]["skills"]), "the specification's skills, all of them")
+
     def test_journeys_marked_implemented_have_acceptance_tests(self):
         for journey, test in PIN["journeys"].items():
             with self.subTest(journey=journey):

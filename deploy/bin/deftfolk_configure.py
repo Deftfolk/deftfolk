@@ -91,7 +91,9 @@ def check_low_trust(pack):
         if spec.get("github_app"):
             continue
         toolsets, tools, token = set(spec.get("toolsets", [])), set(spec.get("github_tools", [])), spec.get("github_token")
-        extra = toolsets - LOW_TRUST_TOOLSETS.get(name, LOW_TRUST_DEFAULT)
+        # D-156: a profile on the owner's read-only token may also hold the read-only GitHub server (checked below)
+        allowed = LOW_TRUST_TOOLSETS.get(name, LOW_TRUST_DEFAULT | ({"mcp-github"} if token == "read-only" else set()))
+        extra = toolsets - allowed
         if extra:
             problems.append(f"{name} holds {', '.join(sorted(extra))}")
         if token not in (None, "read-only"):
@@ -478,9 +480,11 @@ def configure_mattermost():
     channels = {c: api("GET", f"/teams/{team['id']}/channels/name/{c}", token=token, port=port)[2]["id"] for c in ("decisions", "crew")}
     updates = {"MM_OWNER_ID": me["id"], "MM_CHANNEL_DECISIONS": channels["decisions"], "MM_CHANNEL_CREW": channels["crew"]}
     pack = json.loads((CREW / "hermes/profiles.json").read_text())
-    for name in pack["profiles"]:
+    for name, spec in pack["profiles"].items():
+        if spec.get("bot") is False:  # D-156: case workers and advisors have no chat identity
+            continue
         var = name.upper().replace("-", "_")
-        display = "PM" if name == "pm" else name.replace("-", " ").capitalize()
+        display = {"pm": "PM", "cto": "CTO", "cmo": "CMO"}.get(name, name.replace("-", " ").capitalize())
         status, _, bot = api("POST", "/bots", {"username": name, "display_name": display, "description": f"Deftfolk {name}"}, token, port)
         uid = bot["user_id"] if status in (200, 201) else api("GET", f"/users/username/{name}", token=token, port=port)[2]["id"]
         api("POST", f"/teams/{team['id']}/members", {"team_id": team["id"], "user_id": uid}, token, port)
