@@ -9,6 +9,9 @@ or HEARTBEAT_URL's /fail):
   grows, so each heartbeat records a sample (container id, count, time) in $DEFTFOLK_DIR/run/restarts.json and
   compares with the oldest sample in the window; a new container id (recreated by `up`) starts over.
 - long runs: a `deftfolk upgrade` or `deftfolk configure` (or `deftfolk_configure.py`) process older than LONG_RUN.
+- exited: any container of the pod (not only the ones the heartbeat names) that has exited or died, other than the
+  pod's infra container and the ones stopped on purpose (the stop switch, a sandboxed Hermes), which the heartbeat
+  passes as the third argument (live 2026-12-25: the searxng container exited and stayed down unnoticed).
 
 Prints one reason per line and exits 1 when unhealthy, exits 0 silently otherwise. A check it cannot run (podman or ps
 unavailable, an unreadable state file) reports nothing: the heartbeat's own container checks still apply. No secret is
@@ -64,6 +67,25 @@ def restarts(state, name, cid, count, now, window=RESTART_WINDOW, limit=RESTART_
     return {**state, name: (samples + [[now, cid, count]])[-100:]}, reason
 
 
+DOWN_STATES = ("exited", "stopped", "dead")
+
+
+def exited(pod, ps_lines, expected_down=()):
+    """Reasons for containers of `pod` that are down unexpectedly, from `podman ps -a --format
+    '{{.Names}} {{.State}} {{.ExitCode}}'` lines. Names are reported without the pod prefix."""
+    reasons = []
+    for line in ps_lines:
+        parts = line.split()
+        if len(parts) < 2 or not parts[0].startswith(pod + "-"):
+            continue
+        name, state = parts[0][len(pod) + 1:], parts[1].lower()
+        if name == "infra" or name in expected_down or state not in DOWN_STATES:
+            continue
+        code = parts[2] if len(parts) > 2 and parts[2].lstrip("-").isdigit() else "?"
+        reasons.append(f"{name} has exited (code {code})")
+    return sorted(set(reasons))
+
+
 def run(cmd):
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
@@ -96,6 +118,8 @@ def main(argv):
         os.replace(state_path + ".tmp", state_path)
     except OSError:
         pass
+    out = run(["podman", "ps", "-a", "--filter", f"pod={pod}", "--format", "{{.Names}} {{.State}} {{.ExitCode}}"])
+    reasons += exited(pod, (out or "").splitlines(), (argv[3] if len(argv) > 3 else "").split())
     reasons += long_runs((run(["ps", "-axo", "etime=,command="]) or "").splitlines())
     for reason in reasons:
         print(reason)

@@ -23,6 +23,7 @@ rel=""; for a in "$@"; do case "$a" in CHECK_RELEASE=*) rel="${a#CHECK_RELEASE=}
 if [ -e "$rel/crew/FAILS_TESTS" ]; then echo "FAIL: test_x"; echo "leaked ''' + TOKEN + r''' in a traceback"; exit 1; fi''',
     "podman": r'''echo "podman $*" >> "$LOG"
 case "$1 $2" in "kube play") cat > "$LOG.pod" ;; "pod ps") echo Running ;; "ps --filter") echo deftfolk-x ;;
+  "ps -a") [ -z "${PODPS_OUT:-}" ] || printf '%s\n' "$PODPS_OUT" ;;
   "inspect --format") [ -z "${INSPECT_OUT:-}" ] || echo "$INSPECT_OUT" ;; esac''',
     # the process list the heartbeat reads (deftfolk_health.py); empty unless a test sets PS_OUT
     "ps": r'''[ -z "${PS_OUT:-}" ] || printf '%s\n' "$PS_OUT"''',
@@ -254,6 +255,18 @@ class Upgrade(unittest.TestCase):
         self.assertIn("/fail", self.log.read_text(), "the reason goes to the existing alert path")
         self.assertIn("--data-raw a deftfolk configure has been running", self.log.read_text())
 
+    def test_heartbeat_reports_an_exited_container(self):  # live 2026-12-25: searxng exited and stayed down unnoticed
+        self.release("v1")
+        self.upgrade_ok("v1")
+        listing = "deftfolk-infra Exited 0\ndeftfolk-searxng Exited 137\ndeftfolk-worker Running 0"
+        r = self.cli("heartbeat", PODPS_OUT=listing, HEARTBEAT_URL="https://hc.example/ping/x")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unhealthy: searxng has exited (code 137)", r.stderr)
+        self.assertNotIn("infra", r.stderr, "the pod's infra container is not a service")
+        self.assertIn("--data-raw searxng has exited (code 137)", self.log.read_text())
+        r = self.cli("heartbeat", PODPS_OUT="deftfolk-searxng Running 0\ndeftfolk-events Running 0")
+        self.assertEqual(r.returncode, 0, r.stderr)
+
     def test_delegation_does_not_recurse(self):
         self.release("v1")
         self.upgrade_ok("v1")
@@ -283,6 +296,13 @@ class Health(unittest.TestCase):  # deftfolk_health.py: the heartbeat's restart 
         self.assertEqual(reason, "", "a recreated container starts over")
         _, reason = self.h.restarts({"worker": [["x", "c", 1], [0, "c", "1"], "junk"]}, "worker", "c", 900, 10)
         self.assertEqual(reason, "", "a malformed state file is ignored")
+
+    def test_exited_containers(self):
+        lines = ["deftfolk-infra exited 0", "deftfolk-searxng exited 1", "deftfolk-hermes exited 0",
+                 "deftfolk-worker running 0", "deftfolk-events dead x", "other-searxng exited 1", "garbage"]
+        self.assertEqual(self.h.exited("deftfolk", lines, ("hermes",)),
+                         ["events has exited (code ?)", "searxng has exited (code 1)"])
+        self.assertEqual(self.h.exited("deftfolk", lines[:3]), ["hermes has exited (code 0)", "searxng has exited (code 1)"])
 
     def test_long_upgrades_and_configures(self):
         lines = ["46:00 /bin/bash /r/deploy/bin/deftfolk upgrade v2", "01-02:03:04 python3 /r/deploy/bin/deftfolk_configure.py hermes",

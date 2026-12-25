@@ -465,7 +465,10 @@ cmd_heartbeat() {  # off-machine health check: ping only when the stack is healt
   curl -sf -o /dev/null "http://127.0.0.1:$MM_HOST_PORT/api/v4/system/ping" || { ok=0; reasons="$reasons${reasons:+; }Mattermost does not answer"; }
   # Live 2026-12-25: a worker crash loop (5,000+ restarts) and a 9-hour configure went unnoticed. Restarts over a limit
   # in a window, and an upgrade or configure running too long, are ill health with a fixed reason (deftfolk_health.py).
-  if ! r="$(python3 "$REPO/deploy/bin/deftfolk_health.py" "$POD" "$DEFTFOLK_DIR/run/restarts.json")"; then
+  # Any other container of the pod that has exited (live: searxng stayed down unnoticed) is ill health too, except the
+  # ones stopped on purpose (the stop switch, a sandboxed Hermes).
+  local down=""; if stopped; then down="hermes worker"; fi; if hermes_sandboxed; then down="$down hermes"; fi
+  if ! r="$(python3 "$REPO/deploy/bin/deftfolk_health.py" "$POD" "$DEFTFOLK_DIR/run/restarts.json" "$down")"; then
     ok=0; reasons="$reasons${reasons:+; }$(printf '%s\n' "$r" | paste -sd ';' - | sed 's/;/; /g')"
   fi
   if [ "$ok" = 1 ]; then
