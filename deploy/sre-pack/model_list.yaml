@@ -1,0 +1,10 @@
+# The model HolmesGPT uses. The name comes from model.env (SRE_MODEL, from the local config/models.json, never git:
+# D-109); the endpoint and key from model.env too. LiteLLM does not know self-hosted names, so limits are explicit.
+sre:
+  model: "openai/{{ env.SRE_MODEL }}"
+  api_base: "{{ env.OPENAI_API_BASE }}"
+  api_key: "{{ env.OPENAI_API_KEY }}"
+  temperature: 0
+  max_tokens: 16384
+  custom_args:
+    max_context_size: 131072

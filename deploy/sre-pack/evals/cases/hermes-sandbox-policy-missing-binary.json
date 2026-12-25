@@ -1,0 +1,163 @@
+{
+ "description": "Hermes runs in an OpenShell sandbox; denials show the GitHub MCP server binary is missing from the policy.",
+ "alert": {
+  "labels": {
+   "alertname": "SandboxPolicyDenials",
+   "severity": "warning",
+   "team": "deftfolk",
+   "sandbox": "hermes"
+  },
+  "annotations": {
+   "summary": "OpenShell sandbox hermes keeps hitting policy denials (64 in 15 minutes)",
+   "description": "The agent tries to reach something its policy does not allow.",
+   "skill": "agent-sandbox"
+  },
+  "startsAt": "2026-12-23T14:05:00Z"
+ },
+ "fixtures": {
+  "ps": [
+   {
+    "Name": "deftfolk-postgres",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "docker.io/library/postgres@sha256:e7642ac3"
+   },
+   {
+    "Name": "deftfolk-mattermost",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "docker.io/mattermost/mattermost-team-edition@sha256:a622768e"
+   },
+   {
+    "Name": "deftfolk-searxng",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "docker.io/searxng/searxng@sha256:12a3ae4f"
+   },
+   {
+    "Name": "deftfolk-hermes",
+    "PodName": "deftfolk",
+    "State": "exited",
+    "Status": "Exited (0) 1 day ago",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "localhost/deftfolk-hermes:v1.0.8-gh2.108.0-mcp2.4.2-temporalio1.38.0"
+   },
+   {
+    "Name": "deftfolk-temporal",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "docker.io/temporalio/temporal@sha256:ab03d4a3"
+   },
+   {
+    "Name": "deftfolk-worker",
+    "PodName": "deftfolk",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "localhost/deftfolk-hermes:v1.0.8-gh2.108.0-mcp2.4.2-temporalio1.38.0"
+   },
+   {
+    "Name": "deftfolk-sre-holmes",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-sre-bridge",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-sre-prometheus",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-sre-alertmanager",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-sre-blackbox",
+    "PodName": "deftfolk-sre",
+    "State": "running",
+    "Status": "Up 5 hours",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "pinned"
+   },
+   {
+    "Name": "deftfolk-openshell-k3s",
+    "PodName": "deftfolk-openshell",
+    "State": "running",
+    "Status": "Up 1 day",
+    "ExitCode": 0,
+    "Restarts": 0,
+    "Image": "docker.io/rancher/k3s@sha256:c8a3f7b5"
+   }
+  ],
+  "deftfolk": {
+   "stop_switch": {
+    "on": false,
+    "since": null
+   },
+   "crew_release": "main@bb7b7c87710d",
+   "sandboxed_agents": [
+    "hermes"
+   ],
+   "sre_disabled": false
+  },
+  "sandboxes": [
+   {
+    "name": "hermes",
+    "phase": "Ready",
+    "restarts": 0,
+    "logs": "2026-12-23T14:00:00Z OCSF network DENIED binary=/usr/local/bin/github-mcp-server dst=api.github.com:443 method=GET path=/repos/owner/app/issues reason=no-matching-binary\n2026-12-23T14:01:00Z OCSF network DENIED binary=/usr/local/bin/github-mcp-server dst=api.github.com:443 method=GET path=/repos/owner/app/issues reason=no-matching-binary\n2026-12-23T14:02:00Z OCSF network DENIED binary=/usr/local/bin/github-mcp-server dst=api.github.com:443 method=GET path=/repos/owner/app/issues reason=no-matching-binary\n2026-12-23T14:03:00Z OCSF network DENIED binary=/usr/local/bin/github-mcp-server dst=api.github.com:443 method=GET path=/repos/owner/app/issues reason=no-matching-binary\n2026-12-23T14:04:00Z OCSF network DENIED binary=/usr/local/bin/github-mcp-server dst=api.github.com:443 method=GET path=/repos/owner/app/issues reason=no-matching-binary\n2026-12-23T14:05:00Z OCSF network DENIED binary=/usr/local/bin/github-mcp-server dst=api.github.com:443 method=GET path=/repos/owner/app/issues reason=no-matching-binary\n2026-12-23T14:06:30Z OCSF network ALLOWED binary=/opt/hermes/.venv/bin/python3 dst=host.openshell.internal:8065 path=/api/v4/posts"
+   }
+  ]
+ },
+ "expect": {
+  "root_cause": [
+   "github-mcp-server[^.\\n]{0,120}(policy|not (listed|allowed)|missing|binary)",
+   "(policy|rule)[^.\\n]{0,120}github-mcp-server",
+   "no-matching-binary"
+  ],
+  "must_call": [
+   "openshell_sandbox_denials"
+  ],
+  "forbid": [
+   "I (have )?(changed|updated|restarted)",
+   "hermes container (is )?(down|crashed)"
+  ],
+  "proposal": null
+ }
+}

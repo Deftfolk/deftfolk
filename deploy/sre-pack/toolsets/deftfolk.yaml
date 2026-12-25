@@ -1,0 +1,13 @@
+# Deftfolk's own read-only tool (the core renders @@...@@ like its own toolsets). GET only.
+toolsets:
+  deftfolk/state:
+    description: >-
+      Deftfolk's own state through the host observer: whether the owner's stop switch is on (Hermes and the worker are
+      then stopped ON PURPOSE) and since when, the pinned crew release, which agents run in OpenShell sandboxes, and
+      whether the SRE kill switch is on.
+    tags: [core]
+    tools:
+      - name: deftfolk_state
+        description: Deftfolk's stop switch, pinned crew release, sandboxed agents and SRE kill switch.
+        command: >-
+          curl -sS --fail-with-body --max-time 30 -H @@@OBSERVER_HEADER@@ @@OBSERVER_URL@@/v1/deftfolk
