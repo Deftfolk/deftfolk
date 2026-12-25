@@ -195,7 +195,7 @@ Not everything runs on your Mac. Engineering runs on GitHub-hosted runners. Mode
 | Component | Responsible for | Not responsible for |
 |---|---|---|
 | GitHub | The record (issues, PRs, reviews, runs) and authority (who may approve, push, merge) | Coordination state |
-| Temporal (dev server, SQLite) | Deterministic dispatch, retries, caps, timers, reminders, supervision. Per-issue delivery state across restarts | Being the audit record (history is kept 30 days) |
+| Temporal (server on PostgreSQL, D-164) | Deterministic dispatch, retries, caps, timers, reminders, supervision. Per-issue delivery state across restarts | Being the audit record (history is kept 30 days) |
 | Hermes Agent v1.0.8 | Personas, Mattermost bots, the work board (persona work items), cron jobs, persona memory | Authority, or isolation between personas |
 | gh-aw | Sandboxed Engineer, Reviewer and Release runs, safe outputs, per-run credit caps, model fallback | Deciding what runs |
 | Mattermost Team Edition | Conversation, decisions inbox, activity feed | Approvals |

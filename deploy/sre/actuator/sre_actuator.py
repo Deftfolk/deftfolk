@@ -405,7 +405,8 @@ class Actuator:
     def crew_work(self) -> list[str]:
         out = []
         try:
-            proc = self.io.run(["podman", "exec", "deftfolk-temporal", "temporal", "workflow", "list", "--query",
+            # D-164: the CLI lives in the schema job's container; the server image has none
+            proc = self.io.run(["podman", "exec", "deftfolk-temporal-admin", "temporal", "workflow", "list", "--query",
                                 'ExecutionStatus="Running"', "--namespace", "default", "--address", "127.0.0.1:7233",
                                 "--limit", "100", "-o", "json"], timeout=30)
             rows = _json_rows(proc.stdout) if proc.returncode == 0 else None
