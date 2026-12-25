@@ -421,7 +421,7 @@ class Gate(unittest.TestCase):
         return subprocess.run([sys.executable, str(path)], capture_output=True, text=True, env=env, timeout=60)
 
     def test_pre_run_gate_output(self):
-        scripts = ("feedback_state", "upstream_facts")
+        scripts = ("feedback_state",)  # D-167: upstream_facts.py (the weekly scout) is gone
         for script in scripts:
             with self.subTest(script=script):
                 out = self.gate(script)

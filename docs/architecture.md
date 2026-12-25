@@ -68,7 +68,7 @@ The owner contributes to public projects they do not control. Deftfolk reads tho
 
 | Step | Where | Who acts | Authority |
 |---|---|---|---|
-| Assess a project, shortlist issues | `hq/upstreams/`, #decisions | Product (`assess-upstream`, `scout-issues`) | read-only upstream; profile merged by the owner (D-131) |
+| Assess a project the owner names | the request thread | Open-source Maintainer (`df-prepare-upstream`) | read-only upstream, any public project, no approval list (D-167) |
 | Spec an upstream issue | the crew's fork `Deftfolk/<repo>` | Product (`write-spec`, "From an upstream issue") | spec issue in the fork; the owner adds `agent:ready` |
 | Build and review | the fork's `deftfolk/base` (its default branch; `main` mirrors upstream) | Engineer, Reviewer | unchanged D-108 and D-118 gates; the Reviewer runs the profile's test command |
 | Explain | the fork pull request | Product (`explain-change`) | a comment by the PM App in the fork |

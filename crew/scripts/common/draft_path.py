@@ -20,9 +20,6 @@ OUTBOX = {"pm": ("Draft: ", "hq/product", "product"),
           "researcher": ("Research: ", "hq/research", "researcher"),
           "marketing": ("Marketing: ", "hq/marketing", "marketing")}
 MARKETING_KINDS = ("positioning", "launch", "announce")
-# Upstream contribution mode (D-131): Product's `Upstream: owner/repo` card becomes that project's contribution profile.
-UPSTREAM_PREFIX = "Upstream: "
-UPSTREAM_DIR = "hq/upstreams"
 # Design discovery (D-139): Product's `Design: <title>` card becomes a design document the owner accepts by merging. A
 # result starting `Continued:` means the work went on elsewhere (a spec card, or a design card waiting for research):
 # there is nothing to propose and nothing to report. It can only withhold a draft, never choose a path.
@@ -67,8 +64,8 @@ def upstream_repo(text):
     return name
 
 
-def upstream_path(repo, folder=UPSTREAM_DIR):
-    """<folder>/<owner>-<repo>.md (hq/upstreams by default) for a valid `owner/repo`, else ""."""
+def upstream_path(repo, folder):
+    """<folder>/<owner>-<repo>.md for a valid `owner/repo`, else ""."""
     name = slug(repo.replace("/", "-")) if upstream_repo(repo) else ""
     return f"{folder}/{name}.md" if name else ""
 
@@ -78,12 +75,9 @@ def route(assignee, title, result):
     if assignee not in OUTBOX or not isinstance(title, str):
         return None
     prefix, folder, persona = OUTBOX[assignee]
-    upstream = assignee == "pm" and title.startswith(UPSTREAM_PREFIX)
     design = assignee == "pm" and title.startswith(DESIGN_PREFIX)
     practices = assignee == "pm" and title.startswith(PRACTICES_PREFIX)
-    if upstream:
-        prefix = UPSTREAM_PREFIX
-    elif practices:
+    if practices:
         prefix = PRACTICES_PREFIX
     elif design:
         prefix, folder = DESIGN_PREFIX, DESIGN_DIR
@@ -96,10 +90,8 @@ def route(assignee, title, result):
     words = name.split()
     if assignee == "marketing" and words and words[0].lower().strip(",.;:!") == "positioning":
         name = "positioning"  # one positioning document; launch and announce keep their name or tag
-    if upstream:
-        path = upstream_path(name)  # strict: an exact owner/repo or nothing, never a free-form slug
-    elif practices:
-        path = upstream_path(name, PRACTICES_DIR)  # the same strict owner/repo rule
+    if practices:
+        path = upstream_path(name, PRACTICES_DIR)  # strict: an exact owner/repo or nothing, never a free-form slug
     elif assignee == "pm" and name == GOALS:
         path = GOALS
     elif assignee == "marketing" and (name.split() or [""])[0].lower() not in MARKETING_KINDS:

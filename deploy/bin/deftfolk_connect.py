@@ -13,7 +13,7 @@ Fork mode (D-132): the fork's `main` stays a pure mirror of upstream `main`. The
 (upstream main plus the crew overlay), which becomes the fork's default branch, because `workflow_dispatch` only runs
 workflows on the default branch and Engineer pull requests target the default branch. No release workflow, outbox or
 HQ issue in a fork, and no required `test` check: the Engineer and Reviewer run the project's test command from the
-approved spec, which Product takes from the contribution profile.
+approved spec, which Product takes from the project's own contributing rules (D-167).
 """
 import base64
 import json
@@ -40,7 +40,7 @@ WORKFLOW_APPS = {"engineer": "ENGINEER", "reviewer": "REVIEWER", "release-growth
 FORK_WORKFLOWS = ("engineer", "reviewer")  # D-132: releases and the draft outbox belong upstream and to the HQ repository
 BASE_BRANCH = "deftfolk/base"
 UPSTREAMS = DIR / "config/upstreams.json"
-FORK_DEFAULTS = {"base": BASE_BRANCH, "accepted_label": "state:accepted", "forbidden_paths": [".github/"],
+FORK_DEFAULTS = {"base": BASE_BRANCH, "forbidden_paths": [".github/"],  # D-167: no project's acceptance label by default
                  "commit_types": ["feat", "fix", "docs", "test", "refactor", "perf", "build", "ci", "chore"]}
 REFRESH_BEFORE = timedelta(days=10)  # recompile when a workflow's stop-after is this close (gh-aw stop-after: +720h)
 
@@ -327,7 +327,7 @@ def preflight(slug, rep, connected, upstream=None):
     rep.add(bool(actions.get("enabled")), "GitHub Actions enabled")
     branch = repo["default_branch"]
     if upstream:  # main mirrors upstream and never gets crew files; build and test rules come from the profile
-        rep.add(None, "build and test instructions", "from the contribution profile's test command (approved specs carry it)")
+        rep.add(None, "build and test instructions", "from the project's own test command (approved specs carry it)")
     else:
         rep.add(gh_api(f"repos/{slug}/contents/AGENTS.md?ref={branch}", check=False) is not None,
                 "AGENTS.md with build and test instructions", "the Engineer follows it")

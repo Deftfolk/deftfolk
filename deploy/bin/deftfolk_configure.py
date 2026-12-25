@@ -27,6 +27,7 @@ LOW_TRUST_TOOLSETS = {
 }
 LOW_TRUST_DEFAULT = {"skills", "todo"}
 READ_ONLY_REPO_TOOLS = {"get_file_contents", "get_latest_release", "get_release_by_tag", "list_releases"}
+READ_ONLY_ISSUE_TOOLS = {"issue_read", "list_issues", "search_issues", "pull_request_read", "list_pull_requests"}  # D-167
 # D-145: page extraction for the profile that reads the web. The owner picks the backend in config.env
 # (WEB_EXTRACT_BACKEND, and FIRECRAWL_API_URL for a self-hosted Firecrawl); a key, if the backend needs one, stays in
 # secrets/web.env and only the selected backend's key reaches that one profile. Empty means none: web_extract fails,
@@ -102,8 +103,10 @@ def check_low_trust(pack):
             problems.append(f"{name} holds GitHub token mode {token!r}")
         if "mcp-github" in toolsets and token != "read-only":
             problems.append(f"{name} holds mcp-github without the read-only token")
-        if tools - READ_ONLY_REPO_TOOLS:
-            problems.append(f"{name} holds GitHub tools {', '.join(sorted(tools - READ_ONLY_REPO_TOOLS))}")
+        # D-167: issue and pull request reads only for a specification persona whose skill needs them
+        readable = READ_ONLY_REPO_TOOLS | (READ_ONLY_ISSUE_TOOLS if spec.get("spec_persona") else set())
+        if tools - readable:
+            problems.append(f"{name} holds GitHub tools {', '.join(sorted(tools - readable))}")
         if tools and "mcp-github" not in toolsets:
             problems.append(f"{name} lists GitHub tools without the read-only GitHub server")
     if problems:
@@ -494,7 +497,8 @@ def github_server(spec, readonly):
                                   "GITHUB_TOOLSETS": "actions,issues,pull_requests,repos"}}
     if spec.get("github_token") == "read-only" and readonly:
         return {**server, "args": ["stdio", "--read-only"],
-                "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}", "GITHUB_TOOLSETS": "repos"}}
+                "env": {"GITHUB_PERSONAL_ACCESS_TOKEN": "${GH_TOKEN}",
+                        "GITHUB_TOOLSETS": "repos,issues,pull_requests" if READ_ONLY_ISSUE_TOOLS & set(spec["github_tools"]) else "repos"}}
     return None
 
 
