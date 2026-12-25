@@ -242,7 +242,9 @@ def profile_settings(name, spec, ctx):
         # Answers only: tool-by-tool progress and mid-turn narration stay out of the channels (D-114).
         out.append(("display.platforms.mattermost.tool_progress", "off"))
         out.append(("display.platforms.mattermost.interim_assistant_messages", "false"))
-        lines.update(mattermost_env(mm[f"MM_TOKEN_{var}"], mm["MM_OWNER_ID"], home_channel(name, spec, mm), peer_chat()))
+        channel = home_channel(name, spec, mm)
+        peer = peer_chat()
+        lines.update(mattermost_env(mm[f"MM_TOKEN_{var}"], mm["MM_OWNER_ID"], channel, peer))
         # D-155: the loop guard always on; with teammate conversation, one challenge-response round
         out.append(("gateway.bot_loop_guard", json.dumps(LOOP_GUARD)))
     # D-155: Hermes Bot Mode's private agent-to-agent channel (message_agent in Desktop/Webapp "Bot Chat") off, so
