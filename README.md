@@ -54,7 +54,7 @@ Later that day the same request, asked as a change, became spec #62 in that thre
 
 **Your touchpoints are three: ask, approve the spec, merge.** Measured live:
 
-- About 37 minutes from request to merge for a small change, with no owner actions beyond those three.
+- For one small, single-file change in Deftfolk's sandbox repository, about 37 minutes from request to merge, with no owner actions beyond those three. That is one data point, not a promise: time depends on the size of the change, how many questions the spec needs, how long CI and review take, whether a fix round is needed, and how soon you approve and merge. Larger features, changes across several files or repositories, and anything routed to design first take longer. `deftfolk outcomes` reports the real medians and spread for your own repositories.
 - In an unattended trial, 14 of 14 merged pull requests needed no edits from the owner, and merge conflicts were recovered automatically by replacement runs.
 
 These are early measurements on Deftfolk's own repositories, not on outside users' projects. A morning brief lists what is ready, what needs a decision and what failed. Everything else goes to the muted `#activity` feed.
