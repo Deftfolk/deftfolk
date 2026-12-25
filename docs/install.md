@@ -406,6 +406,18 @@ sed -e "s|REPO/|$PWD/|g" -e "s|<string>HOME|<string>$HOME|g" -e "s|$HOME/.deftfo
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.deftfolk.spend.plist
 ```
 
+**Optional: react to GitHub at once (D-161).** Without this the crew notices your label, your merge or its own pull request at its next 5-minute poll. With it, GitHub's webhooks wake the waiting workflow within seconds; the poll stays as the safety net. It uses `gh webhook forward`, which relays each connected repository's webhooks over an outbound connection with your own `gh` login (no inbound port), creating a temporary webhook while it runs. GitHub supports it for testing and development only, and one forwarder per repository at a time; if it disconnects, the poll covers. Set `DEFTFOLK_GITHUB_EVENTS=1` in `config.env`, then:
+
+```console
+gh extension install cli/gh-webhook
+deploy/bin/deftfolk up
+deploy/bin/deftfolk events plan
+sed -e "s|REPO/|$PWD/|g" -e "s|<string>HOME|<string>$HOME|g" -e "s|$HOME/.deftfolk|${DEFTFOLK_DIR:-$HOME/.deftfolk}|g" deploy/launchd/dev.deftfolk.events.plist > ~/Library/LaunchAgents/dev.deftfolk.events.plist
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.deftfolk.events.plist
+```
+
+The webhook secret is generated once in `secrets/github-events.env` (owner-only); `events plan` prints the commands without it. To turn it off, set `DEFTFOLK_GITHUB_EVENTS=0`, run `deploy/bin/deftfolk up` and `launchctl bootout gui/$(id -u)/dev.deftfolk.events`.
+
 ## 9. Stop, resume and verify
 
 The stop switch turns the crew off without touching your data. `deploy/bin/deftfolk stop` stops Hermes and the Temporal worker, disables the crew's agent workflows in every connected repository and cancels the queued runs; runs already going end within their own timeout. Mattermost stays up, so you can keep reading the office while the crew is off:

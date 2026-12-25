@@ -33,8 +33,10 @@ D140 = "d140-office-isolation"  # drafts beside the office, sections guarded and
 D147 = "d147-dependency-ordering"  # the spec's Depends on and Touches hold work; holds noted on the tracking card
 D151 = "d151-situation-on-the-card"  # every change of a delivery's situation noted on its tracking card
 D154 = "d154-cases"  # the office follows `Case:` parents through a pinned journey graph (cases.py)
+D161 = "d161-github-event-pokes"  # a poke (crew/process/events.py) settles, then reads; the office can be poked too
 NOTES_A_DAY = 48  # D-151: situation notes a delivery writes on its card per UTC day, at most
 DAY = 288  # polls of 5 minutes: each long-lived run continues as new about once a day
+SETTLE = timedelta(seconds=15)  # D-161: a poked workflow waits this long, so a burst of GitHub events is one read
 DRAFT_POLL = timedelta(seconds=30)  # D-133: how often the draft outbox looks at its propose-draft run
 DRAFT_WAIT = 40  # polls (20 minutes) for one propose-draft run to finish; the job itself times out after 5
 
@@ -48,6 +50,19 @@ NUDGE = dict(ACT, schedule_to_close_timeout=timedelta(minutes=10))  # a reminder
 # D-140: the office's own posts give up after two minutes and are tried again next poll, so chat being down or the stop
 # switch never holds back the sections after them (a new approval waits at most one poll).
 OFFICE_ACT = dict(ACT, schedule_to_close_timeout=timedelta(minutes=2))
+
+
+async def wait_for_poke(run, poll: timedelta = POLL):
+    """The next poll, or sooner when poked (D-161). A poke only wakes the wait: the facts and the owner's approval are
+    read again exactly as after the timer, so a forged or duplicate poke can cause one extra read, never an action.
+    From D-161 on, a poked run waits SETTLE before it reads; pokes in the meantime are the same look (coalesced)."""
+    try:
+        await workflow.wait_condition(lambda: run.poked, timeout=poll)
+    except asyncio.TimeoutError:
+        pass
+    if run.poked and workflow.patched(D161):
+        await workflow.sleep(SETTLE)
+    run.poked = False
 
 
 async def say(name: str, args: list, options: dict = ACT) -> bool:
@@ -189,11 +204,7 @@ class DeliveryWorkflow:
                     await self.unremind()  # the owner acted: the decision is no longer asked
             if card and workflow.patched(D151):
                 await self.note_situation(state, card)
-            try:  # the next poll, or sooner when poked
-                await workflow.wait_condition(lambda: self.poked, timeout=POLL)
-            except asyncio.TimeoutError:
-                pass
-            self.poked = False
+            await wait_for_poke(self)
         workflow.continue_as_new(args=[repo, issue, owner, {**state, "reminder": self.reminder}])
 
     async def note_hold(self, state, card, why):
@@ -594,7 +605,13 @@ class OfficeWorkflow:
 
     def __init__(self):
         self.isolated = False
+        self.poked = False  # D-161: a GitHub event (issues, pull requests) asks for a look now
         self.drafting = {}  # card id: the handle of its running DraftWorkflow, started by this run (D-140)
+
+    @workflow.signal
+    def poke(self):
+        """D-161: look now. Carries nothing; the sections read GitHub and the board as on every poll."""
+        self.poked = True
 
     @workflow.run
     async def run(self, repos: list, owner: str, memory: dict | None = None) -> None:
@@ -617,7 +634,10 @@ class OfficeWorkflow:
                         await section(repos, owner, memory)
                     except (ActivityError, ChildWorkflowError):
                         pass  # the delivery workflows report GitHub outages; this section tries again next poll
-            await workflow.sleep(POLL)
+            if workflow.patched(D161):
+                await wait_for_poke(self)
+            else:
+                await workflow.sleep(POLL)
             polls += 1
             # Continue as new after 200 polls, once no draft this run started is still going (its outcome is read
             # from its handle); a draft that outlives 100 more polls is looked at again by the next run.

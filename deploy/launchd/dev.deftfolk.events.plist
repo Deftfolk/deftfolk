@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- D-161: runs `deftfolk events forward`: relays the connected repositories' GitHub webhooks to the pod's event bridge
+     over outbound connections (gh webhook forward, the owner's gh login), so workflows look as soon as something changes.
+     Only with DEFTFOLK_GITHUB_EVENTS=1 in config.env (otherwise it exits at once) and `gh extension install cli/gh-webhook`.
+     Development use, per GitHub; when it is down, the 5-minute poll covers. Install: replace REPO and HOME (and
+     DEFTFOLK_DIR if the instance is elsewhere), copy to ~/Library/LaunchAgents, then
+     `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.deftfolk.events.plist`. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key><string>dev.deftfolk.events</string>
+  <key>ProgramArguments</key>
+  <array><string>REPO/deploy/bin/deftfolk</string><string>events</string><string>forward</string></array>
+  <key>EnvironmentVariables</key>
+  <dict><key>PATH</key><string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string><key>HOME</key><string>HOME</string><key>DEFTFOLK_DIR</key><string>HOME/.deftfolk</string></dict>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+  <key>ThrottleInterval</key><integer>60</integer>
+  <key>StandardErrorPath</key><string>/tmp/deftfolk-events.log</string>
+  <key>StandardOutPath</key><string>/tmp/deftfolk-events.log</string>
+</dict>
+</plist>

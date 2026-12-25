@@ -4,7 +4,7 @@
 
 Runs one office scenario on the time-skipping server with that release's `crew/process` (a delivery waiting for the
 owner's merge, a spec announced, a request ledger and a proposed draft) and saves each workflow's history, mid-flight.
-From D-147 on it also records `ordering-delivery.json`: a spec with `## Touches` beside another issue's open pull request
+From D-160 on it also records `poked/<delivery id>.json` (D-161: a delivery poked while it waits). From D-147 on it also records `ordering-delivery.json`: a spec with `## Touches` beside another issue's open pull request
 on the same file (code from D-147 on holds it and notes the hold on its tracking card). Run it with the previous release before changing workflow code; `make check` then replays every history under
 tests/histories/ against the new code (the D-129 set at the top, later releases in their own folders, e.g. d132/).
 """
@@ -60,5 +60,25 @@ class Record(tp.Process):
         (OUT / "ordering-delivery.json").write_text(re.sub(r'"identity": "[^"]*"', '"identity": "recorder"', history.to_json()))
 
 
+    async def test_record_poke(self):
+        """D-161: a delivery poked (its `poke` signal, which every release since D-124 has) while it waits: twice with
+        nothing new, then after its pull request opened. Code from D-161 on settles after a poke, behind its gate."""
+        await self.deliver()
+        await self.polls(until=lambda: self.world.dispatches)
+        handle = self.env.client.get_workflow_handle(delivery.delivery_id(tp.REPO, tp.N))
+        for _ in range(2):
+            await handle.signal("poke")
+            await self.polls(1)
+        self.world.finish_runs()
+        self.world.open_pr()
+        await handle.signal("poke")
+        await self.polls(until=lambda: self.chat.posts)
+        await self.polls(2)
+        (OUT / "poked").mkdir(parents=True, exist_ok=True)  # named by its workflow id, which replay needs
+        history = await handle.fetch_history()
+        (OUT / "poked" / f"{handle.id}.json").write_text(re.sub(r'"identity": "[^"]*"', '"identity": "recorder"', history.to_json()))
+
+
 if __name__ == "__main__":
-    unittest.main(argv=[sys.argv[0], "Record.test_record", "Record.test_record_ordering"])
+    # D-161: the poked delivery is recorded from D-160 on (tests/histories/d160/ and later)
+    unittest.main(argv=[sys.argv[0], "Record.test_record", "Record.test_record_ordering", "Record.test_record_poke"])

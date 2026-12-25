@@ -1799,7 +1799,8 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         # declares Touches beside an overlapping open pull request)
         # and D-147 (histories/d147/, the release before D-151's situation notes, with a held delivery)
         # and D-151 (histories/d151c/, the release before D-154's cases)
-        self.assertEqual(len(files), 31, "office, delivery, request and draft histories, seven releases")
+        # and D-160 (histories/d160/, the release before D-161's event pokes, plus a delivery poked while it waits)
+        self.assertEqual(len(files), 37, "office, delivery, request and draft histories, eight releases")
         for f in files:
             await replayer.replay_workflow(WorkflowHistory.from_json(f.stem, f.read_text()))
 
@@ -1816,6 +1817,20 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         await Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner).replay_workflow(history)
         real = workflow.patched
         with mock.patch.object(workflow, "patched", lambda patch_id: True if patch_id == delivery.D154 else real(patch_id)):
+            with self.assertRaises(workflow.NondeterminismError):
+                await Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner).replay_workflow(history)
+
+    async def test_the_d161_change_needs_its_gate(self):  # a delivery the previous release poked, settled ungated
+        from temporalio import workflow
+        from temporalio.client import WorkflowHistory
+        from temporalio.worker import Replayer
+        f = ROOT / "tests/histories/d160/poked/delivery-Org.app-7.json"
+        self.assertEqual(f.read_text().count("EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED"), 3, "the history holds the pokes")
+        history = WorkflowHistory.from_json(f.stem, f.read_text())
+        runner = SandboxedWorkflowRunner(restrictions=SandboxRestrictions.default.with_passthrough_modules("draft_path", "rules", "posts", "cases"))
+        await Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner).replay_workflow(history)
+        real = workflow.patched
+        with mock.patch.object(workflow, "patched", lambda patch_id: True if patch_id == delivery.D161 else real(patch_id)):
             with self.assertRaises(workflow.NondeterminismError):
                 await Replayer(workflows=delivery.WORKFLOWS, workflow_runner=runner).replay_workflow(history)
 
