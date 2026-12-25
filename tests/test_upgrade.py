@@ -22,7 +22,10 @@ rel=""; for a in "$@"; do case "$a" in CHECK_RELEASE=*) rel="${a#CHECK_RELEASE=}
 [ -n "$rel" ] || exit 2
 if [ -e "$rel/crew/FAILS_TESTS" ]; then echo "FAIL: test_x"; echo "leaked ''' + TOKEN + r''' in a traceback"; exit 1; fi''',
     "podman": r'''echo "podman $*" >> "$LOG"
-case "$1 $2" in "kube play") cat > "$LOG.pod" ;; "pod ps") echo Running ;; "ps --filter") echo deftfolk-x ;; esac''',
+case "$1 $2" in "kube play") cat > "$LOG.pod" ;; "pod ps") echo Running ;; "ps --filter") echo deftfolk-x ;;
+  "inspect --format") [ -z "${INSPECT_OUT:-}" ] || echo "$INSPECT_OUT" ;; esac''',
+    # the process list the heartbeat reads (deftfolk_health.py); empty unless a test sets PS_OUT
+    "ps": r'''[ -z "${PS_OUT:-}" ] || printf '%s\n' "$PS_OUT"''',
     "curl": r'''echo "curl $*" >> "$LOG"''',
     "openssl": "echo 00",
     # intercept only the configure and connect steps; every other python3 call is the real interpreter
@@ -226,6 +229,31 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn("healthy", r.stdout)
 
+    def test_heartbeat_reports_a_crash_loop_and_a_long_configure(self):  # live 2026-12-25: 9 hours unnoticed
+        self.release("v1")
+        self.upgrade_ok("v1")
+        state = self.home / "run/restarts.json"
+        r = self.cli("heartbeat", INSPECT_OUT="cid1 4")
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertTrue(state.exists(), "the first sample is recorded")
+        r = self.cli("heartbeat", INSPECT_OUT="cid1 5000")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("unhealthy: worker restarted 4996 times", r.stderr)
+        self.assertIn("hermes restarted 4996 times", r.stderr)
+        self.assertNotIn("curl -fsS -m 10 -o /dev/null http", self.log.read_text(), "no healthy ping")
+        r = self.cli("heartbeat", INSPECT_OUT="cid2 0", HEARTBEAT_URL="https://hc.example/ping/x")
+        self.assertEqual(r.returncode, 0, "a recreated container starts over: " + r.stderr)
+        state.unlink()
+        r = self.cli("heartbeat", HEARTBEAT_URL="https://hc.example/ping/x",
+                     PS_OUT=f"09:12:44 /bin/bash {self.home}/releases/v0/deploy/bin/deftfolk configure GH_TOKEN={TOKEN}\n"
+                            "   02:00 /bin/bash /x/deploy/bin/deftfolk upgrade v2\n 1:00:00 python3 deftfolk heartbeat")
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("a deftfolk configure has been running for 552 minutes (bound 45)", r.stderr)
+        self.assertNotIn("upgrade has been running", r.stderr, "two minutes is within the bound")
+        self.assertNotIn(TOKEN, r.stderr + self.log.read_text(), "never a command line")
+        self.assertIn("/fail", self.log.read_text(), "the reason goes to the existing alert path")
+        self.assertIn("--data-raw a deftfolk configure has been running", self.log.read_text())
+
     def test_delegation_does_not_recurse(self):
         self.release("v1")
         self.upgrade_ok("v1")
@@ -233,6 +261,37 @@ class Upgrade(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertIn(f"{ROOT}/deploy/bin/deftfolk_configure.py", self.log.read_text(),
                       "an already delegated call runs where it is")
+
+
+class Health(unittest.TestCase):  # deftfolk_health.py: the heartbeat's restart and long-run checks
+    def setUp(self):
+        sys.path.insert(0, str(ROOT / "deploy/bin"))
+        self.addCleanup(sys.path.remove, str(ROOT / "deploy/bin"))
+        import deftfolk_health
+        self.h = deftfolk_health
+
+    def test_restarts_count_within_the_window_for_one_container(self):
+        state, reason = self.h.restarts({}, "worker", "c", 10, 0)
+        self.assertEqual(reason, "")
+        state, reason = self.h.restarts(state, "worker", "c", 15, 600)
+        self.assertEqual(reason, "", "five in the window is the limit, not over it")
+        state, reason = self.h.restarts(state, "worker", "c", 16, 1200)
+        self.assertEqual(reason, "worker restarted 6 times in the last 20 minutes (limit 5 in 60)")
+        state, reason = self.h.restarts(state, "worker", "c", 16, 1200 + 3601)
+        self.assertEqual(reason, "", "old samples leave the window")
+        _, reason = self.h.restarts(state, "worker", "other", 9000, 5000)
+        self.assertEqual(reason, "", "a recreated container starts over")
+        _, reason = self.h.restarts({"worker": [["x", "c", 1], [0, "c", "1"], "junk"]}, "worker", "c", 900, 10)
+        self.assertEqual(reason, "", "a malformed state file is ignored")
+
+    def test_long_upgrades_and_configures(self):
+        lines = ["46:00 /bin/bash /r/deploy/bin/deftfolk upgrade v2", "01-02:03:04 python3 /r/deploy/bin/deftfolk_configure.py hermes",
+                 "44:59 /bin/bash /r/deploy/bin/deftfolk configure", "9-00:00:00 /bin/bash deftfolk heartbeat",
+                 "2-00:00:00 vim notes-about-deftfolk-configure.txt", "garbage", "xx:yy deftfolk upgrade"]
+        self.assertEqual(self.h.long_runs(lines), ["a deftfolk configure has been running for 1563 minutes (bound 45)",
+                                                   "a deftfolk upgrade has been running for 46 minutes (bound 45)"])
+        self.assertEqual(self.h.etime_seconds("05"), None)
+        self.assertEqual(self.h.etime_seconds("1-00:00:01"), 86401)
 
 
 class ReleaseCheck(unittest.TestCase):  # audit 3: trusted tests on the candidate's crew/ and deploy/ only

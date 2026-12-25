@@ -347,6 +347,10 @@ SEPARATOR = re.compile(r"^:?-{3,}:?$")
 CRITERION_CELL = re.compile(r"^#?(\d{1,3})$")
 TEST_REF = re.compile(r"^[\w./@+-]{1,200}::[\w .\[\]():/=+#-]{1,200}$")  # file::test name
 UNTESTABLE = re.compile(r"(?i)^not testable:[ \t]*(\S.{9,})$")  # a stated reason of at least ten characters
+MAX_EVIDENCE_REFS = 10  # test references in one row, separated by commas
+# One short parenthetical note after the references, e.g. "(suite: `python -m unittest ...` -> 42 tests, OK)". The
+# note is dropped before the references are checked and is never quoted anywhere; it has no nested parentheses.
+EVIDENCE_NOTE = re.compile(r"^(.*?\S)[ \t]+\(([^()]{1,200})\)$")
 
 
 def visible_lines(text):
@@ -400,6 +404,20 @@ def plain(cell):
     return cell.strip().strip("*_`").strip()
 
 
+def test_refs(cell):
+    """Does an evidence cell name one or more tests? One to MAX_EVIDENCE_REFS `file::test name` references separated
+    by commas (each may be in code marks), optionally followed by one short parenthetical note, which is ignored. The
+    references alone are tried first, so a test name that itself ends in parentheses still counts."""
+    def refs_ok(text):
+        refs = [plain(r) for r in text.split(",")]
+        return 0 < len(refs) <= MAX_EVIDENCE_REFS and all(TEST_REF.match(r) for r in refs)
+    cell = cell.strip()
+    if refs_ok(plain(cell)):
+        return True
+    note = EVIDENCE_NOTE.match(cell)
+    return bool(note) and refs_ok(plain(note.group(1)))
+
+
 def evidence_check(spec, body):
     """D-148: does the pull request body carry one evidence row for each numbered criterion of the approved spec?
     Returns (status, reason): `ok`, `n/a` (the spec has no numbered criteria) or `insufficient` with a reason made of
@@ -441,8 +459,7 @@ def evidence_check(spec, body):
             problems.append(f"criterion {n} has more than one evidence row")
             continue
         evidence, result = plain(row[1]), plain(row[2]).lower()
-        refs = [plain(r) for r in evidence.split(",")]
-        seen[n] = (bool(UNTESTABLE.match(evidence)) or all(TEST_REF.match(r) for r in refs), result in EVIDENCE_RESULTS)
+        seen[n] = (bool(UNTESTABLE.match(evidence)) or test_refs(row[1]), result in EVIDENCE_RESULTS)
     missing = [n for n in wanted if n not in seen]
     unknown = sorted(n for n in seen if n not in wanted)
     if missing:

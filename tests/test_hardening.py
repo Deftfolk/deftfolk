@@ -575,6 +575,34 @@ class EvidenceContract(unittest.TestCase):
         several = evidence_body(ROWS_16 + ["| **4** | `a/b_test.go::TestX`, `c.test.ts::adds two` | **fail** |"])
         self.assertEqual(ds.evidence_check(SPEC_16, several), ("ok", ""))
 
+    def test_sandbox_64_several_tests_and_a_note_count_as_evidence(self):
+        # The live sandbox PR #64 (2026-12-25) was held back with "criterion 5 names no test": its row named three
+        # tests separated by commas, then a parenthetical note on the suite run, whose comma split it wrongly.
+        spec = "## Acceptance criteria\n" + "".join(f"{n}. c{n}\n" for n in range(1, 7))
+        rows = [f"| {n} | `tests/test_greet.py::t{n}` | pass |" for n in range(1, 5)] + [
+            "| 5 | `tests/test_greet.py::test_greet_rejects_empty_name, tests/test_greet.py::test_greet_interpolates_whitespace_only_name_unchanged, "
+            "tests/test_greet.py::test_greet_rejects_none_name` (suite: `python -m unittest discover -s tests -t .` \u2192 42 tests, OK) | pass |",
+            "| 6 | Not testable: README prose; verified by reading the diff \u2014 the `greet(name)` entry now ends with \"; rejects an empty name\", "
+            "same wording pattern as `farewell` and `shout` | not run |"]
+        self.assertEqual(ds.evidence_check(spec, evidence_body(rows)), ("ok", ""))
+        # Each reference may carry its own code marks; a test name ending in parentheses still counts without a note.
+        for cell in ("`a.py::t1`, `b.py::t2` (both run under pytest)", "a.py::test_x[case(1)]", "`a.py::t` (ran locally)"):
+            with self.subTest(cell):
+                self.assertEqual(ds.evidence_check(SPEC_16, evidence_body(ROWS_16 + [f"| 4 | {cell} | pass |"])), ("ok", ""))
+        # Still strict: the note needs at least one real test before it, only one note, no nesting, bounded counts.
+        bad = ("(suite: all tests pass)", "covered (see tests)", "`a.py::t` (one) (two)", "`a.py::t` (a (nested) note)",
+               "a.py::t, see the suite (ok)", "`a.py::t` (" + "n" * 201 + ")", ", ".join(f"a.py::t{i}" for i in range(11)),
+               "a.py::t, (note)")
+        for cell in bad:
+            with self.subTest(cell):
+                self.assertEqual(ds.evidence_check(SPEC_16, evidence_body(ROWS_16 + [f"| 4 | {cell} | pass |"])),
+                                 ("insufficient", "criterion 4 names no test and gives no reason it cannot be tested"))
+        # The note is never quoted: a hostile note behind a real test changes nothing the owner sees.
+        for payload in PAYLOADS:
+            note = re.sub(r"[^\w @$:{}.\"'!*`\[\]/=-]", " ", payload)[:150]
+            status, reason = ds.evidence_check(SPEC_16, evidence_body(ROWS_16 + [f"| 4 | `a.py::t` ({note}) | maybe |"]))
+            self.assertEqual((status, reason), ("insufficient", "criterion 4 has no result (pass, fail or not run)"))
+
     def test_the_check_only_holds_a_review_back(self):
         # Changes requested and no approved spec come first; the check never upgrades or hides them.
         f, steps = evidence_steps(evidence_world(SANDBOX_16, "Criterion 4 unmet.", "CHANGES_REQUESTED"))

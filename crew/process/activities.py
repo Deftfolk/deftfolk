@@ -663,15 +663,50 @@ class HermesBoard:
                                      "--initial-status", "blocked", "--json", "--body", body))
         return str(out.get("id") or out.get("task", {}).get("id"))
 
+    SPEC_THREAD_CARDS = 30  # newest finished Spec or Design cards with a `Thread:` line read per lookup
+
     def spec_thread(self, issue_url):
-        """D-158: the `Thread:` root of the newest finished Spec or Design card whose result links `issue_url`, or ""."""
-        for t in sorted(json.loads(self.hermes("list", "--json")), key=lambda t: t.get("created_at") or 0, reverse=True):
-            if str(t.get("title", "")).startswith(("Spec:", "Design:")) and t.get("status") in ("done", "archived") \
-                    and issue_url in tb.ISSUE.findall(f"{t.get('result') or ''} {t.get('summary') or ''}"):
+        """D-158: the `Thread:` root of the newest finished Spec or Design card that links `issue_url`, or "".
+
+        A persona completes a card with `kanban_complete` and a summary plus `{"issues": [...]}` metadata, which leaves
+        the card's `result` empty, and `list` carries neither the summary nor the run metadata (live 2026-12-25: none
+        of the nine finished Spec cards had a result, so no issue ever bound). So only cards whose body has a
+        `Thread:` line are read, newest first and bounded, with `show`: the result, the latest summary, and each run's
+        summary and `issues` metadata."""
+        cards = sorted((t for t in json.loads(self.hermes("list", "--json"))
+                        if str(t.get("title", "")).startswith(("Spec:", "Design:")) and t.get("status") in ("done", "archived")),
+                       key=lambda t: t.get("created_at") or 0, reverse=True)
+        for t in cards:
+            if issue_url in tb.ISSUE.findall(f"{t.get('result') or ''} {t.get('summary') or ''}"):
                 root = tb.root_of(self.task(str(t["id"]))["body"])
                 if root:
                     return root
+        threaded = [t for t in cards if "body" not in t or tb.root_of(t.get("body") or "")][:self.SPEC_THREAD_CARDS]
+        for t in threaded:
+            try:
+                shown = json.loads(self.hermes("show", str(t["id"]), "--json"))
+            except (RuntimeError, ValueError):
+                continue  # gone or unreadable since the list: no binding from it now, looked up again next time
+            task = shown.get("task", shown)
+            if issue_url in self.card_issues(shown):
+                root = tb.root_of(task.get("body") or "")
+                if root:
+                    return root
         return ""
+
+    @staticmethod
+    def card_issues(shown):
+        """The issue links a finished card names (D-158): in its result, its latest summary, and each run's summary and
+        `issues` metadata, as `show --json` returns them."""
+        task = shown.get("task", shown)
+        texts = [str(task.get("result") or ""), str(task.get("summary") or ""), str(shown.get("latest_summary") or "")]
+        for run in shown.get("runs") or []:
+            if isinstance(run, dict):
+                texts.append(str(run.get("summary") or ""))
+                issues = (run.get("metadata") or {}).get("issues") if isinstance(run.get("metadata"), dict) else None
+                if isinstance(issues, list):
+                    texts += [str(i) for i in issues[:20]]
+        return tb.ISSUE.findall(" ".join(texts))
 
     def task(self, card):
         """One card's title, status, body and result (D-154)."""
