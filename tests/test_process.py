@@ -2167,15 +2167,15 @@ class Platform(unittest.TestCase):
     pod = (ROOT / "deploy/kube/deftfolk.yaml").read_text()
     cli = (ROOT / "deploy/bin/deftfolk").read_text()
 
-    def test_temporal_is_the_pinned_open_source_dev_server_on_loopback(self):
-        self.assertIn("image: docker.io/temporalio/temporal@sha256:ab03d4a30532dab7c630599232e4c85b860e8bc874e0d3cb839855d7c373ac00", self.pod)
+    def test_temporal_is_the_pinned_open_source_server_on_loopback(self):  # D-164 (the dev server before, D-124)
+        self.assertIn("image: docker.io/temporalio/server@sha256:2626fe0b9d50c6db7337f079442c9ac2ea2b141306d16ba4ed1645e73b8e2139", self.pod)
         # gRPC stays on the pod's loopback. The UI listens on the pod interface because Podman forwards a host port to
         # the pod address, not its loopback; the host side is still published on 127.0.0.1 only (checked below).
         temporal = self.pod.split("    - name: temporal\n")[1].split("    - name: ")[0]
-        for flag in ('"--ip", "127.0.0.1"', '"--headless"', '"--db-filename", "/data/temporal.db"'):
-            self.assertIn(flag, temporal)
+        self.assertIn("--config-file /etc/temporal/config/temporal.yaml", temporal)
+        self.assertIn("bindOnIP: 127.0.0.1, httpPort: 7243", self.pod, "the frontend's gRPC and HTTP on loopback")
         self.assertNotIn("hostPort", temporal, "the server publishes nothing; gRPC and HTTP stay on the pod's loopback")
-        self.assertIn("claimName: deftfolk-temporal-data", self.pod)
+        self.assertIn("name: deftfolk-temporal-db", self.pod)
         for port in re.findall(r"hostPort: [^\n]*", self.pod):
             self.assertIn("hostIP: 127.0.0.1", port, "every published port stays on the Mac's loopback")
 
@@ -2321,10 +2321,12 @@ class Platform(unittest.TestCase):
         up = self.cli.split("cmd_up()")[1].split("\ncmd_down()")[0]
         self.assertIn('podman stop "$POD-hermes" "$POD-worker"', up)
 
-    def test_backup_includes_the_temporal_database(self):
+    def test_backup_includes_the_temporal_database(self):  # D-164: both PostgreSQL databases; SQLite on older releases
         self.assertIn("deftfolk-temporal-data", self.cli.split("VOLUMES=")[1].split("\n")[0])
         backup = self.cli.split("cmd_backup()")[1].split("\ncmd_restore()")[0]
-        self.assertIn('podman pause "$POD-temporal"', backup)
+        self.assertIn('for db in temporal temporal_visibility', backup)
+        self.assertIn('pg_dump -U mmuser -d "$db" --clean --if-exists > "$stage/temporal-postgres/$db.sql"', backup)
+        self.assertIn('podman pause "$POD-temporal"', backup, "a release before D-164 is still backed up")
         self.assertIn('"$stage/temporal"', backup)
 
     def test_retired_delivery_job_is_removed_on_configure(self):  # prune_jobs removes jobs the pack no longer has

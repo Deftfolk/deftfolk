@@ -14,7 +14,7 @@
     action_id: ""
     verify_retries: 24
     verify_delay: 5
-    temporal: [podman, exec, deftfolk-temporal, temporal, workflow]
+    temporal: [podman, exec, deftfolk-temporal-admin, temporal, workflow]  # D-164: the CLI is in the schema job's container
     where:
       - --workflow-id
       - "{{ workflow_id }}"

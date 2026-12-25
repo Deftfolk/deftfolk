@@ -883,10 +883,10 @@ class Code(unittest.TestCase):
                 self.assertIn("rescue:", text, "every change has a verify-or-rollback block")
                 self.assertNotRegex(text, r"\b(volume|network|secret)\b.{0,10}\brm\b|podman, (rm|kill|volume)|\brm -|terminate|reset\b|--force")
                 for c in re.findall(r"\bdeftfolk-[a-z-]+", text):
-                    self.assertTrue(c in allowed | {"deftfolk-sre", "deftfolk-hermes", "deftfolk-temporal"} or c.startswith("deftfolk-sre"), c)
+                    self.assertTrue(c in allowed | {"deftfolk-sre", "deftfolk-hermes", "deftfolk-temporal-admin"} or c.startswith("deftfolk-sre"), c)
                 self.assertNotRegex(text, r"deftfolk-(postgres|mm-db|mm-data|hermes-data|temporal-data|sre-data|openshell)")
                 for exe in re.findall(r"podman, exec, (?:-u, \"10000\", -e, HERMES_HOME=/opt/data, )?([a-z-]+)", text):
-                    self.assertIn(exe, {"deftfolk-hermes", "deftfolk-temporal"})
+                    self.assertIn(exe, {"deftfolk-hermes", "deftfolk-temporal-admin"})  # D-164: the Temporal CLI's container
 
 
 # ── the remediation playbooks end to end against stubs: check, change, verify, rollback ─────────────────────────────────
@@ -932,7 +932,7 @@ if a[:1] == ["exec"]:
             if j["id"] == jid:
                 if verb not in fail: j["state"] = "paused" if verb == "pause" else "active"
         save(); sys.exit(0)
-    if box == "deftfolk-temporal" and cmd[:2] == ["temporal", "workflow"]:
+    if box == "deftfolk-temporal-admin" and cmd[:2] == ["temporal", "workflow"]:
         wid = cmd[cmd.index("--workflow-id") + 1]
         if wid not in st["workflows"]: sys.exit(1)
         if cmd[2] == "describe":
