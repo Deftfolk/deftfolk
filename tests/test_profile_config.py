@@ -28,9 +28,8 @@ def load_configure():
     return module
 
 
-def instance(directory):
+def instance(directory, pack):
     """The fake instance the fixture was captured from (tests/fixtures/profiles_before_d159.json says how)."""
-    pack = json.loads((ROOT / "crew/hermes/profiles.json").read_text())
     secrets = directory / "secrets"
     (secrets / "apps").mkdir(parents=True)
     (directory / "config").mkdir()
@@ -48,7 +47,7 @@ class Rendering(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.dir = Path(self.tmp.name)
-        instance(self.dir)
+        instance(self.dir, json.loads((ROOT / "crew/hermes/profiles.json").read_text()))
         self.c = load_configure()
         self.patches = [mock.patch.object(self.c, "DIR", self.dir), mock.patch.object(self.c, "SECRETS", self.dir / "secrets"),
                         mock.patch.object(self.c, "CREW", ROOT / "crew"), mock.patch.object(self.c, "owner_login", lambda: "owner"),
@@ -68,7 +67,15 @@ class Rendering(unittest.TestCase):
         """The fixture is what Hermes v1.0.8 held after the previous configure's `hermes config set` calls and .env
         writes on this fake instance, read from a throwaway container: the rendered files mean exactly the same."""
         before = json.loads(FIXTURE.read_text())
-        rendered = self.rendered()
+        with tempfile.TemporaryDirectory() as tmp:
+            crew, home = Path(tmp) / "crew", Path(tmp) / "home"
+            (crew / "hermes").mkdir(parents=True)
+            (crew / "hermes/profiles.json").write_text(json.dumps(before["pack"]))
+            home.mkdir()
+            instance(home, before["pack"])
+            with mock.patch.object(self.c, "CREW", crew), mock.patch.object(self.c, "DIR", home), \
+                    mock.patch.object(self.c, "SECRETS", home / "secrets"):
+                rendered = self.rendered()
         self.assertEqual(set(rendered), set(before["profiles"]))
         for name, (config, env) in rendered.items():
             with self.subTest(profile=name):
