@@ -33,9 +33,13 @@ load() {
   [ -f "$SECRETS/searxng.env" ] || { (umask 077; printf 'SEARXNG_SECRET=%s\n' "$(openssl rand -hex 32)" > "$SECRETS/searxng.env"); }
   # The Hermes dashboard's browser sign-in (D-130): user "owner", a generated password and a session-signing secret.
   grep -q '^HERMES_DASHBOARD_BASIC_AUTH_PASSWORD=' "$SECRETS/dashboard.env" 2>/dev/null || { (umask 077; printf 'HERMES_DASHBOARD_BASIC_AUTH_USERNAME=owner\nHERMES_DASHBOARD_BASIC_AUTH_PASSWORD=%s\nHERMES_DASHBOARD_BASIC_AUTH_SECRET=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 32)" > "$SECRETS/dashboard.env"); }
-  set -a; . "$CONFIG"; [ -f "$SECRETS/mattermost.env" ] && . "$SECRETS/mattermost.env"; . "$SECRETS/searxng.env"; . "$SECRETS/dashboard.env"; set +a
+  # D-161: the GitHub event bridge's webhook secret, one per install; used only when DEFTFOLK_GITHUB_EVENTS=1
+  grep -q '^DEFTFOLK_GITHUB_EVENTS_SECRET=' "$SECRETS/github-events.env" 2>/dev/null || { (umask 077; printf 'DEFTFOLK_GITHUB_EVENTS_SECRET=%s\n' "$(openssl rand -hex 32)" > "$SECRETS/github-events.env"); }
+  set -a; . "$CONFIG"; [ -f "$SECRETS/mattermost.env" ] && . "$SECRETS/mattermost.env"; . "$SECRETS/searxng.env"; . "$SECRETS/dashboard.env"; . "$SECRETS/github-events.env"; set +a
   : "${MM_HOST_PORT:=8065}" "${MM_SITE_URL:=http://127.0.0.1:$MM_HOST_PORT}" "${HERMES_IMAGE:?set HERMES_IMAGE in config.env}"
   : "${TEMPORAL_UI_PORT:=8233}" "${HERMES_DASHBOARD_HOST_PORT:=9119}"
+  : "${DEFTFOLK_GITHUB_EVENTS:=0}" "${DEFTFOLK_EVENTS_PORT:=8790}" "${CONNECTED_REPOS:=}"  # D-161: off by default
+  export DEFTFOLK_GITHUB_EVENTS DEFTFOLK_EVENTS_PORT CONNECTED_REPOS
   if [ -f "$DEFTFOLK_DIR/stopped" ]; then mkdir -p "$STOP_DIR"; mv "$DEFTFOLK_DIR/stopped" "$STOP_FILE"; fi  # the old marker
   APP_KEYS_DIR="$SECRETS/hermes-apps"; APP_IDS_DIR="$SECRETS/apps"; CREW_DIR="$(crew_dir)"
   export MM_HOST_PORT MM_SITE_URL HERMES_IMAGE APP_KEYS_DIR APP_IDS_DIR CREW_DIR TEMPORAL_UI_PORT STOP_DIR HERMES_DASHBOARD_HOST_PORT
@@ -404,6 +408,7 @@ cmd_heartbeat() {  # off-machine health check: ping only when the stack is healt
 # Before anything exists: no load, no pin. DEFTFOLK_DIR as the owner set it (empty when unset), so doctor can say
 # whether the instance directory is the default; it applies the same default.
 cmd_doctor() { DEFTFOLK_DIR="$DEFTFOLK_SET" python3 "$REPO/deploy/bin/deftfolk_doctor.py"; }
+cmd_events() { load; python3 "$REPO/deploy/bin/deftfolk_events.py" "${2:-}"; }  # D-161: forward | plan
 cmd_sre() { load; shift; python3 "$REPO/deploy/bin/deftfolk_sre.py" "$@"; }
 cmd_openshell() { load; shift; python3 "$REPO/deploy/bin/deftfolk_openshell.py" "$@"; }
 
@@ -441,6 +446,10 @@ usage: deftfolk <command>
                      propose reviewed fork work upstream as you, with your own gh login (D-132)
   refresh            re-apply the crew pack to every connected repository (weekly)
   check   OWNER/REPO readiness and conformance report for a repository (changes nothing)
+  events forward | plan
+                     D-161: relay the connected repositories' GitHub webhooks to the pod's event bridge with
+                     'gh webhook forward' (your gh login; development use, polling covers outages). Needs
+                     DEFTFOLK_GITHUB_EVENTS=1 in config.env; run by launchd (deploy/launchd/dev.deftfolk.events.plist)
   sre CMD            the SRE agent (docs/SRE.md; deployed by deploy/ansible, D-138): plan | up [--skip-eval] | down |
                      uninstall | test | status | ask "Q" | disable | enable | mattermost-setup | eval |
                      propose ACTION TARGET --reason "Q" | actions [status | reset ACTION TARGET | disable | enable]
@@ -459,7 +468,7 @@ case "${1:-help}" in
   configure) cmd_configure ;; mattermost-setup) cmd_mattermost_setup ;;
   stop) cmd_stop ;; resume) cmd_resume ;; spend) cmd_spend "${2:-}" ;; outcomes) cmd_outcomes "$@" ;; backup) cmd_backup ;; restore) cmd_restore ;; expose) cmd_expose ;; heartbeat) cmd_heartbeat ;;
   connect|plan|check) cmd_connect "$@" ;; refresh) cmd_refresh ;; upgrade) cmd_upgrade "${2:-}" ;;
-  sre) cmd_sre "$@" ;; openshell) cmd_openshell "$@" ;;
+  events) cmd_events "$@" ;; sre) cmd_sre "$@" ;; openshell) cmd_openshell "$@" ;;
   contribute) shift; DEFTFOLK_DIR="$DEFTFOLK_DIR" python3 "$REPO/deploy/bin/deftfolk_contribute.py" "$@" ;;
   *) cmd_help ;;
 esac

@@ -25,6 +25,13 @@ stringData:
   secret: ${HERMES_DASHBOARD_BASIC_AUTH_SECRET}
 ---
 apiVersion: v1
+kind: Secret
+metadata:
+  name: deftfolk-github-events
+stringData:
+  secret: ${DEFTFOLK_GITHUB_EVENTS_SECRET}
+---
+apiVersion: v1
 kind: Pod
 metadata:
   name: deftfolk
@@ -310,6 +317,27 @@ spec:
         # cannot raise its own caps. The meter itself is crew/scripts/common, inside the crew-scripts mount.
         - {name: deftfolk-config, mountPath: /run/deftfolk-config, readOnly: true}
         - {name: deftfolk-spend, mountPath: /run/deftfolk-spend, readOnly: true}
+    - name: events
+      # D-161: the GitHub event bridge (crew/process/events.py). Verifies each webhook's X-Hub-Signature-256 with the
+      # install's secret and pokes the affected workflows; a poke only says "look now", the workflows re-read GitHub and
+      # re-check the approval as on every poll. Off unless DEFTFOLK_GITHUB_EVENTS=1 (then it idles with no socket).
+      # Holds the Temporal address, the webhook secret and the repository list only: no App key, token or board.
+      # On the host's loopback only, for `deftfolk events forward` (gh webhook forward); a public endpoint is future work.
+      image: ${HERMES_IMAGE}
+      command: ["/opt/deftfolk-worker/bin/python", "/opt/deftfolk/process/events.py"]
+      env:
+        - {name: TEMPORAL_ADDRESS, value: "127.0.0.1:7233"}
+        - {name: DEFTFOLK_GITHUB_EVENTS, value: "${DEFTFOLK_GITHUB_EVENTS}"}
+        - {name: DEFTFOLK_REPOS, value: "${CONNECTED_REPOS}"}
+        - name: DEFTFOLK_GITHUB_EVENTS_SECRET
+          valueFrom: {secretKeyRef: {name: deftfolk-github-events, key: secret}}
+      securityContext: {runAsUser: 10000, runAsGroup: 10000}
+      ports:
+        - {containerPort: 8790, hostPort: ${DEFTFOLK_EVENTS_PORT}, hostIP: 127.0.0.1}
+      resources: {limits: {memory: 128Mi}}
+      volumeMounts:
+        - {name: process, mountPath: /opt/deftfolk/process, readOnly: true}
+        - {name: crew-scripts, mountPath: /opt/deftfolk/scripts, readOnly: true}
   volumes:
     # D-160: from the ConfigMap and Secret that `deftfolk up` appends (deploy/bin/deftfolk_configure.py render-kube).
     # 0444: Podman ignores fsGroup and the mounts are root-owned, so uid 10000 reads them by mode; in Kubernetes use
