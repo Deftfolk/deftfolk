@@ -257,7 +257,7 @@ class PMThreadResults(unittest.TestCase):
         Path(self.home.name, ".env").write_text(f"MATTERMOST_TOKEN=pm-token\nMATTERMOST_ALLOWED_USERS={OWNER}\n"
                                                f"MATTERMOST_HOME_CHANNEL={CREW_CH}\n")
         self.now = datetime(2026, 12, 24, 12, tzinfo=timezone.utc)
-        self.cards = {}
+        self.cards, self.shown = {}, {}
 
     def card(self, cid, title, body, result, assignee="pm"):
         self.cards[cid] = {"id": cid, "title": title, "assignee": assignee, "status": "done", "body": body,
@@ -268,7 +268,7 @@ class PMThreadResults(unittest.TestCase):
             if args[:3] == ["hermes", "kanban", "list"]:
                 out = [{k: v for k, v in c.items() if k != "body"} for c in self.cards.values()]
             else:
-                out = {"task": self.cards[args[3]]}
+                out = {"task": self.cards[args[3]], **self.shown.get(args[3], {})}
             return subprocess.CompletedProcess(args, 0, json.dumps(out), "")
         with mock.patch.dict(os.environ, {"HERMES_HOME": self.home.name}), mock.patch.object(subprocess, "run", fake):
             self.tr.main(now=self.now, chat=chat)
@@ -287,6 +287,26 @@ class PMThreadResults(unittest.TestCase):
         self.assertEqual([(r["root"], r["key"]) for r in chat.replies], [(ROOT_ID, "result-t1")])
         self.assertIn("agent:ready", chat.replies[0]["text"])
         self.assertNotRegex(chat.replies[0]["text"], r"@(channel|here|all)\b")
+
+    def test_a_card_completed_with_a_summary_posts_its_spec_and_nothing_empty(self):  # live 2026-12-25: "Done."
+        # `kanban_complete` with a summary and metadata leaves `result` null; the summary is `latest_summary` at the
+        # top of `show`, and the issues are in the run's metadata. The job read only `result`, and posted "Done.".
+        chat = FakePMChat()
+        self.run_job(chat)  # baseline
+        self.card("t1", "Spec: greet() rejects an empty name", card_body(), None)
+        self.shown["t1"] = {"latest_summary": "Specced greet() empty-name rejection, 5 testable criteria.",
+                            "runs": [{"summary": "x", "metadata": {"issues": [ISSUE_URL]}}]}
+        self.card("t2", "Spec: nothing came back", card_body(), None)
+        self.card("t3", "Marketing: nothing", card_body(), "")
+        self.run_job(chat)
+        self.assertEqual([r["key"] for r in chat.replies], ["result-t1"], "no bare Done. for an empty result")
+        self.assertIn(f"Spec ready for your approval: {ISSUE_URL}", chat.replies[0]["text"])
+        self.assertIn("5 testable criteria", chat.replies[0]["text"])
+        self.assertEqual(tb.result_post("Spec: x", ""), "")
+        self.assertEqual(tb.result_post("Other: x", ""), "")
+        self.assertTrue(tb.result_post("Design: x", "").startswith("Design written."))
+        self.run_job(chat)
+        self.assertEqual(len(chat.replies), 1, "an empty card is not retried into a post later")
 
     def test_a_profile_without_a_bot_posts_nothing(self):
         Path(self.home.name, ".env").write_text("GH_TOKEN=x\n")

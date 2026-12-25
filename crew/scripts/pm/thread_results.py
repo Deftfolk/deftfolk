@@ -88,6 +88,23 @@ def load(path):
         return set(), True
 
 
+def card_result(shown, card):
+    """What a finished card returned, as `show --json` gives it. `kanban_complete` with a summary and metadata leaves
+    the task's `result` empty: the summary is the top-level `latest_summary` (and each run's `summary`), and the
+    issues are the runs' `{"issues": [...]}` metadata, appended as links so a spec's issue is always named."""
+    task = shown.get("task", shown) if isinstance(shown, dict) else {}
+    text = task.get("result") or task.get("summary") or shown.get("latest_summary") or card.get("result") or ""
+    runs = [r for r in shown.get("runs") or [] if isinstance(r, dict)]
+    if not text:
+        text = next((r.get("summary") for r in reversed(runs) if r.get("summary")), "") or ""
+    issues = []
+    for r in runs:
+        meta = r.get("metadata") if isinstance(r.get("metadata"), dict) else {}
+        issues += [i for i in (meta.get("issues") or [])[:20] if isinstance(i, str) and tb.ISSUE.fullmatch(i)]
+    missing = [i for i in dict.fromkeys(issues) if i not in tb.ISSUE.findall(str(text))]
+    return str(text) + ("\n\n" + " ".join(missing) if missing else "")
+
+
 def main(now=None, chat=None):
     now = now or datetime.now(timezone.utc)
     env = profile_env()
@@ -117,8 +134,9 @@ def main(now=None, chat=None):
                 if root:
                     post = chat.call("GET", f"posts/{root}")
                     if not tb.check(post, [channel], owner, crew, chat.read):  # D-159: or the PM's own hand-off
-                        result = task.get("result") or task.get("summary") or card.get("result") or ""
-                        chat.post_once(channel, root, f"result-{card['id']}", tb.result_post(str(card["title"]), result))
+                        text = tb.result_post(str(card["title"]), card_result(shown, card))
+                        if text:  # nothing came back: no bare "Done." in the owner's thread (live 2026-12-25)
+                            chat.post_once(channel, root, f"result-{card['id']}", text)
             except urllib.error.HTTPError as e:
                 if e.code not in (403, 404):
                     continue  # tried again next run

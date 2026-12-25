@@ -1593,6 +1593,40 @@ class Board(unittest.TestCase):
         self.assertEqual(create[create.index("--initial-status") + 1], "blocked")
         self.assertEqual([c[0] for c in self.calls], ["list", "create"], "no block after the create: no ready window")
 
+    def test_a_spec_card_completed_with_a_summary_binds_its_issue(self):  # D-158, live 2026-12-25 (sandbox #62/#63)
+        # The real shapes: `list` has `result: null` and no summary; `show` has the summary at the top level and the
+        # issues in the run's metadata. The old lookup read only `list`, so no issue ever found its thread.
+        root, url = "r" * 26, f"https://github.com/{REPO}/issues/{N}"
+        spec = {"id": "t_spec", "title": "Spec: greet() rejects an empty name", "status": "done", "created_at": 10,
+                "result": None, "body": f"Owner's words: x\nRepository: {REPO}\n\nThread: {root}", "events": []}
+        shown = {"task": dict(spec), "latest_summary": f"Specced it as issue {url} (label triage:done).",
+                 "events": [], "comments": [], "runs": [{"id": 74, "status": "done", "summary": "Specced it.",
+                                                          "metadata": {"issues": [url]}}]}
+        nothread = {**spec, "id": "t_dm", "body": "Owner's words: y", "created_at": 20}
+
+        def cli(args, **kw):
+            self.calls.append(args[2:])
+            if args[2] == "list":
+                return done(args, json.dumps([spec, nothread]))
+            if args[2] == "show" and args[3] == "t_spec":
+                return done(args, json.dumps(shown))
+            raise AssertionError(f"unexpected {args}")
+        with mock.patch.object(subprocess, "run", cli):
+            self.assertEqual(self.board().spec_thread(url), root)
+            self.assertEqual(self.board().spec_thread(f"https://github.com/{REPO}/issues/{N}0"), "", "never a prefix match")
+            shown["runs"][0]["metadata"] = {}
+            self.assertEqual(self.board().spec_thread(url), root, "the summary alone binds")
+            shown["latest_summary"], shown["runs"][0]["metadata"] = "Specced it.", {"issues": [url]}
+            self.assertEqual(self.board().spec_thread(url), root, "the metadata alone binds")
+            shown["latest_summary"], shown["runs"] = f"Specced {url}0", []
+            self.assertEqual(self.board().spec_thread(url), "", "a different issue does not bind")
+        self.assertNotIn(["show", "t_dm", "--json"], self.calls, "a card without a Thread: line is never read")
+
+        def gone(args, **kw):  # a card deleted between the list and the show: no binding now, no failed activity
+            return done(args, json.dumps([spec])) if args[2] == "list" else done(args, "", 1, "no such task")
+        with mock.patch.object(subprocess, "run", gone):
+            self.assertEqual(self.board().spec_thread(url), "")
+
     def test_only_claimable_cards_are_parked_again(self):  # D-151: a triage or todo card is never re-blocked
         title = f"Deliver {REPO}#{N}"
         for status, want in (("ready", True), ("running", True), ("blocked", False), ("triage", False), ("todo", False)):
@@ -1799,7 +1833,8 @@ class Replay(unittest.IsolatedAsyncioTestCase):
         # declares Touches beside an overlapping open pull request)
         # and D-147 (histories/d147/, the release before D-151's situation notes, with a held delivery)
         # and D-151 (histories/d151c/, the release before D-154's cases)
-        self.assertEqual(len(files), 31, "office, delivery, request and draft histories, seven releases")
+        # and D-160 (histories/d160/, release 3b55625, before the live end-to-end fixes; activity internals only)
+        self.assertEqual(len(files), 36, "office, delivery, request and draft histories, eight releases")
         for f in files:
             await replayer.replay_workflow(WorkflowHistory.from_json(f.stem, f.read_text()))
 

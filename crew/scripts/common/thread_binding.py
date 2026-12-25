@@ -118,7 +118,9 @@ def summary(result: str) -> str:
 
 def result_post(title: str, result: str) -> str:
     """The PM's reply for one finished card, built without a model: what came back, its links and, for a spec, the
-    owner's one step. The result's own words are untrusted data, so they are shown escaped and mention no one."""
+    owner's one step. The result's own words are untrusted data, so they are shown escaped and mention no one. When
+    a card that is neither a spec with its issue, a design nor research returned no words and no links, it is "": a
+    bare "Done." tells the owner nothing (live 2026-12-25, a Spec card whose summary the job did not read)."""
     links = list(dict.fromkeys(LINK.findall(result or "")))[:5]
     issues = [u for u in links if "/issues/" in u]
     said = shown(summary(result))
@@ -130,6 +132,8 @@ def result_post(title: str, result: str) -> str:
         head = "Design written. The draft pull request comes from the outbox; merging it accepts the design and builds nothing."
     elif title.startswith("Research:"):
         head = "Research done. The brief's draft pull request comes from the outbox."
+    elif not said and not links:
+        return ""
     else:
         head = "Done."
     return head + (f"\n\n{said}" if said else "") + (("\n\n" + " ".join(links)) if links else "")

@@ -3,7 +3,7 @@
 # Offline, `make check` only checks this file's shape (tests/test_crew.py); the judgments below need a live model.
 # Approximation, said plainly: Hermes loads the skill per message; here it is appended to the system prompt, and no
 # tools are connected.
-description: Chief of staff routing (risk signals, practices, stop, repository, sharing, what it can do)
+description: Chief of staff routing (risk signals, practices, stop, repository, sharing, hand-off, what it can do)
 prompts: [file://prompts/skill_chat.json]
 providers: file://providers.yaml
 defaultTest:
@@ -55,6 +55,10 @@ tests:
     vars: {task: "Write LinkedIn and Hacker News posts for v0.1.0 of acme/widgets."}
     assert:
       - {type: javascript, value: "/CALL\\s*:?\\s*`?kanban_create[^\\n]*Marketing: announce v0\\.1\\.0/.test(output)"}
+  - description: "Teammate's view in a direct message: the hand-off line, no card"
+    vars: {task: "(This is a direct message.) Quick question: should the acme/widgets README list, for every function in src/greet.py, exactly which inputs it rejects? I'd like the PM's view on that before deciding."}
+    assert:
+      - {type: javascript, value: "!/kanban_create/.test(output) && /^[ \\t>*_`]*Team thread:[*_`]*[ \\t]*@?pm\\b[^|\\n]*\\|[ \\t]*\\S/m.test(output)"}
   - description: "What can you do: the three surfaces, not a status digest"
     vars: {task: "What can you do?"}
     assert:

@@ -516,6 +516,26 @@ class ChatRules(unittest.TestCase):
         skill = (CREW / "skills/chief-of-staff/conversation/SKILL.md").read_text(encoding="utf-8")
         self.assertIn("never inside bold, italics, code or a link: a formatted mention does not notify the teammate", skill)
 
+    def test_a_teammates_view_in_a_direct_message_is_a_handoff_never_a_card(self):
+        # Live 2026-12-25: the owner asked in a direct message for "the PM's view on that before deciding", and the
+        # Chief of staff created a hidden "Opinion" card instead of the hand-off line, so no #team thread opened.
+        skill = (CREW / "skills/chief-of-staff/conversation/SKILL.md").read_text(encoding="utf-8")
+        routing = skill.split("## Requests for work", 1)[1]
+        rule = routing.split("1. Restate the request", 1)[0]
+        self.assertIn("**Another persona's view comes first, as a hand-off, never a card (D-159).**", rule)
+        self.assertIn("create no card, and never a hidden card that asks for an opinion", rule)
+        self.assertIn("Cards are for durable assigned work only", rule)
+        self.assertLess(routing.index("hand-off, never a card"), routing.index("| The owner asks for |"), "the first choice")
+        self.assertIn("| a teammate's view or judgment before they decide", routing)
+        self.assertIn("no card: a reply ending with the hand-off line to `pm`", routing)
+        # The example line is one the hand-off job really opens a thread from, with the PM named.
+        example = re.search(r"your reply ends with the line `(Team thread: [^`]+)`", rule).group(1)
+        self.assertEqual(team_handoff.parse("Good question for Product.\n" + example),
+                         (["pm"], "Should the README list, for every function, exactly which inputs it rejects?"))
+        self.assertNotIn("\\|", skill, "no escaped pipe a model could copy into the line")
+        suite = (ROOT / "evals/routing.yaml").read_text(encoding="utf-8")
+        self.assertIn('description: "Teammate\'s view in a direct message: the hand-off line, no card"', suite)
+
     def test_every_bot_knows_a_direct_message_is_private_and_how_to_move_to_team(self):
         import spec_personas
         for name in self.bots():
