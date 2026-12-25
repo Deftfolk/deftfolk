@@ -1,4 +1,4 @@
-"""D-159: every profile's config.yaml and .env are rendered on the host and mounted read-only from a ConfigMap and a
+"""D-160: every profile's config.yaml and .env are rendered on the host and mounted read-only from a ConfigMap and a
 Secret, instead of hundreds of `hermes config set` calls into the running container."""
 import copy
 import importlib.util
@@ -15,21 +15,21 @@ from unittest import mock
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-FIXTURE = Path(__file__).resolve().parent / "fixtures/profiles_before_d159.json"
+FIXTURE = Path(__file__).resolve().parent / "fixtures/profiles_before_d160.json"
 ENVIRON = {"CONNECTED_REPOS": "o/r", "DEFTFOLK_PEER_CHAT": "1", "DEFTFOLK_TIMEZONE": "UTC", "DEFTFOLK_CASES": "",
            "WEB_EXTRACT_BACKEND": "", "FIRECRAWL_API_URL": ""}
 SECRET_VALUES = ("fake-model-key", "fake-ro-token", "tok-")
 
 
 def load_configure():
-    spec = importlib.util.spec_from_file_location("deftfolk_configure_d159", ROOT / "deploy/bin/deftfolk_configure.py")
+    spec = importlib.util.spec_from_file_location("deftfolk_configure_d160", ROOT / "deploy/bin/deftfolk_configure.py")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
 
 
 def instance(directory, pack):
-    """The fake instance the fixture was captured from (tests/fixtures/profiles_before_d159.json says how)."""
+    """The fake instance the fixture was captured from (tests/fixtures/profiles_before_d160.json says how)."""
     secrets = directory / "secrets"
     (secrets / "apps").mkdir(parents=True)
     (directory / "config").mkdir()
@@ -81,7 +81,20 @@ class Rendering(unittest.TestCase):
             with self.subTest(profile=name):
                 self.assertEqual(yaml.safe_load(config), before["profiles"][name]["config"])
                 lines = [line for line in env.splitlines() if line and not line.startswith("#")]
-                self.assertEqual(lines, before["profiles"][name]["env"], "the same lines in the same order")
+                self.assertEqual(lines, self.since_capture(before["profiles"][name]["env"], before["pack"]),
+                                 "the same lines in the same order")
+
+    def since_capture(self, env, pack):
+        """D-159 changed the job profiles' .env after the capture: the feed channel is #activity (none on this
+        instance), and the #team channel and the crew bots follow it."""
+        out = []
+        for line in env:
+            if line.startswith("DEFTFOLK_CREW_CHANNEL="):
+                out += ["DEFTFOLK_CREW_CHANNEL=", "DEFTFOLK_TEAM_CHANNEL=chancrew",
+                        "DEFTFOLK_CREW_BOTS=" + " ".join(n for n, p in pack["profiles"].items() if p.get("bot") is not False)]
+            else:
+                out.append(line)
+        return out
 
     def test_the_settings_configure_always_applied_are_there(self):
         for name, (config, env) in self.rendered().items():
@@ -230,8 +243,8 @@ class Pod(unittest.TestCase):
     def test_the_migration_moves_old_env_files_out_of_reach_and_keeps_state(self):
         cli = (ROOT / "deploy/bin/deftfolk").read_text()
         layout = cli.split("PROFILE_LAYOUT='")[1].split("'\n")[0]
-        self.assertIn("mv $f /data/pre-d159/$d.env", layout)
-        self.assertIn("chown 0:0 /data/pre-d159; chmod 700 /data/pre-d159", layout, "outside profiles/, which the image re-owns")
+        self.assertIn("mv $f /data/pre-d160/$d.env", layout)
+        self.assertIn("chown 0:0 /data/pre-d160; chmod 700 /data/pre-d160", layout, "outside profiles/, which the image re-owns")
         for kept in ("state.db", "memories", "sessions", "config.yaml", "board", "rm "):
             self.assertNotIn(kept, layout, "only .env moves; nothing is deleted")
 

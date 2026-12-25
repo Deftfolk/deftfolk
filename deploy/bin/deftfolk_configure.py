@@ -161,7 +161,7 @@ def home_channel(name, spec, mm):
     return channel
 
 
-# D-159: configure renders every profile's config.yaml and .env on the host, and the pod mounts them read-only from the
+# D-160: configure renders every profile's config.yaml and .env on the host, and the pod mounts them read-only from the
 # ConfigMap `deftfolk-profiles` and the Secret `deftfolk-profile-env` that `deftfolk up` appends to the pod YAML.
 # Neither the crew nor a stray `hermes config set` can change a setting at run time, and an upgrade applies the whole
 # pack with one restart instead of hundreds of `hermes config set` calls.
@@ -171,7 +171,7 @@ PROFILE_SECRET = "deftfolk-profile-env"
 # so loading the read-only file never needs a migration that would save it.
 HERMES_CONFIG_VERSION = 60
 HERMES_DEFAULT_PLUGINS = ["google", "hermes-mobile-app-connector", "qqbot", "weixin"]
-ENV_HEADER = ("# Per-profile secrets for this Hermes profile, rendered by `deftfolk configure` (D-159).\n"
+ENV_HEADER = ("# Per-profile secrets for this Hermes profile, rendered by `deftfolk configure` (D-160).\n"
               "# Mounted read-only: edit the crew pack or the instance's secrets/ and run `deftfolk configure`.\n")
 YAML_BOOL = {"y": True, "yes": True, "true": True, "on": True, "n": False, "no": False, "false": False, "off": False}
 
@@ -204,7 +204,7 @@ def set_path(doc, dotted, value):
 
 def profile_settings(name, spec, ctx):
     """(config key, value as configure passed it to `hermes config set`) in the order configure applied them before
-    D-159, and the profile's .env lines. Pure: reads only ctx."""
+    D-160, and the profile's .env lines. Pure: reads only ctx."""
     pack, models, mm, readonly = ctx["pack"], ctx["models"], ctx["mm"], ctx["readonly"]
     spec = fill(spec, models)
     out = []
@@ -357,9 +357,9 @@ def kube_objects(rendered):
     ConfigMap holds no secret value: tokens and keys live only in the Secret (tests/test_crew.py checks this)."""
     config = "".join(f"  {name}.config.yaml: {block(text, 4)}" for name, (text, _) in rendered.items())
     env = "".join(f"  {name}.env: {block(text, 4)}" for name, (_, text) in rendered.items())
-    return ("---\n# D-159: every profile's settings, rendered by `deftfolk configure` and mounted read-only.\n"
+    return ("---\n# D-160: every profile's settings, rendered by `deftfolk configure` and mounted read-only.\n"
             f"apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: {PROFILE_CONFIGMAP}\ndata:\n{config}"
-            "---\n# D-159: every profile's .env (tokens and keys), mounted read-only, one file per profile.\n"
+            "---\n# D-160: every profile's .env (tokens and keys), mounted read-only, one file per profile.\n"
             f"apiVersion: v1\nkind: Secret\nmetadata:\n  name: {PROFILE_SECRET}\ntype: Opaque\nstringData:\n{env}")
 
 

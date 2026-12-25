@@ -181,7 +181,7 @@ class Upgrade(unittest.TestCase):
         self.assertIn("# release v2", Path(f"{self.log}.pod").read_text())
         # M2: up, wait for Mattermost, mattermost-setup, configure, then refresh the connected repositories
         steps = [line.split()[0] for line in text.splitlines() if re.match(r"(podman kube|curl|configure|connect)", line)]
-        # D-159: up renders the profiles' ConfigMap and Secret before it plays the pod
+        # D-160: up renders the profiles' ConfigMap and Secret before it plays the pod
         self.assertEqual(steps, ["configure-render-kube", "podman", "curl", "configure-mattermost", "configure-hermes", "connect"])
         self.assertIn(f"configure-hermes {self.home}/releases/{self.pin()}/crew", text)
         self.assertIn(f"connect connect o/r {self.home}/releases/{self.pin()}/crew", text)

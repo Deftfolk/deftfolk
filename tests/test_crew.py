@@ -961,7 +961,7 @@ class TeammateConversation(unittest.TestCase):
         c = self.configure()
         self.assertEqual(c.LOOP_GUARD, {"enabled": True, "max_hops": 4, "bot_replies_expect_reply": True})
         source = (ROOT / "deploy/bin/deftfolk_configure.py").read_text()
-        self.assertIn('out.append(("gateway.bot_loop_guard", json.dumps(LOOP_GUARD)))', source)  # D-159: rendered
+        self.assertIn('out.append(("gateway.bot_loop_guard", json.dumps(LOOP_GUARD)))', source)  # D-160: rendered
         self.assertIn('out.append(("agent.bot_mode_protocol", json.dumps(False)))', source,
                       "no private Bot Mode channel beside Mattermost: one visible path per turn")
 

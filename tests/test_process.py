@@ -2170,7 +2170,7 @@ class Platform(unittest.TestCase):
         volumes = {}
         for v in re.finditer(r"\n    - name: ([\w-]+)\n      (hostPath: \{path: ([^,]+), type: (\w+)\}|persistentVolumeClaim: "
                              r"\{claimName: ([\w-]+)\}|secret: \{secretName: ([\w-]+)|configMap: \{name: ([\w-]+))",
-                             self.pod.split("\n  volumes:")[1]):  # D-159: the profiles' Secret and ConfigMap
+                             self.pod.split("\n  volumes:")[1]):  # D-160: the profiles' Secret and ConfigMap
             volumes[v[1]] = (("hostPath", v[3], v[4]) if v[3] else ("claim", v[5], None) if v[5] else
                              ("secret", v[6], None) if v[6] else ("configMap", v[7], None))
         return mounts, volumes

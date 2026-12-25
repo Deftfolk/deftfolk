@@ -1,5 +1,5 @@
 {
- "_comment": "D-159: what Hermes v1.0.8 held after the previous `configure` (origin/main d692d96, the `hermes config set` calls and .env writes) on a fake instance, read from a throwaway container: models.json from crew/models.example.json, fake App ids, tokens and keys, CONNECTED_REPOS=o/r, DEFTFOLK_PEER_CHAT=1, DEFTFOLK_TIMEZONE=UTC, owner 'owner'. `pack` is crew/hermes/profiles.json at that commit, so the comparison holds as the pack grows; tests/test_profile_config.py builds the same instance from it. No real value.",
+ "_comment": "D-160: what Hermes v1.0.8 held after the previous `configure` (origin/main d692d96, the `hermes config set` calls and .env writes) on a fake instance, read from a throwaway container: models.json from crew/models.example.json, fake App ids, tokens and keys, CONNECTED_REPOS=o/r, DEFTFOLK_PEER_CHAT=1, DEFTFOLK_TIMEZONE=UTC, owner 'owner'. `pack` is crew/hermes/profiles.json at that commit, so the comparison holds as the pack grows; tests/test_profile_config.py builds the same instance from it. No real value.",
  "pack": {
   "_comment": "Hermes profile settings applied with `hermes -p <profile> config set`. Validated in the Phase 2 spikes (#5, #6, #7). Values in {{...}} are filled at install time.",
   "image": "localhost/deftfolk-hermes:v1.0.8-gh2.108.0-mcp2.4.2",

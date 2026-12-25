@@ -85,7 +85,7 @@ cmd_up() {
   [ -f "$APP_KEYS_DIR/chief-of-staff.pem" ] || die "missing $APP_KEYS_DIR/chief-of-staff.pem: copy the Chief of staff and PM App keys there (step 4 of docs/install.md); 'deftfolk doctor' checks every credential"
   [ -f "$APP_IDS_DIR/chief-of-staff.json" ] || die "missing $APP_IDS_DIR/chief-of-staff.json: write the Chief of staff App's ids there (step 4 of docs/install.md); 'deftfolk doctor' checks every credential"
   need_crew
-  # D-159: the profiles' rendered settings and .env files ride in the pod YAML as a ConfigMap and a Secret, rendered
+  # D-160: the profiles' rendered settings and .env files ride in the pod YAML as a ConfigMap and a Secret, rendered
   # before anything stops, so a refused pack changes nothing. The file holds tokens: owner-only, removed on exit; its
   # digest tells 'configure' what is live.
   mkdir -p "$DEFTFOLK_DIR/run"; chmod 700 "$DEFTFOLK_DIR/run"
@@ -129,15 +129,15 @@ for f in kanban.db kanban; do [ -e $f ] || [ -L $f ] || ln -s board/$f $f; done'
 board_layout() {
   podman run --rm --security-opt label=level:s0:c117,c441 -v deftfolk-hermes-data:/data:Z "$ALPINE_IMAGE" sh -c "$BOARD_LAYOUT"
 }
-# D-159: a profile's config.yaml and .env are read-only mounts from now on. Run with Hermes and the worker stopped.
-# Idempotent. A .env still in the volume (an install from before D-159) moves to pre-d159/<profile>.env at the volume
+# D-160: a profile's config.yaml and .env are read-only mounts from now on. Run with Hermes and the worker stopped.
+# Idempotent. A .env still in the volume (an install from before D-160) moves to pre-d160/<profile>.env at the volume
 # root, a root-owned 0700 folder: the image's start hook re-owns everything under profiles/ to the runtime user on every
 # start, but not this folder, and the worker mounts only board/ and profiles/. So neither Hermes nor the worker reads the
 # old tokens. config.yaml stays in the volume under its mount, holding no secret. A rollback to a release from before
-# D-159 sees an empty .env and the old config.yaml again: its configure re-sets every key and rewrites .env.
-PROFILE_LAYOUT='set -e; cd /data/profiles 2>/dev/null || exit 0; mkdir -p /data/pre-d159; chown 0:0 /data/pre-d159; chmod 700 /data/pre-d159
+# D-160 sees an empty .env and the old config.yaml again: its configure re-sets every key and rewrites .env.
+PROFILE_LAYOUT='set -e; cd /data/profiles 2>/dev/null || exit 0; mkdir -p /data/pre-d160; chown 0:0 /data/pre-d160; chmod 700 /data/pre-d160
 for d in */; do d=${d%/}; f=$d/.env
-  if [ -s $f ] && [ ! -L $f ] && [ ! -e /data/pre-d159/$d.env ]; then mv $f /data/pre-d159/$d.env; chown 0:0 /data/pre-d159/$d.env; : > $f; fi
+  if [ -s $f ] && [ ! -L $f ] && [ ! -e /data/pre-d160/$d.env ]; then mv $f /data/pre-d160/$d.env; chown 0:0 /data/pre-d160/$d.env; : > $f; fi
 done'
 profile_layout() {
   podman run --rm --security-opt label=level:s0:c117,c441 -v deftfolk-hermes-data:/data:Z "$ALPINE_IMAGE" sh -c "$PROFILE_LAYOUT"
@@ -155,7 +155,7 @@ cmd_status() {  # exits 1 when the configuration does not load, after saying why
   podman exec "$POD-hermes" true 2>/dev/null && hx kanban list 2>/dev/null | tail -5 | sed 's/^/  /' || true
 }
 
-# D-159: render every profile's config.yaml and .env; when they differ from what 'up' last played, re-play the pod
+# D-160: render every profile's config.yaml and .env; when they differ from what 'up' last played, re-play the pod
 # (one restart); then new profiles, the root board settings and the scheduled jobs.
 cmd_configure() { load; need_crew; need_hermes_container configure; ! stopped || die "the stop switch is on; run 'deftfolk resume' first"; python3 "$REPO/deploy/bin/deftfolk_configure.py" hermes; }
 cmd_connect() {  # D-132: connect Org/fork --upstream owner/repo connects a contribution fork
@@ -333,7 +333,7 @@ cmd_restore() {  # AT-16: restore the latest snapshot; Hermes restarts with mess
   podman cp "$stage/stage/hermes.zip" "$POD-hermes":/tmp/restore.zip
   podman exec -u 0 "$POD-hermes" chown 10000:10000 /tmp/restore.zip
   # Personas and skills are read-only mounts from the crew pack (D-95), and each profile's config.yaml and .env are
-  # rendered by configure (D-159), so the import cannot and must not overwrite them. Accept an "incomplete" import
+  # rendered by configure (D-160), so the import cannot and must not overwrite them. Accept an "incomplete" import
   # only when those are the sole skipped files.
   local out skipped rc=0
   out="$(hx import /tmp/restore.zip --force --keep-host --messaging-off --routines-paused 2>&1)" || rc=$?

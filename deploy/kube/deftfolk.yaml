@@ -1,5 +1,5 @@
 # Deftfolk stack on the Mac (D-94): run with `deploy/bin/deftfolk up`, which fills the ${...} values and appends the
-# profiles' ConfigMap and Secret (D-159).
+# profiles' ConfigMap and Secret (D-160).
 # One pod: containers share localhost. Mattermost is published on 127.0.0.1 only (D-88, reach it via Tailscale serve).
 apiVersion: v1
 kind: Secret
@@ -175,7 +175,7 @@ spec:
         - {name: skills-privacy, mountPath: /opt/data/profiles/privacy/skills, readOnly: true}
         - {name: soul-devrel, mountPath: /opt/data/profiles/devrel/SOUL.md, readOnly: true}
         - {name: skills-devrel, mountPath: /opt/data/profiles/devrel/skills, readOnly: true}
-        # D-159: each profile's config.yaml and .env, rendered by `deftfolk configure`, as single read-only files from
+        # D-160: each profile's config.yaml and .env, rendered by `deftfolk configure`, as single read-only files from
         # the ConfigMap and Secret appended to this YAML: no setting changes at run time, not even by `hermes config set`.
         - {name: profile-config, mountPath: /opt/data/profiles/chief-of-staff/config.yaml, subPath: chief-of-staff.config.yaml, readOnly: true}
         - {name: profile-env, mountPath: /opt/data/profiles/chief-of-staff/.env, subPath: chief-of-staff.env, readOnly: true}
@@ -296,7 +296,7 @@ spec:
         - {name: hermes-data, mountPath: /opt/data/profiles, subPath: profiles, readOnly: true}
         # Only the Chief of staff's key and ids: the worker dispatches as that App and needs no other (D-135, D-150;
         # the Engineer and Release keys can write repository contents). Single files, never the secrets folders.
-        # D-159: the Chief of staff's rendered .env (the worker's settings), the same Secret file Hermes reads; no other
+        # D-160: the Chief of staff's rendered .env (the worker's settings), the same Secret file Hermes reads; no other
         # profile's .env.
         - {name: profile-env, mountPath: /opt/data/profiles/chief-of-staff/.env, subPath: chief-of-staff.env, readOnly: true}
         - {name: chief-key, mountPath: /run/deftfolk/chief-of-staff.pem, readOnly: true}
@@ -311,7 +311,7 @@ spec:
         - {name: deftfolk-config, mountPath: /run/deftfolk-config, readOnly: true}
         - {name: deftfolk-spend, mountPath: /run/deftfolk-spend, readOnly: true}
   volumes:
-    # D-159: from the ConfigMap and Secret that `deftfolk up` appends (deploy/bin/deftfolk_configure.py render-kube).
+    # D-160: from the ConfigMap and Secret that `deftfolk up` appends (deploy/bin/deftfolk_configure.py render-kube).
     # 0444: Podman ignores fsGroup and the mounts are root-owned, so uid 10000 reads them by mode; in Kubernetes use
     # fsGroup 10000 and 0440. Only the hermes container (all of it runs as uid 10000) sees every .env.
     - name: profile-config
