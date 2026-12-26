@@ -6,7 +6,7 @@
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 ![Status: alpha](https://img.shields.io/badge/status-alpha-orange.svg)
 
-Ask a question in Mattermost, commission a research brief, plan a launch or delegate a software change. The Chief of staff coordinates the work. You can read the discussion, challenge a recommendation and decide what ships.
+In team chat, you can ask a question, request a research brief, plan a launch or delegate a software change. The Chief of staff coordinates the work. You can read the discussion, challenge a recommendation and decide what ships.
 
 While you investigate a support report for one project, another is waiting on a design decision and a third needs release notes. Deftfolk keeps each request in its own thread, assigns work to named teammates and brings the decisions that need you into `#decisions`.
 
@@ -39,7 +39,7 @@ Deftfolk is useful when you repeatedly have to coordinate work between roles and
 
 | Question | How Deftfolk handles it |
 |---|---|
-| Who owns the next step? | The Chief of staff assigns a board card to a teammate. Questions and replies stay visible in Mattermost. |
+| Who owns the next step? | The Chief of staff assigns a board card to a teammate. You can follow questions and replies in the request thread. |
 | What if I leave for the weekend? | Temporal stores workflow progress in PostgreSQL, waits for decisions and retries eligible failures. The host must be running for work to advance. |
 | Who checks the implementation? | A separate GitHub App runs a different agent and model family to check the current commit against the approved criteria. The Reviewer can request changes but cannot approve or merge. |
 | What needs my attention? | The morning brief and `#decisions` bring together pending decisions, failed work and changes ready to review. |
@@ -85,7 +85,7 @@ A chat message cannot approve a software change. GitHub permissions, branch prot
 
 ## The team
 
-There are 31 named Mattermost bots. Each has a role, a set of tools and a persona file. Ask the Chief of staff to coordinate a request, or mention a specialist directly for a second opinion. The three GitHub roles below run separately from the chat team.
+You can reach 31 named AI teammates in chat. Each has a role, a set of tools and a persona file. Ask the Chief of staff to coordinate a request, or mention a specialist directly for a second opinion. The three GitHub roles below run separately from the chat team.
 
 | Group | Teammates | What they do |
 |---|---|---|
@@ -141,7 +141,7 @@ The [PostgreSQL guide](docs/temporal.md) covers backups, rollback and migration 
 ### Operating the team
 
 - **Recovery.** A supervisor can requeue work after transient persona failures. The Engineer and Reviewer have separate fallback models.
-- **Backups.** Nightly restic backups include Hermes, Mattermost and the Temporal databases. The PostgreSQL backup uses database dumps.
+- **Backups.** Nightly restic backups include Hermes, team chat and the Temporal databases. The PostgreSQL backup uses database dumps.
 - **Upgrades.** `deftfolk upgrade` runs the release's conformance tests before switching and can roll back on failure.
 - **Measurement.** `deftfolk outcomes` reports what happened to delegated work from GitHub: merges without owner edits, owner interventions, time to merge, recoveries and review results.
 - **Self-checks.** `deftfolk doctor` checks tools, configuration and credentials, and prints the fix for each problem. `deftfolk heartbeat` pings an off-machine URL while the stack is healthy.
@@ -152,7 +152,7 @@ The [PostgreSQL guide](docs/temporal.md) covers backups, rollback and migration 
 flowchart LR
     Owner((Owner))
     subgraph Mac["Your Mac: Podman pod"]
-        MM["Mattermost #team, #decisions, #activity"]
+        Chat["Team chat #team, #decisions, #activity"]
         H["Hermes gateway 31 persona bots + work board"]
         T["Temporal server + worker delivery, office, drafts, contributions, reminders"]
         S["SearXNG"]
@@ -162,12 +162,12 @@ flowchart LR
         W["gh-aw on GitHub-hosted runners Engineer, Reviewer, Release"]
     end
     EP["Your OpenAI-compatible model endpoint"]
-    Owner -->|asks, reads| MM
+    Owner -->|asks, reads| Chat
     Owner -->|"agent:ready, merge"| G
-    MM <--> H
+    Chat <--> H
     H --> S
     T <-->|cards| H
-    T -->|posts decisions| MM
+    T -->|posts decisions| Chat
     T -->|reads state, re-checks approval| G
     T -->|dispatches| W
     W -->|PRs and reviews via safe outputs| G
@@ -181,13 +181,13 @@ flowchart LR
 |---|---|
 | **GitHub** | The record (issues, pull requests, reviews, runs) and the authority (who may approve, push and merge) |
 | **Temporal** | The process: dispatch, retries, caps, timers, reminders and per-issue delivery state across restarts |
-| **Hermes Agent** | The personas, their Mattermost bots, the work board, scheduled jobs and persona memory |
+| **Hermes Agent** | The personas, their chat bots, the work board, scheduled jobs and persona memory |
 | **gh-aw** | Sandboxed Engineer, Reviewer and Release runs in fresh VMs, writing only through validated safe outputs |
-| **Mattermost** | Conversation and attention. A message never approves anything |
+| **Team chat** | Shared channels, request threads, direct messages and decision alerts |
 
 Engineering runs on GitHub-hosted runners, and model calls go to the endpoint you configure. The Mac runs chat, the personas, Temporal, search and backups.
 
-### Mattermost channels
+### Team chat channels
 
 | Channel | What it is for |
 |---|---|
@@ -203,7 +203,7 @@ You can also message any persona directly. More detail: [architecture](docs/arch
 
 | Agent | Harness | Runs on | Model (example) | Writes through |
 |---|---|---|---|---|
-| The 31 personas in Mattermost (Chief of staff, PM, Product engineer, advisors, case workers) | [Hermes Agent](https://github.com/NousResearch/hermes-agent), one gateway process hosting every profile | Your Mac, in the Podman pod | GLM | Mattermost replies and board cards; the Chief of staff and PM through their own GitHub Apps |
+| The 31 personas in team chat (Chief of staff, PM, Product engineer, advisors, case workers) | [Hermes Agent](https://github.com/NousResearch/hermes-agent), one gateway process hosting every profile | Your Mac, in the Podman pod | GLM | Chat replies and board cards; the Chief of staff and PM through their own GitHub Apps |
 | **Engineer**: implements an approved spec, fixes review findings, replaces a conflicting PR | `pi` coding agent in [GitHub Agentic Workflows](https://github.com/github/gh-aw) | A fresh, sandboxed GitHub-hosted runner per run | GLM, fallback Nemotron | Validated safe outputs under the Engineer's GitHub App: it opens a pull request, never merges |
 | **Reviewer**: checks every criterion against the exact head | `codex` (OpenAI Codex CLI) in GitHub Agentic Workflows | A separate GitHub-hosted runner | Qwen, fallback Gemma | A review comment or a change request under the Reviewer's App: it can never approve |
 | **Release & Growth**: release notes and announcement drafts | `pi` in GitHub Agentic Workflows | A GitHub-hosted runner | GLM | A draft release and a draft pull request |
@@ -223,11 +223,11 @@ You can also message any persona directly. More detail: [architecture](docs/arch
 **Alpha for one owner.** The team has exercised software delivery on its own repositories. A fresh installation on an independent user's machine remains unverified.
 
 - **Deployment.** The supported setup uses Podman on one Apple Silicon Mac. Kubernetes and OpenShift deployments are outside this release. Connected repositories need branch protection.
-- **Availability.** Mattermost and Temporal share a PostgreSQL instance. A host or database outage can interrupt both. The workflows poll GitHub at five-minute intervals.
+- **Availability.** The chat service and Temporal share a PostgreSQL instance. A host or database outage can interrupt both. The workflows poll GitHub at five-minute intervals.
 - **Chat and review.** Fixes for thread updates, direct-message handoffs and evidence rows with multiple tests have offline coverage. Check GitHub and `#decisions` if a thread update is missing. Duplicate specs remain possible.
 - **Upstream feedback.** Large reviews can exceed the card size or feedback history limits. Check the original PR for omitted comments and failed checks before submitting a revision.
 - **Personas.** Advisors give recommendations. Sales and Customer Success workflows are deferred. Hermes profiles share one process and model key. The configuration declares a fallback for Hermes, but you should only rely on fallback for the Engineer and Reviewer.
-- **Spend.** Caps apply before eligible work starts. They do not cover Mattermost conversations or interrupt work already running.
+- **Spend.** Caps apply before eligible work starts. They do not cover chat conversations or interrupt work already running.
 
 See the [decision record](docs/decisions.md) for implementation history and [acceptance tests](docs/acceptance.md) for evidence by workflow.
 
@@ -255,7 +255,7 @@ Then ask for a small change in `#team`. Step 10 of the install guide walks throu
 
 ```sh
 deploy/bin/deftfolk doctor               # preflight: tools, config, credentials and the next step
-deploy/bin/deftfolk status               # crew release, pod, containers, Mattermost, board
+deploy/bin/deftfolk status               # crew release, pod, containers, chat, board
 deploy/bin/deftfolk stop                 # pause the crew\ndeploy/bin/deftfolk resume               # resume the crew
 deploy/bin/deftfolk upgrade --latest     # test, switch to the latest release, roll back on failure
 deploy/bin/deftfolk outcomes             # what happened to delegated work in the last 30 days
