@@ -1,6 +1,6 @@
 # Deftfolk
 
-**A self-hosted AI team for people who run a software business on their own.**
+**A self-hosted AI team for builders managing multiple products or projects.**
 
 [![check](https://github.com/Deftfolk/deftfolk/actions/workflows/check.yml/badge.svg)](https://github.com/Deftfolk/deftfolk/actions/workflows/check.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -8,7 +8,7 @@
 
 Ask a question in Mattermost, commission a research brief, plan a launch or delegate a software change. The Chief of staff coordinates the work. You can read the discussion, challenge a recommendation and decide what ships.
 
-The hardest part of running a product alone can be carrying decisions from one task to the next. A support report raises a product question. The answer may call for a workaround, a clearer explanation or a code change. Deftfolk gives those conversations a shared place, assigns work to named teammates and brings decisions back to you.
+While you investigate a support report for one project, another is waiting on a design decision and a third needs release notes. Deftfolk keeps each request in its own thread, assigns work to named teammates and brings the decisions that need you into `#decisions`.
 
 [See a real conversation](#a-real-team-conversation) · [Compare with a coding agent](#already-using-claude-code-or-codex) · [Check the limits](#status-and-known-limits) · [Get started](#get-started)
 
@@ -45,7 +45,7 @@ Deftfolk is useful when you repeatedly have to coordinate work between roles and
 | What needs my attention? | The morning brief and `#decisions` bring together pending decisions, failed work and changes ready to review. |
 | Can I change models? | Choose a compatible endpoint and assign models by role. The supplied setup uses Hermes for the team, pi for engineering and Codex for review. Claude Code is not a built-in worker. |
 
-**When it fits.** You own one or more GitHub repositories, handle product and business work alongside engineering, and want repeatable handoffs you can inspect. You are comfortable operating a Mac, GitHub Apps and a model endpoint.
+**When it fits.** You switch between products, open-source projects or side projects across GitHub repositories. You want to see who is working on each request and what needs your input without checking every repository. You are comfortable operating a Mac, GitHub Apps and a model endpoint.
 
 **When to skip it.** A single coding agent is simpler for a one-off change. A hosted service may suit you better if you want someone else to run the infrastructure. The current alpha assumes one human owner and uses GitHub-hosted runners for engineering.
 
