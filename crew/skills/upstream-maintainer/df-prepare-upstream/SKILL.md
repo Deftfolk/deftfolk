@@ -13,7 +13,7 @@ Pinned upstream revision, contribution guidelines, issue history, license requir
 
 ## Procedure
 
-1. Check issue ownership, duplicates, project activity and required discussion. Assess whether the change belongs upstream.
+1. Check issue ownership, duplicates, project activity and required discussion. Confirm the problem still exists on the current default branch: read the code it names there and the merged changes that touched it since the report. Assess whether the change belongs upstream.
 2. Map the minimum patch, tests, documentation and compatibility to the project conventions. Keep downstream secrets and unrelated opinions out.
 3. For feedback map each request to the current patch and tests. Flag scope changes and preserve owner control over publication.
 

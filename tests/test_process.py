@@ -888,13 +888,19 @@ class Process(unittest.IsolatedAsyncioTestCase):
         await self.polls(2)
         self.assertEqual(self.modes(), ["fix"], "one dispatch after resume, not one per held attempt")
 
+    async def days_spanned(self, start):
+        """The owner is told once a day; time skipping can carry a run past midnight UTC (CI, 2026-12-25 23:59Z)."""
+        end = await self.env.get_current_time()
+        return (end.date() - start.date()).days + 1
+
     async def test_over_budget_dispatches_nothing_and_tells_the_owner_once(self):  # D-128 hook
+        start = await self.env.get_current_time()
         with mock.patch.object(acts, "check_budget", lambda persona, now: "over"):
             await self.deliver()
             await self.polls(until=lambda: self.chat.posts)
             await self.polls(3)
         self.assertEqual(self.world.dispatches, [])
-        self.assertEqual(len(self.chat.posts), 1)
+        self.assertTrue(1 <= len(self.chat.posts) <= await self.days_spanned(start), "once a day")
         self.assertIn("the engineer spend cap is reached", self.chat.posts[0])
         await self.polls(until=lambda: self.world.dispatches)  # within budget again: it goes ahead
 
@@ -1521,12 +1527,13 @@ class Process(unittest.IsolatedAsyncioTestCase):
 
     async def test_review_round_waits_for_products_budget(self):
         self.feedback(1)
+        start = await self.env.get_current_time()
         with mock.patch.object(acts, "check_budget", lambda persona, now: "over"):
             await self.contribution()
             await self.polls(until=lambda: self.chat.posts)
             await self.polls(3)
         self.assertEqual(self.cards(), [])
-        self.assertEqual(len(self.chat.posts), 1, "told once")
+        self.assertTrue(1 <= len(self.chat.posts) <= await self.days_spanned(start), "told once a day")
         self.assertIn("pm spend cap", self.chat.posts[0])
         await self.polls(until=lambda: self.cards())
 
