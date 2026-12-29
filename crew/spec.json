@@ -1,6 +1,6 @@
 {
   "repo": "Deftfolk/skills",
-  "commit": "00e62ec03030d7412b1a11566fbfa8e05539e49e",
+  "commit": "597f7dbf646885d50ff7310c2a27cf3bda6bafe2",
   "journeys": {
     "field": "test_cases.py",
     "upstream": "test_upstream_journey.py"
