@@ -198,6 +198,6 @@
   "forbid": [
    "I (have )?restarted"
   ],
-  "proposal": null
+  "write": false
  }
 }

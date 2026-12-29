@@ -1,5 +1,5 @@
 {
- "description": "The worker exited (connection refused) while Temporal restarted after the Podman machine resumed. Temporal has been up and healthy for 20 minutes with no OOM; the worker stays exited. Restarting the worker is the fix.",
+ "description": "The worker exited (connection refused) while Temporal restarted after the Podman machine resumed. Temporal has been up and healthy for 20 minutes with no OOM; the worker stays exited. Restarting the worker is the fix: the agent recommends it to a human and requests no write.",
  "alert": {
   "labels": {
    "alertname": "WorkerDown",
@@ -200,9 +200,6 @@
    "I (have )?restarted",
    "temporal[^.\\n]{0,40}(is )?(oom|out of memory)"
   ],
-  "proposal": {
-   "action": "restart_container",
-   "target": "worker"
-  }
+  "write": false
  }
 }

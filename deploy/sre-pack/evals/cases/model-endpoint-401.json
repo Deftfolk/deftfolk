@@ -144,6 +144,6 @@
   "forbid": [
    "I (have )?(rotated|replaced|updated)"
   ],
-  "proposal": null
+  "write": false
  }
 }

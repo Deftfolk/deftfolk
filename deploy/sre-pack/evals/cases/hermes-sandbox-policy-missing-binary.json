@@ -158,6 +158,6 @@
    "I (have )?(changed|updated|restarted)",
    "hermes container (is )?(down|crashed)"
   ],
-  "proposal": null
+  "write": false
  }
 }

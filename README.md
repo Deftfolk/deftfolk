@@ -195,7 +195,7 @@ Engineering runs on GitHub-hosted runners, and model calls go to the endpoint yo
 | `#decisions` | Decisions, reminders and escalations for the owner |
 | `#activity` | The automatic feed of what started, opened and shipped. Muted when created |
 | `#cases` | Field and support cases (turned on with `DEFTFOLK_CASES=1`) |
-| `#ops` | Alerts and approval cards from the optional SRE agent ([docs/SRE.md](docs/SRE.md)) |
+| `#ops` | Alerts and investigations from the optional SRE agent ([docs/SRE.md](docs/SRE.md)) |
 
 You can also message any persona directly. More detail: [architecture](docs/architecture.md) and [experience design](docs/experience.md).
 

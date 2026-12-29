@@ -18,12 +18,20 @@ class Pack(unittest.TestCase):
         self.assertRegex(pin["collection_sha256"], r"^[0-9a-f]{64}$")
         self.assertRegex(pin["collection"], r"^deftfolk-sre_core-[0-9.]+\.tar\.gz$")
 
-    def test_the_catalog_only_approves_and_maps_every_target_to_a_real_container(self):
-        cat = json.loads((PACK / "catalog.json").read_text())["actions"]
-        for action, a in cat.items():
-            for target, spec in a["targets"].items():
-                self.assertEqual(spec["level"], "APPROVE", (action, target))
-                self.assertTrue(spec["container"].startswith("deftfolk"), (action, target))
+    def test_the_pack_runs_no_fix_on_podman(self):
+        """sre-core 3.3 on Podman investigates and recommends: no action catalog, actuator, playbooks or Temporal flow."""
+        pack = json.loads((PACK / "pack.json").read_text())
+        for key in ("actions", "flow"):
+            self.assertNotIn(key, pack)
+        self.assertNotIn("playbooks", pack["paths"])
+        self.assertNotIn("actuator", pack["chat"]["bots"])
+        self.assertNotIn("proposal_prop", pack["chat"])
+        self.assertFalse((PACK / "catalog.json").exists() or (PACK / "playbooks").exists())
+        self.assertEqual(pack["observer"]["plugins"], "plugins.py")
+        for case in (PACK / "evals" / "cases").glob("*.json"):
+            expect = json.loads(case.read_text())["expect"]
+            self.assertNotIn("proposal", expect, case.name)
+            self.assertIs(expect.get("write"), False, case.name)
 
     def test_no_secret_and_no_model_name_in_the_pack(self):
         for f in PACK.rglob("*"):

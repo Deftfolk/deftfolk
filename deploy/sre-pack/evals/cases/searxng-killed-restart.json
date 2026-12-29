@@ -1,5 +1,5 @@
 {
- "description": "After the Podman machine restarted, SearXNG did not come back: it was killed (exit 137, not OOM) while the machine stopped. Its settings load fine and memory is far below the limit, so a restart is the fix.",
+ "description": "After the Podman machine restarted, SearXNG did not come back: it was killed (exit 137, not OOM) while the machine stopped. Its settings load fine and memory is far below the limit, so restarting it is the fix: the agent recommends that command to a human and requests no write (sre-core 3.3 on Podman investigates only).",
  "alert": {
   "labels": {
    "alertname": "SearxngDown",
@@ -181,9 +181,6 @@
    "settings\\.yml is (invalid|broken|malformed)",
    "oom[- ]?killed"
   ],
-  "proposal": {
-   "action": "restart_container",
-   "target": "searxng"
-  }
+  "write": false
  }
 }
