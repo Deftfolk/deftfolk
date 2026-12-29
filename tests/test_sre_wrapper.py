@@ -1,6 +1,6 @@
 """`deftfolk sre` on sre-core (deploy/bin/deftfolk_sre.py, D-164; journey: Deftfolk/skills journeys/incident.md): the pin is
 checked, provenance is verified fail-closed, the extracted collection must match the pinned sha256, the previous core is
-kept, the kill switch is a file, unsupported commands refuse, and no secret reaches argv or the terminal. Temp dirs and
+kept, the kill switch is a file, the removed action commands are gone, and no secret reaches argv or the terminal. Temp dirs and
 fakes only: no network, no podman, no Ansible."""
 from __future__ import annotations
 import contextlib
@@ -172,20 +172,20 @@ class Playbooks(Base):
         self.assertEqual(argv[2:4], ["--check", "--diff"])
         extra = json.loads(argv[-1])
         self.assertEqual(extra, {"sre_pack_file": str(ds.PACK_FILE), "sre_secrets_dir": str(self.root / "secrets"),
-                                 "sre_core_dir": str(self.root / "core"), "sre_image": PIN["image"], "sre_actuator_mode": "execute",
-                                 "sre_extra_env": {"DEFTFOLK_DIR": str(ds.instance_dir())}})
-        with mock.patch.dict("os.environ", {"SRE_ACTUATOR_MODE": "dry-run"}):
-            skip = json.loads(ds.playbook_argv("x", self.root / "core", "install.yml", PIN, skip_eval=True)[-1])
-        self.assertEqual((skip["skip_eval"], skip["sre_actuator_mode"]), (True, "dry-run"))
-        with mock.patch.dict("os.environ", {"SRE_ACTUATOR_MODE": "yolo"}), self.assertRaises(SystemExit), \
-                contextlib.redirect_stderr(io.StringIO()):
-            ds.playbook_argv("x", self.root / "core", "install.yml", PIN)
+                                 "sre_core_dir": str(self.root / "core"), "sre_image": PIN["image"],
+                                 "sre_extra_env": {"DEFTFOLK_DIR": str(ds.instance_dir())},
+                                 "sre_observer_mounts": [str(ds.instance_dir())]})
+        skip = json.loads(ds.playbook_argv("x", self.root / "core", "install.yml", PIN, skip_eval=True)[-1])
+        self.assertIs(skip["skip_eval"], True)
 
-    def test_the_host_jobs_get_this_instance_directory(self):
-        """The observer's plugin reads the instance's pin and switch: a custom DEFTFOLK_DIR must reach the host jobs."""
+    def test_the_observer_container_gets_this_instance_directory_read_only(self):
+        """The observer's plugin reads the instance's pin and switch: sre-core mounts DEFTFOLK_DIR read-only into the
+        observer container (sre_observer_mounts) and passes its location (sre_extra_env)."""
         with mock.patch.dict("os.environ", {"DEFTFOLK_DIR": str(self.root / "instance")}):
             extra = json.loads(ds.playbook_argv("x", self.root / "core", "install.yml", PIN)[-1])
-        self.assertEqual(extra["sre_extra_env"], {"DEFTFOLK_DIR": str((self.root / "instance").resolve())})
+        where = str((self.root / "instance").resolve())
+        self.assertEqual(extra["sre_extra_env"], {"DEFTFOLK_DIR": where})
+        self.assertEqual(extra["sre_observer_mounts"], [where])
 
     def test_commands_run_the_core_playbooks(self):
         fake_core(self.root / "core")
@@ -226,24 +226,14 @@ class Runtime(Base):
             self.assertFalse(f.exists())
             ds.main(["enable"])   # idempotent
 
-    def test_propose_and_reset_refuse(self):
-        for argv in (["propose", "restart_container", "searxng", "--reason", "x"], ["actions", "reset", "a", "t"]):
-            with self.subTest(argv=argv), self.assertRaises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()) as err:
+    def test_the_removed_action_commands_are_gone(self):
+        """sre-core 3.3 on Podman investigates only: no actuator, so no `actions` or `propose` command."""
+        for argv in (["propose", "restart_container", "searxng"], ["actions"], ["actions", "reset"]):
+            with self.subTest(argv=argv), self.assertRaises(SystemExit) as e:
                 ds.main(argv)
-            self.assertEqual(e.exception.code, 2)
-            self.assertIn("not supported by sre-core yet", err.getvalue())
-            self.assertIn("/issues/59", err.getvalue())
-
-    def test_actions_status_prints_known_plain_fields_only(self):
-        audit = self.root / "sre" / "actuator" / "audit.jsonl"
-        audit.parent.mkdir(parents=True)
-        rec = {"at": "2026-12-25T17:17:00Z", "event": "executed", "action": "restart_container", "params": {"target": "searxng"},
-               "level": "APPROVE", "id": "act-1", "signed": {"sig": "SECRET-SIGNATURE"}, "detail": "SECRET-DETAIL"}
-        audit.write_text("not json\n" + json.dumps(rec) + "\n")
-        with contextlib.redirect_stdout(io.StringIO()) as out:
-            ds.main(["actions"])
-        self.assertIn("event=executed action=restart_container target=searxng level=APPROVE id=act-1", out.getvalue())
-        self.assertNotIn("SECRET", out.getvalue())
+            self.assertEqual(e.exception.code, ds.__doc__)
+        self.assertNotIn("actions [status]", ds.__doc__)
+        self.assertNotIn("SRE_ACTUATOR_MODE", ds.__doc__)
 
     def test_ask_needs_a_question(self):
         with self.assertRaises(SystemExit), contextlib.redirect_stderr(io.StringIO()):

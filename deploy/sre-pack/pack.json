@@ -55,7 +55,8 @@
   ],
   "redact": [
    "sk-[A-Za-z0-9_-]{16,}"
-  ]
+  ],
+  "plugins": "plugins.py"
  },
  "install": {
   "pod": "deftfolk-sre",
@@ -106,11 +107,9 @@
  },
  "chat": {
   "bots": {
-   "sre": "sre",
-   "actuator": "sre-actuator"
+   "sre": "sre"
   },
   "slash_trigger": "sre",
-  "proposal_prop": "deftfolk_sre_proposal_id",
   "agent_label": "Deftfolk SRE agent"
  },
  "people": {
@@ -123,11 +122,6 @@
    "rrbanda"
   ]
  },
- "actions": {
-  "catalog": "catalog.json",
-  "signer": "actuator",
-  "plugins": "plugins.py"
- },
  "eval": {
   "min_pass_rate": 0.8,
   "runs": 3,
@@ -135,8 +129,6 @@
  },
  "paths": {
   "skills": "skills",
-  "rules": "rules",
-  "playbooks": "playbooks"
- },
- "flow": {"enabled": true, "port": 19707, "ui_port": 19708}
+  "rules": "rules"
+ }
 }

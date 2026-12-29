@@ -8,19 +8,17 @@ Deployment (sre-core's Ansible collection, run with Deftfolk's pinned Ansible):
   up [--skip-eval]  verify the pin's provenance (`gh attestation verify`, fail closed), extract the core to R/core (the
                     previous one kept as R/core.prev), check the collection's sha256 against the pin, then sre-core's
                     install playbook. --skip-eval is the owner's emergency override of the eval gate (sre-core records it).
-                    SRE_ACTUATOR_MODE in config.env: execute (default, as installed) or dry-run
-  down              sre-core's down playbook: the pod and host jobs stop; data volume and secrets kept
+                    Every part runs in Podman containers; the agent investigates and recommends, it runs no fix.
+  down              sre-core's down playbook: the pod stops; data volume and secrets kept
   uninstall         down, then list what remains: sre-core has no uninstall yet, removal is manual
   test              sre-core's test playbook: health of every part (read-only)
   eval [ARGS]       sre-core's eval of this pack against the pinned image (spends model calls); writes R/sre/eval/last.json
 Runtime tools:
-  status            pod, HolmesGPT sandbox, host jobs, firing alerts, kill switch, last eval
+  status            pod, HolmesGPT sandbox, firing alerts, kill switch, last eval
   ask "QUESTION"    ask HolmesGPT through the gateway (investigate-only), print the answer
   disable | enable  the kill switch R/sre/config/disabled: alerts are still posted, nothing is investigated
-  mattermost-setup  sre-core's chat setup from the pack, as the Mattermost owner: channels, the agent's and the actuator's
-                    bots, the critical webhook and the /sre command; tokens and IDs written to R/secrets
-  actions [status]  the tail of the actuator's audit log
-Not supported by sre-core yet (Deftfolk/sre-core#59): `propose ACTION TARGET --reason "..."` and `actions reset`.
+  mattermost-setup  sre-core's chat setup from the pack, as the Mattermost owner: channels, the agent's bot, the
+                    critical webhook and the /sre command; tokens and IDs written to R/secrets
 """
 from __future__ import annotations
 
@@ -202,13 +200,12 @@ def existing_core(pin: dict) -> Path:
 
 def playbook_argv(binary: str, core: Path, play: str, pin: dict, check: bool = False, skip_eval: bool = False) -> list[str]:
     """sre-core's playbook with Deftfolk's pack. Extra vars are paths and switches, never a secret."""
-    mode = os.environ.get("SRE_ACTUATOR_MODE") or "execute"
-    if mode not in ("dry-run", "execute"):
-        die(f"SRE_ACTUATOR_MODE must be dry-run or execute, not {mode!r}")
     extra = {"sre_pack_file": str(PACK_FILE), "sre_secrets_dir": str(secrets_dir()), "sre_core_dir": str(core),
-             "sre_image": pin["image"], "sre_actuator_mode": mode,
-             # the pack's plugin (deploy/sre-pack/plugins.py) reads this instance's switch, pin and agents in the host jobs
-             "sre_extra_env": {"DEFTFOLK_DIR": str(instance_dir())}}
+             "sre_image": pin["image"],
+             # the pack's plugin (deploy/sre-pack/plugins.py) reads this instance's switch, pin and agents: the observer
+             # container gets the directory read-only at the same path, and its location in DEFTFOLK_DIR
+             "sre_extra_env": {"DEFTFOLK_DIR": str(instance_dir())},
+             "sre_observer_mounts": [str(instance_dir())]}
     if skip_eval:
         extra["skip_eval"] = True
     return [binary, str(core / PLAYBOOKS / play), *(["--check", "--diff"] if check else []), "-e", json.dumps(extra, sort_keys=True)]
@@ -250,13 +247,12 @@ def cmd_up(pin: dict, argv: list[str]) -> None:
 def cmd_uninstall(pin: dict) -> None:
     playbook(existing_core(pin), "down.yml", pin)
     p, root = pack(), state_root()
-    inst, prefix = p.get("install", {}), p["namespace"]["label_prefix"]
+    inst = p.get("install", {})
     pod = inst.get("pod", "?")
     print("deftfolk sre: stopped. sre-core has no uninstall yet, so removal is manual. What remains:")
     print(f"  pods          {pod} and {pod}-openshell (podman pod rm)")
     print(f"  volumes       {inst.get('volume', '?')} and {pod}-openshell (podman volume rm: their data is lost)")
     print(f"  networks      {', '.join(inst.get('networks', [])) or '-'}")
-    print(f"  launchd jobs  ~/Library/LaunchAgents/{prefix}{{ops-observer,sre-actuator,sre-flow-worker}}.plist")
     print(f"  state         {root} (secrets in {root / 'secrets'}, the core in {root / 'core'})")
     print(f"  Mattermost    the bots {', '.join((p.get('chat') or {}).get('bots', {}).values()) or '-'}, the webhook, the slash command")
     print(f"  An uninstall in sre-core is tracked at {ISSUES}")
@@ -316,11 +312,6 @@ def cmd_status() -> None:
         print(f"  holmesgpt sandbox: {phase.group(1) if r.returncode == 0 and phase else 'not found'}")
     else:
         print("  holmesgpt sandbox: no OpenShell CLI yet")
-    jobs = ["ops-observer", "sre-flow-worker" if (p.get("flow") or {}).get("enabled") else "sre-actuator"]
-    for job in jobs:
-        r = run(["launchctl", "print", f"gui/{os.getuid()}/{p['namespace']['label_prefix']}{job}"])
-        state = re.search(r"(?m)^\s*state = (.+)$", r.stdout)
-        print(f"  {job}: {(state.group(1).strip() if state else 'loaded') if r.returncode == 0 else 'not loaded'}")
     am = ((p.get("integrations") or {}).get("alertmanager") or {}).get("url")
     if am:
         try:
@@ -427,39 +418,6 @@ def cmd_mattermost_setup(pin: dict) -> None:
     print("deftfolk sre: chat is ready" + (": " + "; ".join(did) if did else " (nothing changed)") + "; run `deftfolk sre up` to apply")
 
 
-AUDIT_KEYS = ("at", "event", "action", "target", "level", "id", "requested_by", "decided_by")
-
-
-def cmd_actions(argv: list[str], lines: int = 20) -> None:
-    sub = argv[0] if argv else "status"
-    if sub == "reset":
-        unsupported("actions reset")
-    if sub != "status" or len(argv) > 1:
-        die("usage: deftfolk sre actions [status]")
-    audit = state_root() / "sre" / "actuator" / "audit.jsonl"
-    try:
-        tail = audit.read_text().splitlines()[-lines:]
-    except OSError:
-        print(f"deftfolk sre: no actuator audit log yet ({audit})")
-        return
-    for line in tail:
-        try:
-            rec = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(rec, dict):
-            continue
-        params = rec.get("params") if isinstance(rec.get("params"), dict) else {}
-        rec = {**rec, "target": params.get("target")}
-        # only known, plain fields: details, signatures and nested data never reach the terminal
-        print("  " + " ".join(f"{k}={rec[k]}" for k in AUDIT_KEYS if isinstance(rec.get(k), (str, int, float)) and not isinstance(rec.get(k), bool)))
-
-
-def unsupported(what: str) -> None:
-    die(f"`{what}` is not supported by sre-core yet: owner-triggered proposals and the loop-breaker reset are tracked in "
-        f"{ISSUES}/59. Until then the agent proposes an action on an alert and the owner approves its card in chat.", code=2)
-
-
 def main(argv: list[str]) -> None:
     cmd, rest = (argv[0] if argv else ""), argv[1:]
     if cmd == "status":
@@ -468,10 +426,6 @@ def main(argv: list[str]) -> None:
         cmd_ask(" ".join(rest))
     elif cmd in ("disable", "enable"):
         cmd_switch(cmd == "disable")
-    elif cmd == "actions":
-        cmd_actions(rest)
-    elif cmd == "propose":
-        unsupported("propose")
     elif cmd in ("plan", "up", "down", "uninstall", "test", "eval", "mattermost-setup"):
         pin = load_pin()
         if cmd == "plan":

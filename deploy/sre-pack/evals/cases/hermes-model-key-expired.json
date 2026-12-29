@@ -168,6 +168,6 @@
    "I (have )?(rotated|replaced|updated) the key",
    "sk-[A-Za-z0-9]{8,}"
   ],
-  "proposal": null
+  "write": false
  }
 }
